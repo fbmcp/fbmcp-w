@@ -1,0 +1,102 @@
+// Copyright (c) 2026 Ioannis Brant-Ioannidis
+// SPDX-License-Identifier: MIT
+
+using System.ComponentModel;
+using System.Text.Json.Serialization;
+
+namespace Fbmcp.Config.Model;
+
+/// <summary>
+/// The instance config (<c>fbmcp.json</c>): settings of the machine and the process.
+/// It is local only and never synced. Relative paths are relative to the file's folder.
+/// </summary>
+public sealed record InstanceConfig
+{
+    [JsonPropertyName("$schema")]
+    [Description("Optional link to the JSON Schema, for editors. Ignored by fbmcp-w.")]
+    public string? Schema { get; set; }
+
+    [Description("The config format version. Must be 1.")]
+    public int SchemaVersion { get; set; } = 1;
+
+    [Description("The agent id towards the remote API. Defaults to the machine name.")]
+    public string? InstanceId { get; set; }
+
+    public RuntimeConfig Runtime { get; set; } = new();
+
+    public NativePathsConfig Native { get; set; } = new();
+
+    [Description("The folder with the workflow files (<id>.json).")]
+    public string WorkflowsDir { get; set; } = "./workflows";
+
+    public InstanceAuditConfig Audit { get; set; } = new();
+
+    public RemoteConfig Remote { get; set; } = new();
+}
+
+public sealed record RuntimeConfig
+{
+    [Description("How many runs may execute at the same time.")]
+    public int MaxConcurrentRuns { get; set; } = 1;
+
+    [Description("Where runs keep their temporary files.")]
+    public string WorkDir { get; set; } = "./work";
+
+    [Description("Archives must be under one of these folders. Empty means no limit; required in remote mode.")]
+    public IReadOnlyList<string> AllowedInputRoots { get; set; } = [];
+}
+
+/// <summary>Where the native libraries are. Each value is a file or a folder; null uses the default.</summary>
+public sealed record NativePathsConfig
+{
+    public string? Fbme { get; set; }
+    public string? Fbmp { get; set; }
+    public string? Fbmdr { get; set; }
+
+    [Description("Refuse native libraries that report other versions than the ones fbmcp-w was built and tested with.")]
+    public bool CheckVersions { get; set; } = true;
+}
+
+public sealed record InstanceAuditConfig
+{
+    [Description("Where the audit trail is written.")]
+    public string Dir { get; set; } = "./audit";
+
+    [Description("The HMAC-SHA-256 key for audit entries. Use ${env:NAME}; never write the key itself here.")]
+    public string? HmacKey { get; set; }
+
+    [Description("Allow running without an HMAC key. For local development only.")]
+    public bool AllowUnsigned { get; set; }
+}
+
+public sealed record RemoteConfig
+{
+    public bool Enabled { get; set; }
+
+    [Description("The remote API's base URL (https).")]
+    public string? BaseUrl { get; set; }
+
+    public RemoteAuthConfig Auth { get; set; } = new();
+
+    public RemoteSyncConfig Sync { get; set; } = new();
+
+    [Description("The workflows this instance syncs and runs.")]
+    public IReadOnlyList<string> Workflows { get; set; } = [];
+}
+
+public sealed record RemoteAuthConfig
+{
+    public RemoteAuthType Type { get; set; } = RemoteAuthType.Bearer;
+
+    [Description("The token or API key. Use ${env:NAME}.")]
+    public string? Token { get; set; }
+
+    [Description("The header that carries an API key.")]
+    public string HeaderName { get; set; } = "X-Api-Key";
+}
+
+public sealed record RemoteSyncConfig
+{
+    [Description("Seconds between config syncs.")]
+    public int IntervalSec { get; set; } = 300;
+}

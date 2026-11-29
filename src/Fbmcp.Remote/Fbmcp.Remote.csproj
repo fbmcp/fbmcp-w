@@ -1,0 +1,19 @@
+<!-- Copyright (c) 2026 Ioannis Brant-Ioannidis -->
+<!-- SPDX-License-Identifier: MIT -->
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Fbmcp.Remote</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <Description>fbmcp-w's side of the remote API (docs/api/openapi.yaml): client, config sync, the serve loop, audit shipping.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../Fbmcp.Pipeline/Fbmcp.Pipeline.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Fbmcp.Remote.Tests" />
+  </ItemGroup>
+
+</Project>

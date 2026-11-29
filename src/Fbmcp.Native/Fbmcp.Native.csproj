@@ -1,0 +1,38 @@
+<!-- Copyright (c) 2026 Ioannis Brant-Ioannidis -->
+<!-- SPDX-License-Identifier: MIT -->
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Fbmcp.Native</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <IsAotCompatible>true</IsAotCompatible>
+    <Description>P/Invoke bindings and safe wrappers for fbme and fbmp, and the native library loader for fbme, fbmp and fbmdr.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- The one C# mirror of the fbmdr ABI lives in the fbmdr repo (docs/plan.md, Q7). -->
+    <ProjectReference Include="$(FbmcpSrc)/fbmdr/bindings/csharp/Fbmdr/Fbmdr.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Fbmcp.Native.Tests" />
+  </ItemGroup>
+
+  <!-- The versions the native libraries reported at build time, checked at startup. -->
+  <ItemGroup>
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)../../native/**/versions.json"
+                      Exclude="$(MSBuildThisFileDirectory)../../native/build/**"
+                      LogicalName="native-versions/%(RecursiveDir)versions.json"
+                      Visible="false" />
+  </ItemGroup>
+
+  <!-- Native libraries from scripts/build-native.sh, copied to runtimes/<rid>/native/. -->
+  <ItemGroup>
+    <None Include="$(MSBuildThisFileDirectory)../../native/**/*.dylib;$(MSBuildThisFileDirectory)../../native/**/*.dll;$(MSBuildThisFileDirectory)../../native/**/abi.json"
+          Exclude="$(MSBuildThisFileDirectory)../../native/build/**;$(MSBuildThisFileDirectory)../../native/**/test-plugins/**"
+          Link="runtimes/%(RecursiveDir)native/%(Filename)%(Extension)"
+          CopyToOutputDirectory="PreserveNewest"
+          Visible="false" />
+  </ItemGroup>
+
+</Project>

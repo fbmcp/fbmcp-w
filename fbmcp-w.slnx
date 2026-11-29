@@ -1,0 +1,19 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Fbmcp.Audit/Fbmcp.Audit.csproj" />
+    <Project Path="src/Fbmcp.Cli/Fbmcp.Cli.csproj" />
+    <Project Path="src/Fbmcp.Config/Fbmcp.Config.csproj" />
+    <Project Path="src/Fbmcp.Native/Fbmcp.Native.csproj" />
+    <Project Path="src/Fbmcp.Pipeline/Fbmcp.Pipeline.csproj" />
+    <Project Path="src/Fbmcp.Remote/Fbmcp.Remote.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Fbmcp.Audit.Tests/Fbmcp.Audit.Tests.csproj" />
+    <Project Path="tests/Fbmcp.Cli.Tests/Fbmcp.Cli.Tests.csproj" />
+    <Project Path="tests/Fbmcp.Config.Tests/Fbmcp.Config.Tests.csproj" />
+    <Project Path="tests/Fbmcp.Native.Tests/Fbmcp.Native.Tests.csproj" />
+    <Project Path="tests/Fbmcp.Pipeline.Tests/Fbmcp.Pipeline.Tests.csproj" />
+    <Project Path="tests/Fbmcp.Remote.Tests/Fbmcp.Remote.Tests.csproj" />
+  </Folder>
+  <Project Path="../fbmdr/bindings/csharp/Fbmdr/Fbmdr.csproj" />
+</Solution>

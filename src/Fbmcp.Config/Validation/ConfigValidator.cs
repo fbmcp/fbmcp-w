@@ -1,0 +1,339 @@
+// Copyright (c) 2026 Ioannis Brant-Ioannidis
+// SPDX-License-Identifier: MIT
+
+using System.Globalization;
+using System.Text.Json.Nodes;
+using Fbmcp.Config.Loading;
+using Fbmcp.Config.Model;
+using Fbmcp.Config.Store;
+
+namespace Fbmcp.Config.Validation;
+
+/// <summary>
+/// Checks a loaded config for problems that need no native library: ranges, required
+/// values, consistency between settings, and secrets written in clear text.
+/// <see cref="NativeValidator"/> adds the checks that ask the libraries.
+/// </summary>
+public static class ConfigValidator
+{
+    /// <summary>The fbmp record keys the bridge writes (docs/plan.md, 2.2).</summary>
+    public static IReadOnlySet<string> BridgeKeys { get; } = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "ts", "has_time", "raw", "line", "offset", "flags", "source", "attrs",
+    };
+
+    public static IReadOnlyList<ConfigIssue> ValidateInstance(LoadedConfig<InstanceConfig> loaded)
+    {
+        ArgumentNullException.ThrowIfNull(loaded);
+        var v = new Collector(loaded.Source);
+        if (loaded.Config is not { } c || loaded.Resolved is not { } r)
+        {
+            return v.Issues;
+        }
+
+        if (c.SchemaVersion != 1) v.Error("schemaVersion", "must be 1");
+        if (c.InstanceId is { } iid && (iid.Length is 0 or > 128 || iid.Any(char.IsWhiteSpace)))
+            v.Error("instanceId", "must be 1-128 characters without spaces");
+        if (c.Runtime.MaxConcurrentRuns < 1) v.Error("runtime.maxConcurrentRuns", "must be at least 1");
+        if (string.IsNullOrWhiteSpace(c.Runtime.WorkDir)) v.Error("runtime.workDir", "must not be empty");
+
+        for (int i = 0; i < r.Runtime.AllowedInputRoots.Count; i++)
+        {
+            string root = r.Runtime.AllowedInputRoots[i];
+            if (!Directory.Exists(loaded.ResolvePath(root)))
+                v.Warning($"runtime.allowedInputRoots[{i}]", $"folder '{root}' does not exist");
+        }
+
+        CheckNativePath(v, loaded, "native.fbme", r.Native.Fbme);
+        CheckNativePath(v, loaded, "native.fbmp", r.Native.Fbmp);
+        CheckNativePath(v, loaded, "native.fbmdr", r.Native.Fbmdr);
+
+        if (!Directory.Exists(loaded.ResolvePath(r.WorkflowsDir)))
+            v.Warning("workflowsDir", $"folder '{r.WorkflowsDir}' does not exist");
+
+        if (c.Audit.HmacKey is null)
+        {
+            if (!c.Audit.AllowUnsigned)
+                v.Error("audit.hmacKey", "is required; set it to ${env:NAME}, or set audit.allowUnsigned for local development");
+        }
+        else
+        {
+            Secret(v, "audit.hmacKey", c.Audit.HmacKey);
+            if (r.Audit.HmacKey is { Length: < 32 } key && key.Length > 0)
+                v.Warning("audit.hmacKey", "is shorter than 32 characters");
+        }
+
+        if (c.Remote.Enabled)
+        {
+            if (string.IsNullOrEmpty(r.Remote.BaseUrl))
+            {
+                v.Error("remote.baseUrl", "is required when remote.enabled is true");
+            }
+            else if (!Uri.TryCreate(r.Remote.BaseUrl, UriKind.Absolute, out Uri? uri)
+                     || !(uri.Scheme == Uri.UriSchemeHttps || (uri.Scheme == Uri.UriSchemeHttp && uri.IsLoopback)))
+            {
+                v.Error("remote.baseUrl", "must be an absolute https URL (http only for localhost)");
+            }
+            if (c.Remote.Auth.Token is null) v.Error("remote.auth.token", "is required when remote.enabled is true");
+            else Secret(v, "remote.auth.token", c.Remote.Auth.Token);
+            if (c.Remote.Auth.Type == RemoteAuthType.ApiKey && string.IsNullOrWhiteSpace(c.Remote.Auth.HeaderName))
+                v.Error("remote.auth.headerName", "is required for apiKey auth");
+            if (c.Runtime.AllowedInputRoots.Count == 0)
+                v.Error("runtime.allowedInputRoots", "must list at least one folder when remote.enabled is true (Q4)");
+            if (c.Remote.Workflows.Count == 0)
+                v.Warning("remote.workflows", "is empty, so this instance will not sync or run any workflow");
+        }
+        if (c.Remote.Sync.IntervalSec < 10) v.Error("remote.sync.intervalSec", "must be at least 10");
+        for (int i = 0; i < c.Remote.Workflows.Count; i++)
+        {
+            if (!WorkflowStore.IdPattern().IsMatch(c.Remote.Workflows[i]))
+                v.Error($"remote.workflows[{i}]", $"'{c.Remote.Workflows[i]}' is not a valid workflow id");
+        }
+        return v.Issues;
+    }
+
+    public static IReadOnlyList<ConfigIssue> ValidateWorkflow(LoadedConfig<WorkflowConfig> loaded)
+    {
+        ArgumentNullException.ThrowIfNull(loaded);
+        var v = new Collector(loaded.Source);
+        if (loaded.Config is not { } c || loaded.Resolved is not { } r)
+        {
+            return v.Issues;
+        }
+
+        string fileId = Path.GetFileNameWithoutExtension(loaded.Source);
+        if (c.SchemaVersion != 1) v.Error("schemaVersion", "must be 1");
+        if (!WorkflowStore.IdPattern().IsMatch(c.Id))
+            v.Error("id", "must be lower-case letters, digits, '-' and '_', at most 64, starting with a letter or digit");
+        else if (c.Id != fileId)
+            v.Error("id", $"'{c.Id}' does not match the file name '{fileId}.json'");
+        if (c.Revision < 0) v.Error("revision", "must not be negative");
+
+        ValidateExtract(v, c.Extract);
+        ValidateParse(v, loaded, c.Parse, r.Parse);
+        ValidateReport(v, c.Report, c.Bridge);
+        return v.Issues;
+    }
+
+    private static void ValidateExtract(Collector v, ExtractConfig e)
+    {
+        NonNegative(v, "extract.context.threads", e.Context.Threads);
+        NonNegative(v, "extract.context.maxOpenArchives", e.Context.MaxOpenArchives);
+        NonNegative(v, "extract.context.maxActiveArchives", e.Context.MaxActiveArchives);
+        NonNegative(v, "extract.context.maxInnerArchives", e.Context.MaxInnerArchives);
+        Percent(v, "extract.context.maxCpuPercent", e.Context.MaxCpuPercent);
+
+        // The C API offers no way to add formats to a context, so only the built-in names work.
+        string[] formats = ["zip", "cab"];
+        if (e.Format is { Length: > 0 } f && !formats.Contains(f))
+            v.Error("extract.format", $"'{f}' is not a known format (zip, cab)");
+        if (e.InnerFormat is { Length: > 0 } inner)
+        {
+            if (!formats.Contains(inner)) v.Error("extract.innerFormat", $"'{inner}' is not a known format (zip, cab)");
+            if (string.IsNullOrEmpty(e.Format)) v.Error("extract.innerFormat", "needs extract.format");
+        }
+        if (!string.IsNullOrEmpty(e.Format) && e.Kind != ArchiveKind.Zip)
+            v.Warning("extract.kind", "is ignored because extract.format is set");
+
+        bool nested = e.Kind is ArchiveKind.ZipWithCab or ArchiveKind.CabWithZip or ArchiveKind.CabWithCab
+                      || !string.IsNullOrEmpty(e.InnerFormat);
+        if (!nested && e.Nested != new NestedConfig())
+            v.Warning("extract.nested", "is ignored for archives that are not nested");
+
+        for (int i = 0; i < e.Match.Extensions.Count; i++)
+        {
+            if (!e.Match.Extensions[i].StartsWith('.'))
+                v.Warning($"extract.match.extensions[{i}]", $"'{e.Match.Extensions[i]}' does not start with '.'");
+        }
+        // skipCrcCheck applies to every strategy; the other callback settings only to callback mode.
+        if (e.Strategy is ExtractStrategy.Locations or ExtractStrategy.Folder && e.Callback with { SkipCrcCheck = false } != new CallbackConfig())
+            v.Warning("extract.callback", $"is ignored with strategy '{Name(e.Strategy)}'");
+        if (e.Strategy is not (ExtractStrategy.Folder) && e.FolderOutput != new FolderOutputConfig())
+            v.Warning("extract.folderOutput", $"is ignored with strategy '{Name(e.Strategy)}'");
+        if (e.Callback.ChunkSizeKb > 0 && !e.Callback.Chunked)
+            v.Warning("extract.callback.chunkSizeKb", "is ignored unless extract.callback.chunked is true");
+    }
+
+    private static void ValidateParse(Collector v, LoadedConfig<WorkflowConfig> loaded, ParseConfig p, ParseConfig resolved)
+    {
+        NonNegative(v, "parse.context.threads", p.Context.Threads);
+        Percent(v, "parse.context.maxCpuPercent", p.Context.MaxCpuPercent);
+        if (p.Options.DefaultYear is < 0 or > 9999) v.Error("parse.options.defaultYear", "must be 0 or a year");
+
+        if (string.IsNullOrWhiteSpace(p.Parser))
+        {
+            v.Error("parse.parser", "must not be empty");
+        }
+        else if (ParserCatalog.Keys.TryGetValue(p.Parser, out IReadOnlyList<string>? keys))
+        {
+            foreach (string key in p.Settings.Keys.Where(k => !keys.Contains(k)))
+            {
+                string known = keys.Count == 0 ? "none" : string.Join(", ", keys);
+                v.Warning($"parse.settings.{key}", $"is not a setting of the '{p.Parser}' parser, so fbmp ignores it (known: {known})");
+            }
+            foreach (var (key, value) in resolved.Settings)
+            {
+                if (ParserCatalog.BooleanKeys.Contains(key) && !ParserCatalog.BooleanValues.Contains(value))
+                    v.Error($"parse.settings.{key}", $"'{value}' is not a boolean");
+            }
+            if (p.Parser == "pattern" && !p.Settings.ContainsKey("pattern"))
+                v.Error("parse.settings.pattern", "is required by the 'pattern' parser");
+            if (p.Parser == "csv" && resolved.Settings.TryGetValue("delimiter", out string? d)
+                && d is not ("tab" or "\\t") && d.Length != 1)
+                v.Error("parse.settings.delimiter", "must be one character or \"tab\"");
+            if (p.Parser == "csv" && resolved.Settings.TryGetValue("quote", out string? q) && q.Length != 1)
+                v.Error("parse.settings.quote", "must be one character");
+            if (p.Parser == "syslog" && resolved.Settings.TryGetValue("year", out string? y)
+                && !int.TryParse(y, NumberStyles.None, CultureInfo.InvariantCulture, out _))
+                v.Error("parse.settings.year", "must be a year");
+        }
+
+        if (p.Filter is not null)
+        {
+            ValidateFilter(v, "parse.filter", p.Filter);
+        }
+
+        for (int i = 0; i < resolved.Plugins.Count; i++)
+        {
+            string path = loaded.ResolvePath(resolved.Plugins[i]);
+            if (!File.Exists(path) && !Directory.Exists(path))
+                v.Error($"parse.plugins[{i}]", $"'{resolved.Plugins[i]}' does not exist");
+        }
+    }
+
+    private static void ValidateFilter(Collector v, string path, FilterNode f)
+    {
+        IReadOnlyList<string> ops = f.Operators();
+        if (ops.Count != 1)
+        {
+            v.Error(path, ops.Count == 0
+                ? "needs one operator (all, none, timeRange, contains, equals, prefix, exists, regex, and, or, not)"
+                : $"has {ops.Count} operators ({string.Join(", ", ops)}); use one per node, combined with and/or");
+            return;
+        }
+        string op = ops[0];
+        bool text = op is "contains" or "equals" or "prefix" or "regex";
+        if (f.Attribute is not null && !(text || op == "exists"))
+            v.Warning($"{path}.attribute", $"is ignored by '{op}'");
+        if (f.Attribute is "")
+            v.Error($"{path}.attribute", "must not be empty");
+        if (f.CaseInsensitive && !text)
+            v.Warning($"{path}.caseInsensitive", $"is ignored by '{op}'");
+
+        switch (op)
+        {
+            case "all" when f.All != true:
+            case "none" when f.None != true:
+                v.Error($"{path}.{op}", "must be true");
+                break;
+            case "exists":
+                if (f.Exists != true) v.Error($"{path}.exists", "must be true");
+                if (f.Attribute is null) v.Error($"{path}.attribute", "is required by 'exists'");
+                break;
+            case "timeRange" when f.TimeRange!.From >= f.TimeRange.To:
+                v.Error($"{path}.timeRange", "from must be before to");
+                break;
+            case "and" or "or":
+                IReadOnlyList<FilterNode> items = op == "and" ? f.And! : f.Or!;
+                if (items.Count == 0) v.Error($"{path}.{op}", "must not be empty");
+                for (int i = 0; i < items.Count; i++)
+                {
+                    ValidateFilter(v, $"{path}.{op}[{i}]", items[i]);
+                }
+                break;
+            case "not":
+                ValidateFilter(v, $"{path}.not", f.Not!);
+                break;
+        }
+    }
+
+    private static void ValidateReport(Collector v, JsonObject report, BridgeConfig bridge)
+    {
+        if (report["reporters"] is not JsonArray reporters || reporters.Count == 0)
+        {
+            v.Error("report.reporters", "must list at least one reporter");
+        }
+        else
+        {
+            for (int i = 0; i < reporters.Count; i++)
+            {
+                if (reporters[i] is not JsonObject r || r["type"]?.GetValueKind() != System.Text.Json.JsonValueKind.String)
+                    v.Error($"report.reporters[{i}]", "must be an object with a string \"type\"");
+            }
+        }
+
+        if (report["input"] is not JsonObject input)
+        {
+            v.Error("report.input", "is required");
+            return;
+        }
+        if (input["format"] is { } format && format.ToString() != "ndjson")
+            v.Error("report.input.format", "must be left out or \"ndjson\": the bridge always sends NDJSON");
+        if (input["fields"] is not JsonArray fields || fields.Count == 0)
+        {
+            v.Error("report.input.fields", "must list at least one field");
+            return;
+        }
+        for (int i = 0; i < fields.Count; i++)
+        {
+            if (fields[i] is not JsonObject field || field["name"]?.GetValueKind() != System.Text.Json.JsonValueKind.String)
+            {
+                v.Error($"report.input.fields[{i}]", "must be an object with a string \"name\"");
+                continue;
+            }
+            string name = field["name"]!.ToString();
+            string fieldPath = field["path"]?.ToString() ?? "$." + name;
+            string top = TopKey(fieldPath);
+            if (top.Length > 0 && !BridgeKeys.Contains(top))
+                v.Warning($"report.input.fields[{i}]",
+                    $"'{fieldPath}' does not match the bridge's record (ts, has_time, raw, line, offset, flags, source, attrs); parser attributes are under $.attrs");
+            if (top == "raw" && !bridge.IncludeRaw)
+                v.Warning($"report.input.fields[{i}]", "reads $.raw, but bridge.includeRaw is false");
+        }
+    }
+
+    private static string TopKey(string jsonPath)
+    {
+        if (!jsonPath.StartsWith("$.", StringComparison.Ordinal))
+        {
+            return "";
+        }
+        string rest = jsonPath[2..];
+        int end = rest.IndexOfAny(['.', '[']);
+        return end < 0 ? rest : rest[..end];
+    }
+
+    private static void CheckNativePath(Collector v, LoadedConfig<InstanceConfig> loaded, string path, string? value)
+    {
+        if (value is null) return;
+        string full = loaded.ResolvePath(value);
+        if (!File.Exists(full) && !Directory.Exists(full)) v.Error(path, $"'{value}' does not exist");
+    }
+
+    private static void Secret(Collector v, string path, string value)
+    {
+        if (!EnvReferences.HasReference(value))
+            v.Warning(path, "is written in clear text; use ${env:NAME} so the secret stays out of the file and the audit trail");
+    }
+
+    private static void NonNegative(Collector v, string path, int value)
+    {
+        if (value < 0) v.Error(path, "must not be negative");
+    }
+
+    private static void Percent(Collector v, string path, int value)
+    {
+        if (value is < 0 or > 100) v.Error(path, "must be 0-100");
+    }
+
+    private static string Name(ExtractStrategy s) => s.ToString().ToLowerInvariant();
+
+    private sealed class Collector(string source)
+    {
+        public List<ConfigIssue> Issues { get; } = [];
+
+        public void Error(string path, string message) => Issues.Add(ConfigIssue.Error(source, path, message));
+
+        public void Warning(string path, string message) => Issues.Add(ConfigIssue.Warning(source, path, message));
+    }
+}

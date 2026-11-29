@@ -1,0 +1,259 @@
+// Copyright (c) 2026 Ioannis Brant-Ioannidis
+// SPDX-License-Identifier: MIT
+
+using System.Text.Json.Nodes;
+using Fbmcp.Config.Model;
+using Fbmcp.Native;
+using Fbmcp.Native.Fbme;
+using Fbmcp.Native.Fbmp;
+
+namespace Fbmcp.Config.Native;
+
+/// <summary>
+/// Turns config sections into the native libraries' settings. This is the one place where
+/// config keys meet native fields; the parity tests check that every native field is reached.
+/// Pass resolved configs (with <c>${env:}</c> replaced).
+/// </summary>
+public static class NativeMapping
+{
+    private const ulong Mb = 1024 * 1024;
+
+    public static NativeLibraryPaths ToNativePaths(NativePathsConfig native, Func<string, string> resolvePath)
+    {
+        ArgumentNullException.ThrowIfNull(native);
+        ArgumentNullException.ThrowIfNull(resolvePath);
+        return new NativeLibraryPaths(
+            native.Fbme is null ? null : resolvePath(native.Fbme),
+            native.Fbmp is null ? null : resolvePath(native.Fbmp),
+            native.Fbmdr is null ? null : resolvePath(native.Fbmdr),
+            native.CheckVersions);
+    }
+
+    public static FbmeContextOptions ToFbmeContextOptions(ExtractContextConfig c)
+    {
+        ArgumentNullException.ThrowIfNull(c);
+        return new FbmeContextOptions
+        {
+            Threads = c.Threads,
+            MaxOpenArchives = c.MaxOpenArchives,
+            MaxActiveArchives = c.MaxActiveArchives,
+            MaxInnerArchives = c.MaxInnerArchives,
+            MemoryBudget = checked(c.MemoryBudgetMb * Mb),
+            MaxCpuPercent = c.MaxCpuPercent,
+        };
+    }
+
+    /// <summary>
+    /// The fbme output mode for a fixed strategy. <c>auto</c> has no single mode: the pipeline
+    /// starts with locations and hands the files fbmp cannot read in place to callback mode.
+    /// </summary>
+    public static FbmeOutputMode ToFbmeOutput(ExtractStrategy strategy) => strategy switch
+    {
+        ExtractStrategy.Locations => FbmeOutputMode.Locations,
+        ExtractStrategy.Callback => FbmeOutputMode.Callback,
+        ExtractStrategy.Folder => FbmeOutputMode.Folder,
+        _ => throw new ArgumentException("auto picks the output mode per file; pass a fixed mode.", nameof(strategy)),
+    };
+
+    /// <summary>
+    /// The fbme request for one run. Archives, the output mode and the output folder come from
+    /// the run; everything else from the config.
+    /// </summary>
+    public static FbmeRequest ToFbmeRequest(
+        ExtractConfig e, IReadOnlyList<string> archives, FbmeOutputMode output, string? outputDir = null)
+    {
+        ArgumentNullException.ThrowIfNull(e);
+        return new FbmeRequest
+        {
+            Archives = archives,
+            HintArchiveCount = e.Hints.ArchiveCount,
+            HintTotalBytes = e.Hints.TotalBytes,
+            HintExpectedEntries = e.Hints.ExpectedEntries,
+            Kind = e.Kind switch
+            {
+                ArchiveKind.Zip => FbmeArchiveKind.Zip,
+                ArchiveKind.Cab => FbmeArchiveKind.Cab,
+                ArchiveKind.ZipWithCab => FbmeArchiveKind.ZipWithCab,
+                ArchiveKind.CabWithZip => FbmeArchiveKind.CabWithZip,
+                ArchiveKind.CabWithCab => FbmeArchiveKind.CabWithCab,
+                _ => throw new ArgumentOutOfRangeException(nameof(e)),
+            },
+            Format = NullIfEmpty(e.Format),
+            InnerFormat = NullIfEmpty(e.InnerFormat),
+            Folder = NullIfEmpty(e.Folder),
+            Extensions = e.Match.Extensions,
+            Globs = e.Match.Globs,
+            PathGlobs = e.Match.PathGlobs,
+            Recursive = e.Match.Recursive,
+            CaseSensitive = e.Match.CaseSensitive,
+            Output = output,
+            CallbackSerial = e.Callback.Serial,
+            CallbackChunked = e.Callback.Chunked,
+            ChunkSize = checked(e.Callback.ChunkSizeKb * 1024),
+            SkipCrcCheck = e.Callback.SkipCrcCheck,
+            IoMode = e.IoMode switch
+            {
+                IoMode.Auto => FbmeIoMode.Auto,
+                IoMode.Read => FbmeIoMode.Read,
+                IoMode.Map => FbmeIoMode.Map,
+                _ => throw new ArgumentOutOfRangeException(nameof(e)),
+            },
+            OutputDir = outputDir,
+            FolderLayout = e.FolderOutput.Layout switch
+            {
+                FolderLayout.PerArchive => FbmeFolderLayout.PerArchive,
+                FolderLayout.RelativeToFolder => FbmeFolderLayout.RelativeToFolder,
+                FolderLayout.Flat => FbmeFolderLayout.Flat,
+                _ => throw new ArgumentOutOfRangeException(nameof(e)),
+            },
+            Overwrite = e.FolderOutput.Overwrite switch
+            {
+                OverwriteMode.Replace => FbmeOverwrite.Replace,
+                OverwriteMode.Skip => FbmeOverwrite.Skip,
+                OverwriteMode.Error => FbmeOverwrite.Error,
+                OverwriteMode.Rename => FbmeOverwrite.Rename,
+                _ => throw new ArgumentOutOfRangeException(nameof(e)),
+            },
+            SkipTimestamps = e.FolderOutput.SkipTimestamps,
+            SkipAttributes = e.FolderOutput.SkipAttributes,
+            Durable = e.FolderOutput.Durable,
+            InnerDetect = e.Nested.InnerDetect == InnerDetect.Magic ? FbmeInnerDetect.ByMagic : FbmeInnerDetect.ByExtension,
+            InnerFolder = e.Nested.InnerFolder,
+            InnerZipMode = e.Nested.InnerZipMode == InnerZipMode.Materialize ? FbmeInnerZipMode.Materialize : FbmeInnerZipMode.Stream,
+        };
+    }
+
+    public static FbmpContextOptions ToFbmpContextOptions(ParseContextConfig c)
+    {
+        ArgumentNullException.ThrowIfNull(c);
+        return new FbmpContextOptions
+        {
+            Threads = c.Threads,
+            MemoryBudget = checked(c.MemoryBudgetMb * Mb),
+            MaxCpuPercent = c.MaxCpuPercent,
+        };
+    }
+
+    public static FbmpSessionOptions ToFbmpSessionOptions(ParseOptionsConfig o)
+    {
+        ArgumentNullException.ThrowIfNull(o);
+        return new FbmpSessionOptions
+        {
+            CopyStrings = o.CopyStrings,
+            LineNumbers = o.LineNumbers,
+            Multiline = o.Multiline,
+            KeepMalformed = o.KeepMalformed,
+            AssumeSorted = o.AssumeSorted,
+            DefaultYear = o.DefaultYear,
+            MaxRecords = o.MaxRecords,
+            Encoding = o.Encoding switch
+            {
+                TextEncoding.Auto => FbmpEncoding.Auto,
+                TextEncoding.Utf8 => FbmpEncoding.Utf8,
+                TextEncoding.Utf16Le => FbmpEncoding.Utf16Le,
+                TextEncoding.Utf16Be => FbmpEncoding.Utf16Be,
+                _ => throw new ArgumentOutOfRangeException(nameof(o)),
+            },
+        };
+    }
+
+    /// <summary>Builds the fbmp filter. Null means keep every record. The caller disposes the result.</summary>
+    public static FbmpFilter? CompileFilter(FilterNode? node) => node is null ? null : Compile(node);
+
+    private static FbmpFilter Compile(FilterNode f)
+    {
+        IReadOnlyList<string> ops = f.Operators();
+        if (ops.Count != 1)
+        {
+            throw new ArgumentException($"A filter node needs exactly one operator, not {ops.Count}.", nameof(f));
+        }
+        switch (ops[0])
+        {
+            case "all": return FbmpFilter.All();
+            case "none": return FbmpFilter.None();
+            case "timeRange": return FbmpFilter.TimeRange(f.TimeRange!.From, f.TimeRange.To);
+            case "contains": return Text(f, FbmpTextOp.Contains, f.Contains!);
+            case "equals": return Text(f, FbmpTextOp.Equals, f.EqualTo!);
+            case "prefix": return Text(f, FbmpTextOp.Prefix, f.Prefix!);
+            case "exists": return FbmpFilter.Attribute(f.Attribute!, FbmpTextOp.Exists, "");
+            case "regex": return FbmpFilter.Regex(f.Attribute, f.Regex!, f.CaseInsensitive);
+            case "not":
+                using (FbmpFilter inner = Compile(f.Not!))
+                {
+                    return FbmpFilter.Not(inner);
+                }
+            default:
+                return Combine(ops[0] == "and" ? f.And! : f.Or!, ops[0] == "and");
+        }
+    }
+
+    private static FbmpFilter Text(FilterNode f, FbmpTextOp op, string value) =>
+        f.Attribute is null
+            ? FbmpFilter.Text(op, value, f.CaseInsensitive)
+            : FbmpFilter.Attribute(f.Attribute, op, value, f.CaseInsensitive);
+
+    private static FbmpFilter Combine(IReadOnlyList<FilterNode> items, bool and)
+    {
+        if (items.Count == 0)
+        {
+            throw new ArgumentException($"'{(and ? "and" : "or")}' needs at least one filter.", nameof(items));
+        }
+        FbmpFilter acc = Compile(items[0]);
+        for (int i = 1; i < items.Count; i++)
+        {
+            using FbmpFilter next = Compile(items[i]);
+            using FbmpFilter previous = acc;
+            acc = and ? FbmpFilter.And(previous, next) : FbmpFilter.Or(previous, next);
+        }
+        return acc;
+    }
+
+    /// <summary>Reporter keys that hold file paths. Relative ones are resolved (see <see cref="ToFbmdrConfig"/>).</summary>
+    public static IReadOnlyList<string> ReporterPathKeys { get; } = ["path", "dead_letter_path", "ca_file", "plugin"];
+
+    /// <summary>
+    /// The fbmdr config text: the report section with <c>input.format</c> set to ndjson. With
+    /// <paramref name="resolvePath"/>, relative reporter paths and <c>runtime.plugin_dirs</c> are made
+    /// absolute, so a run does not depend on the process's current folder. "-" (stdout) is kept.
+    /// </summary>
+    public static string ToFbmdrConfig(JsonObject report, Func<string, string>? resolvePath = null)
+    {
+        ArgumentNullException.ThrowIfNull(report);
+        var copy = (JsonObject)report.DeepClone();
+        if (resolvePath is not null)
+        {
+            if (copy["reporters"] is JsonArray reporters)
+            {
+                foreach (JsonObject reporter in reporters.OfType<JsonObject>())
+                {
+                    foreach (string key in ReporterPathKeys)
+                    {
+                        if (reporter[key] is JsonValue v && v.TryGetValue(out string? p) && p is { Length: > 0 } and not "-")
+                        {
+                            reporter[key] = resolvePath(p);
+                        }
+                    }
+                }
+            }
+            if (copy["runtime"]?["plugin_dirs"] is JsonArray dirs)
+            {
+                for (int i = 0; i < dirs.Count; i++)
+                {
+                    if (dirs[i] is JsonValue v && v.TryGetValue(out string? p))
+                    {
+                        dirs[i] = resolvePath(p);
+                    }
+                }
+            }
+        }
+        if (copy["input"] is not JsonObject input)
+        {
+            input = new JsonObject();
+            copy["input"] = input;
+        }
+        input["format"] = "ndjson";
+        return copy.ToJsonString();
+    }
+
+    private static string? NullIfEmpty(string? s) => string.IsNullOrEmpty(s) ? null : s;
+}

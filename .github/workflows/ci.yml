@@ -1,0 +1,128 @@
+# Copyright (c) 2026 Ioannis Brant-Ioannidis
+# SPDX-License-Identifier: MIT
+
+# Builds the native libraries from fbme, fbmp and fbmdr, then builds and tests
+# fbmcp-w against them. The four repos are checked out side by side, the same
+# layout as on a developer machine.
+#
+# The Windows job may fail for now: fbme and fbmp have not compiled their
+# Windows code yet (docs/plan.md, phase 6). Remove continue-on-error once it passes.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: fbmcp-w
+      # FBMCP_REPOS_TOKEN is only needed if the sibling repos are private.
+      - uses: actions/checkout@v4
+        with:
+          repository: fbmcp/fbme
+          path: fbme
+          token: ${{ secrets.FBMCP_REPOS_TOKEN || github.token }}
+      - uses: actions/checkout@v4
+        with:
+          repository: fbmcp/fbmp
+          path: fbmp
+          token: ${{ secrets.FBMCP_REPOS_TOKEN || github.token }}
+      - uses: actions/checkout@v4
+        with:
+          repository: fbmcp/fbmdr
+          path: fbmdr
+          token: ${{ secrets.FBMCP_REPOS_TOKEN || github.token }}
+
+      - name: Install PCRE2 (fbmp regex filters)
+        run: brew install pcre2
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: fbmcp-w/global.json
+
+      - name: Build the native libraries
+        working-directory: fbmcp-w
+        run: scripts/build-native.sh
+
+      - name: Build
+        working-directory: fbmcp-w
+        run: dotnet build -c Release
+
+      - name: Test
+        working-directory: fbmcp-w
+        run: dotnet test -c Release --no-build --logger "trx;LogFileName=results.trx"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-results
+          path: fbmcp-w/tests/**/TestResults/*.trx
+
+      - name: Package
+        working-directory: fbmcp-w
+        env:
+          FBMCP_SKIP_TESTS: "1"
+        run: scripts/package.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-osx-arm64
+          path: |
+            fbmcp-w/artifacts/*.tar.gz
+            fbmcp-w/artifacts/*.sha256
+
+  windows:
+    runs-on: windows-2022
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: fbmcp-w
+      - uses: actions/checkout@v4
+        with:
+          repository: fbmcp/fbme
+          path: fbme
+          token: ${{ secrets.FBMCP_REPOS_TOKEN || github.token }}
+      - uses: actions/checkout@v4
+        with:
+          repository: fbmcp/fbmp
+          path: fbmp
+          token: ${{ secrets.FBMCP_REPOS_TOKEN || github.token }}
+      - uses: actions/checkout@v4
+        with:
+          repository: fbmcp/fbmdr
+          path: fbmdr
+          token: ${{ secrets.FBMCP_REPOS_TOKEN || github.token }}
+
+      - name: Install PCRE2 and curl (static, dynamic CRT)
+        shell: pwsh
+        run: vcpkg install pcre2:x64-windows-static-md curl:x64-windows-static-md
+
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: fbmcp-w/global.json
+
+      - name: Build the native libraries
+        working-directory: fbmcp-w
+        shell: pwsh
+        run: scripts/build-native.ps1
+
+      - name: Build
+        working-directory: fbmcp-w
+        run: dotnet build -c Release
+
+      - name: Test
+        working-directory: fbmcp-w
+        run: dotnet test -c Release --no-build

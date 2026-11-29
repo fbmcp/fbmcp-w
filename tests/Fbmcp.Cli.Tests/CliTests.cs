@@ -1,0 +1,338 @@
+// Copyright (c) 2026 Ioannis Brant-Ioannidis
+// SPDX-License-Identifier: MIT
+
+using System.Text.Json;
+using Fbmcp.Cli;
+
+namespace Fbmcp.Cli.Tests;
+
+/// <summary>Runs the real commands in-process against a copy of examples/.</summary>
+public sealed class CliTests : IDisposable
+{
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "fbmcp-cli-tests-" + Guid.NewGuid().ToString("N"));
+    private readonly Dictionary<string, string> _env = new() { ["FBMCP_AUDIT_KEY"] = new string('k', 32) };
+
+    public CliTests()
+    {
+        string examples = Path.Combine(RepoRoot(), "examples");
+        foreach (string file in Directory.EnumerateFiles(examples, "*.json", SearchOption.AllDirectories))
+        {
+            string target = Path.Combine(_root, Path.GetRelativePath(examples, file));
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            File.Copy(file, target);
+        }
+    }
+
+    private string Config => Path.Combine(_root, "fbmcp.json");
+
+    public void Dispose()
+    {
+        try
+        {
+            Directory.Delete(_root, recursive: true);
+        }
+        catch (IOException)
+        {
+            // Leftover temp files are harmless.
+        }
+    }
+
+    private (int Code, string Out, string Err) Run(params string[] args)
+    {
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        int code = CliApp.Run([.. args, "--config", Config], output, error, _env);
+        return (code, output.ToString(), error.ToString());
+    }
+
+    [Fact]
+    public void Version_shows_the_native_libraries()
+    {
+        var (code, output, _) = Run("version");
+        Assert.Equal(ExitCodes.Ok, code);
+        Assert.Contains("fbme ", output, StringComparison.Ordinal);
+        Assert.Contains("fbmdr ", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Validate_passes_for_the_examples()
+    {
+        var (code, output, error) = Run("validate");
+        Assert.True(code == ExitCodes.Ok, error);
+        Assert.Contains("ok: driver-logs", output, StringComparison.Ordinal);
+        Assert.Contains("0 error(s)", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Validate_fails_with_code_2_and_names_the_problem()
+    {
+        _env.Remove("FBMCP_AUDIT_KEY");
+        File.WriteAllText(Path.Combine(_root, "workflows", "broken.json"), """{ "id": "broken", "parse": { "parser": "pattern" } }""");
+
+        var (code, _, error) = Run("validate");
+
+        Assert.Equal(ExitCodes.InvalidConfig, code);
+        Assert.Contains("FBMCP_AUDIT_KEY", error, StringComparison.Ordinal);
+        Assert.Contains("parse.settings.pattern", error, StringComparison.Ordinal);
+        Assert.Contains("report.reporters", error, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Validate_with_set_needs_a_workflow() =>
+        Assert.Equal(ExitCodes.InvalidConfig, Run("validate", "--set", "parse.parser=jsonl").Code);
+
+    [Fact]
+    public void Validate_applies_set_to_one_workflow()
+    {
+        var (code, _, error) = Run("validate", "-w", "driver-logs", "--set", "parse.parser=no_such_parser");
+        Assert.Equal(ExitCodes.InvalidConfig, code);
+        Assert.Contains("fbmp has no parser 'no_such_parser'", error, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Config_show_prints_the_effective_config_with_overrides()
+    {
+        var (code, output, _) = Run("config", "show", "-w", "driver-logs", "--set", "extract.kind=cab");
+
+        Assert.Equal(ExitCodes.Ok, code);
+        using var doc = JsonDocument.Parse(output);
+        Assert.Equal("cab", doc.RootElement.GetProperty("extract").GetProperty("kind").GetString());
+        Assert.True(doc.RootElement.GetProperty("parse").GetProperty("options").GetProperty("lineNumbers").GetBoolean());
+    }
+
+    [Fact]
+    public void Config_show_never_expands_env_references()
+    {
+        var (_, output, _) = Run("config", "show");
+        Assert.Contains("${env:FBMCP_AUDIT_KEY}", output, StringComparison.Ordinal);
+        Assert.DoesNotContain(_env["FBMCP_AUDIT_KEY"], output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Config_show_sources_names_the_layer_of_each_value()
+    {
+        var (_, output, _) = Run("config", "show", "-w", "driver-logs", "--sources", "--set", "extract.ioMode=map");
+        string[] lines = output.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+
+        Assert.Contains(lines, l => l.StartsWith("extract.ioMode ", StringComparison.Ordinal) && l.TrimEnd().EndsWith("cli", StringComparison.Ordinal));
+        Assert.Contains(lines, l => l.StartsWith("extract.kind ", StringComparison.Ordinal) && l.TrimEnd().EndsWith("file", StringComparison.Ordinal));
+        Assert.Contains(lines, l => l.StartsWith("extract.match.caseSensitive ", StringComparison.Ordinal) && l.TrimEnd().EndsWith("defaults", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("instance")]
+    [InlineData("workflow")]
+    public void Config_schema_prints_a_json_schema(string which)
+    {
+        var (code, output, _) = Run("config", "schema", which);
+        Assert.Equal(ExitCodes.Ok, code);
+        using var doc = JsonDocument.Parse(output);
+        Assert.Equal("https://json-schema.org/draft/2020-12/schema", doc.RootElement.GetProperty("$schema").GetString());
+    }
+
+    [Fact]
+    public void Workflow_snapshot_history_and_list()
+    {
+        var first = Run("workflow", "snapshot", "driver-logs");
+        var second = Run("workflow", "snapshot", "driver-logs");
+        var history = Run("workflow", "history", "driver-logs");
+        var list = Run("workflow", "list");
+
+        Assert.Contains("recorded r1", first.Out, StringComparison.Ordinal);
+        Assert.Contains("unchanged, r1", second.Out, StringComparison.Ordinal);
+        Assert.StartsWith("r1 ", history.Out, StringComparison.Ordinal);
+        Assert.Contains("local", history.Out, StringComparison.Ordinal);
+        Assert.Contains("driver-logs", list.Out, StringComparison.Ordinal);
+        Assert.Contains("r1", list.Out, StringComparison.Ordinal);
+    }
+
+    private string LogZip()
+    {
+        string zip = Path.Combine(_root, "setup.zip");
+        if (File.Exists(zip)) return zip;
+        using var archive = System.IO.Compression.ZipFile.Open(zip, System.IO.Compression.ZipArchiveMode.Create);
+        using (var w = new StreamWriter(archive.CreateEntry("logs/app.log").Open()))
+        {
+            w.Write("2026-11-29T10:00:01Z [WARN] io db: timeout after 5s\n2026-11-29T10:00:02Z [INFO] io db: fine\n");
+        }
+        return zip;
+    }
+
+    [Fact]
+    public void Run_reports_the_rows_and_records_a_revision()
+    {
+        var (code, output, error) = Run("run", "-w", "driver-logs", "-a", LogZip());
+
+        Assert.True(code == ExitCodes.Ok, error);
+        Assert.Contains("succeeded", output, StringComparison.Ordinal);
+        Assert.Contains("1 row(s) reported", output, StringComparison.Ordinal);
+        Assert.Contains("driver-logs r1", output, StringComparison.Ordinal);
+        Assert.True(File.Exists(Path.Combine(_root, "workflows", "out", "report.db")));
+        Assert.Single(Directory.GetDirectories(Path.Combine(_root, "work", "runs")));
+    }
+
+    [Fact]
+    public void Run_json_prints_the_result()
+    {
+        var (code, output, _) = Run("run", "-w", "driver-logs", "-a", LogZip(), "--json");
+
+        Assert.Equal(ExitCodes.Ok, code);
+        using var doc = JsonDocument.Parse(output);
+        Assert.Equal("succeeded", doc.RootElement.GetProperty("status").GetString());
+        Assert.Equal(1, doc.RootElement.GetProperty("report").GetProperty("rowsOut").GetInt32());
+    }
+
+    [Fact]
+    public void Run_with_a_missing_archive_exits_1()
+    {
+        var (code, _, error) = Run("run", "-w", "driver-logs", "-a", Path.Combine(_root, "nope.zip"));
+        Assert.Equal(ExitCodes.Failed, code);
+        Assert.Contains("does not exist", error, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Run_with_an_invalid_workflow_exits_2()
+    {
+        // Caught by the checks without native code...
+        Assert.Equal(ExitCodes.InvalidConfig, Run("run", "-w", "driver-logs", "-a", LogZip(), "--set", "extract.context.maxCpuPercent=200").Code);
+
+        // ...and by the native checks, before anything is read.
+        var (code, _, error) = Run("run", "-w", "driver-logs", "-a", LogZip(), "--set", "parse.parser=no_such_parser");
+        Assert.Equal(ExitCodes.InvalidConfig, code);
+        Assert.Contains("no_such_parser", error, StringComparison.Ordinal);
+        Assert.False(Directory.Exists(Path.Combine(_root, "work", "runs")));
+    }
+
+    [Fact]
+    public void Run_with_a_cancelled_token_exits_130()
+    {
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        int code = CliApp.Run(["run", "-w", "driver-logs", "-a", LogZip(), "--config", Config], output, error, _env, cts.Token);
+        Assert.Equal(ExitCodes.Cancelled, code);
+    }
+
+    private string AuditDir => Path.Combine(_root, "audit");
+
+    private List<JsonDocument> AuditEntries() =>
+        Directory.GetFiles(AuditDir, "*.ndjson").Order(StringComparer.Ordinal)
+            .SelectMany(File.ReadAllLines).Select(l => JsonDocument.Parse(l)).ToList();
+
+    private static string Type(JsonDocument d) => d.RootElement.GetProperty("type").GetString()!;
+
+    [Fact]
+    public void A_run_is_recorded_in_the_audit_trail_and_verifies()
+    {
+        var (_, output, _) = Run("run", "-w", "driver-logs", "-a", LogZip(), "--json");
+        string runId = JsonDocument.Parse(output).RootElement.GetProperty("runId").GetString()!;
+
+        var types = AuditEntries().Select(Type).ToList();
+        Assert.Equal(
+            ["command.started", "config.validated", "workflow.revision.recorded", "run.started", "archive.checked",
+             "stage.started", "stage.finished", "stage.finished", "run.files", "run.finished", "command.finished"],
+            types);
+
+        var (code, verified, _) = Run("audit", "verify");
+        Assert.True(code == ExitCodes.Ok, verified);
+        Assert.Contains("ok, 11 entries", verified, StringComparison.Ordinal);
+        Assert.Contains("signatures checked", verified, StringComparison.Ordinal);
+
+        var (exportCode, export, _) = Run("audit", "export", "--run", runId);
+        Assert.Equal(ExitCodes.Ok, exportCode);
+        using var doc = JsonDocument.Parse(export);
+        Assert.True(doc.RootElement.GetProperty("trailVerified").GetBoolean());
+        Assert.Equal("logs/app.log", doc.RootElement.GetProperty("files")[0].GetProperty("path").GetString());
+    }
+
+    [Fact]
+    public void Audit_verify_fails_when_an_entry_was_changed()
+    {
+        Run("run", "-w", "driver-logs", "-a", LogZip());
+        string day = Directory.GetFiles(AuditDir, "*.ndjson").Single();
+        string[] lines = File.ReadAllLines(day);
+        lines[4] = lines[4].Replace("\"size\":", "\"size\":1", StringComparison.Ordinal);
+        File.WriteAllLines(day, lines);
+
+        var (code, output, error) = Run("audit", "verify");
+
+        Assert.Equal(ExitCodes.Failed, code);
+        Assert.Contains("BROKEN", output, StringComparison.Ordinal);
+        Assert.Contains(":5 (seq 5)", error, StringComparison.Ordinal);
+
+        // The broken trail is not extended: the next run stops.
+        File.WriteAllLines(day, lines.Take(3));
+        var (runCode, _, runError) = Run("run", "-w", "driver-logs", "-a", LogZip());
+        Assert.Equal(ExitCodes.Failed, runCode);
+        Assert.Contains("audit trail", runError, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_refused_run_is_recorded_too()
+    {
+        var (code, _, _) = Run("run", "-w", "driver-logs", "-a", LogZip(), "--set", "parse.parser=no_such_parser");
+        Assert.Equal(ExitCodes.InvalidConfig, code);
+
+        List<JsonDocument> entries = AuditEntries();
+        JsonElement validated = entries.Single(e => Type(e) == "config.validated").RootElement.GetProperty("data");
+        Assert.Equal(1, validated.GetProperty("errors").GetInt32());
+        Assert.Contains("parse.parser (cli)", validated.GetProperty("overrides").EnumerateArray().Select(o => o.GetString()));
+        Assert.Equal(2, entries.Single(e => Type(e) == "command.finished").RootElement.GetProperty("data").GetProperty("exitCode").GetInt32());
+        Assert.DoesNotContain(entries, e => Type(e) == "run.started");
+    }
+
+    [Fact]
+    public void A_changed_workflow_is_recorded_with_its_changes()
+    {
+        Run("workflow", "snapshot", "driver-logs");
+        string file = Path.Combine(_root, "workflows", "driver-logs.json");
+        File.WriteAllText(file, File.ReadAllText(file).Replace("\"zip\"", "\"cab\"", StringComparison.Ordinal));
+        Run("workflow", "snapshot", "driver-logs");
+
+        JsonElement second = AuditEntries().Where(e => Type(e) == "workflow.revision.recorded").Last().RootElement.GetProperty("data");
+        Assert.Equal(2, second.GetProperty("revision").GetInt32());
+        Assert.Equal(1, second.GetProperty("previousRevision").GetInt32());
+        JsonElement change = second.GetProperty("changes").EnumerateArray().Single(c => c.GetProperty("path").GetString() == "extract.kind");
+        Assert.Equal("zip", change.GetProperty("old").GetString());
+        Assert.Equal("cab", change.GetProperty("new").GetString());
+    }
+
+    [Fact]
+    public void Commands_that_change_state_need_the_audit_key()
+    {
+        _env.Remove("FBMCP_AUDIT_KEY");
+        Assert.Equal(ExitCodes.InvalidConfig, Run("workflow", "snapshot", "driver-logs").Code);
+        Assert.Equal(ExitCodes.InvalidConfig, Run("run", "-w", "driver-logs", "-a", LogZip()).Code);
+        Assert.False(Directory.Exists(Path.Combine(_root, "work")));
+    }
+
+    [Fact]
+    public void An_unsigned_trail_says_so()
+    {
+        _env.Remove("FBMCP_AUDIT_KEY");
+        Run("validate", "--set", "x=1", "-w", "driver-logs"); // Not audited: the instance is invalid without a key.
+        File.WriteAllText(Config, """{ "audit": { "allowUnsigned": true }, "workflowsDir": "./workflows" }""");
+
+        Assert.Equal(ExitCodes.Ok, Run("workflow", "snapshot", "driver-logs").Code);
+        Assert.Equal("audit.unsigned", Type(AuditEntries()[0]));
+        var (_, _, notes) = Run("audit", "verify");
+        Assert.Contains("not signed", notes, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_bad_workflow_id_is_rejected() =>
+        Assert.Equal(ExitCodes.InvalidConfig, Run("workflow", "history", "../etc").Code);
+
+    private static string RepoRoot()
+    {
+        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "fbmcp-w.slnx")))
+            {
+                return dir.FullName;
+            }
+        }
+        throw new InvalidOperationException("fbmcp-w.slnx not found");
+    }
+}

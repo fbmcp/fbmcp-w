@@ -1,0 +1,214 @@
+// Copyright (c) 2026 Ioannis Brant-Ioannidis
+// SPDX-License-Identifier: MIT
+
+using System.ComponentModel;
+using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
+using Fbmcp.Config.Json;
+
+namespace Fbmcp.Config.Model;
+
+/// <summary>
+/// One workflow (<c>workflows/&lt;id&gt;.json</c>): one section per library.
+/// Defaults are the native libraries' own defaults.
+/// </summary>
+public sealed record WorkflowConfig
+{
+    [JsonPropertyName("$schema")]
+    [Description("Optional link to the JSON Schema, for editors. Ignored by fbmcp-w.")]
+    public string? Schema { get; set; }
+
+    [Description("The config format version. Must be 1.")]
+    public int SchemaVersion { get; set; } = 1;
+
+    [Description("The workflow id. Must match the file name.")]
+    public string Id { get; set; } = "";
+
+    [Description("Set by fbmcp-w when it writes the file. The history is authoritative. Not part of the hash.")]
+    public long Revision { get; set; }
+
+    public string? Description { get; set; }
+
+    [Description("fbme: which archives and files to extract, and how.")]
+    public ExtractConfig Extract { get; set; } = new();
+
+    [Description("fbmp: how to parse the extracted files.")]
+    public ParseConfig Parse { get; set; } = new();
+
+    [Description("fbmdr: its own config schema, passed through. input.format is always ndjson.")]
+    public JsonObject Report { get; set; } = [];
+
+    [Description("How fbmp records become fbmdr NDJSON lines.")]
+    public BridgeConfig Bridge { get; set; } = new();
+
+    public WorkflowAuditConfig Audit { get; set; } = new();
+}
+
+public sealed record ExtractConfig
+{
+    public ExtractContextConfig Context { get; set; } = new();
+
+    public ArchiveKind Kind { get; set; } = ArchiveKind.Zip;
+
+    [Description("Instead of kind: the inputs' format name (\"zip\", \"cab\").")]
+    public string? Format { get; set; }
+
+    [Description("Instead of kind: the inner archives' format name, for nested archives.")]
+    public string? InnerFormat { get; set; }
+
+    [Description("The folder in the archive to look in. Null or \"\" is the root.")]
+    public string? Folder { get; set; }
+
+    public MatchConfig Match { get; set; } = new();
+
+    public NestedConfig Nested { get; set; } = new();
+
+    public ExtractStrategy Strategy { get; set; } = ExtractStrategy.Auto;
+
+    public CallbackConfig Callback { get; set; } = new();
+
+    [Description("Settings for the folder strategy. Files go to a temporary run folder that is deleted afterwards.")]
+    public FolderOutputConfig FolderOutput { get; set; } = new();
+
+    public IoMode IoMode { get; set; } = IoMode.Auto;
+
+    public HintsConfig Hints { get; set; } = new();
+}
+
+/// <summary>fbme context settings. Zero means the fbme default.</summary>
+public sealed record ExtractContextConfig
+{
+    public int Threads { get; set; }
+    public int MaxOpenArchives { get; set; }
+    public int MaxActiveArchives { get; set; }
+    public int MaxInnerArchives { get; set; }
+    public ulong MemoryBudgetMb { get; set; }
+
+    [Description("1-100; 0 means no limit.")]
+    public int MaxCpuPercent { get; set; }
+}
+
+public sealed record MatchConfig
+{
+    [Description("File extensions, for example \".log\".")]
+    public IReadOnlyList<string> Extensions { get; set; } = [];
+
+    [Description("Globs on the file name.")]
+    public IReadOnlyList<string> Globs { get; set; } = [];
+
+    [Description("Globs on the path below folder.")]
+    public IReadOnlyList<string> PathGlobs { get; set; } = [];
+
+    [Description("Include sub-folders.")]
+    public bool Recursive { get; set; }
+
+    public bool CaseSensitive { get; set; }
+}
+
+public sealed record NestedConfig
+{
+    public InnerDetect InnerDetect { get; set; } = InnerDetect.Extension;
+
+    [Description("The folder of the outer archive to look for inner archives in. Null is anywhere.")]
+    public string? InnerFolder { get; set; }
+
+    public InnerZipMode InnerZipMode { get; set; } = InnerZipMode.Stream;
+}
+
+public sealed record CallbackConfig
+{
+    [Description("One thread, in archive order.")]
+    public bool Serial { get; set; }
+
+    [Description("Hand files over in pieces of chunkSizeKb instead of whole.")]
+    public bool Chunked { get; set; }
+
+    [Description("0 means 1024 (1 MB).")]
+    public ulong ChunkSizeKb { get; set; }
+
+    [Description("Skip CRC checks: in fbme (callback, folder) and in fbmp for files read in place. Stored files are then read zero-copy.")]
+    public bool SkipCrcCheck { get; set; }
+}
+
+public sealed record FolderOutputConfig
+{
+    public FolderLayout Layout { get; set; } = FolderLayout.PerArchive;
+    public OverwriteMode Overwrite { get; set; } = OverwriteMode.Replace;
+    public bool SkipTimestamps { get; set; }
+    public bool SkipAttributes { get; set; }
+
+    [Description("Flush each file to the disk.")]
+    public bool Durable { get; set; }
+}
+
+/// <summary>Size hints that help fbme plan its work. Zero means unknown.</summary>
+public sealed record HintsConfig
+{
+    public ulong ArchiveCount { get; set; }
+    public ulong TotalBytes { get; set; }
+    public ulong ExpectedEntries { get; set; }
+}
+
+public sealed record ParseConfig
+{
+    public ParseContextConfig Context { get; set; } = new();
+
+    [Description("lines, pattern, jsonl, syslog, logfmt, csv, or a plugin's parser name.")]
+    public string Parser { get; set; } = "lines";
+
+    [Description("The parser's settings. Values may be strings, numbers, booleans or lists of strings.")]
+    [JsonConverter(typeof(ParserSettingsConverter))]
+    public Dictionary<string, string> Settings { get; set; } = [];
+
+    public ParseOptionsConfig Options { get; set; } = new();
+
+    [Description("Which records to keep. Null keeps all.")]
+    public FilterNode? Filter { get; set; }
+
+    [Description("fbmp parser plugin files or folders. Relative to the workflow file.")]
+    public IReadOnlyList<string> Plugins { get; set; } = [];
+}
+
+/// <summary>fbmp context settings. Zero means the fbmp default.</summary>
+public sealed record ParseContextConfig
+{
+    [Description("0 means the number of performance cores.")]
+    public int Threads { get; set; }
+
+    [Description("0 means 25% of RAM, at most 16 GB.")]
+    public ulong MemoryBudgetMb { get; set; }
+
+    [Description("1-100; 0 means 100.")]
+    public int MaxCpuPercent { get; set; }
+}
+
+public sealed record ParseOptionsConfig
+{
+    public bool CopyStrings { get; set; }
+    public bool LineNumbers { get; set; } = true;
+    public bool Multiline { get; set; } = true;
+    public bool KeepMalformed { get; set; }
+    public bool AssumeSorted { get; set; }
+
+    [Description("Year for timestamps without one. 0 means the current year.")]
+    public int DefaultYear { get; set; }
+
+    [Description("0 means no limit.")]
+    public ulong MaxRecords { get; set; }
+
+    public TextEncoding Encoding { get; set; } = TextEncoding.Auto;
+}
+
+public sealed record BridgeConfig
+{
+    public DuplicateAttributes DuplicateAttributes { get; set; } = DuplicateAttributes.First;
+
+    [Description("Add the record as written (\"raw\") to each NDJSON line.")]
+    public bool IncludeRaw { get; set; }
+}
+
+public sealed record WorkflowAuditConfig
+{
+    [Description("Also compute SHA-256 of files read in place (locations strategy). Reads them twice.")]
+    public bool HashFiles { get; set; }
+}

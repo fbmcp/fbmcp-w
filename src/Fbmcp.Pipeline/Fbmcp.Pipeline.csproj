@@ -1,0 +1,20 @@
+<!-- Copyright (c) 2026 Ioannis Brant-Ioannidis -->
+<!-- SPDX-License-Identifier: MIT -->
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Fbmcp.Pipeline</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <Description>fbmcp-w runs: extract with fbme, parse with fbmp, report with fbmdr.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../Fbmcp.Config/Fbmcp.Config.csproj" />
+    <ProjectReference Include="../Fbmcp.Audit/Fbmcp.Audit.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Fbmcp.Pipeline.Tests" />
+  </ItemGroup>
+
+</Project>

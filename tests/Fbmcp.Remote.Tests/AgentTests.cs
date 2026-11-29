@@ -1,0 +1,258 @@
+// Copyright (c) 2026 Ioannis Brant-Ioannidis
+// SPDX-License-Identifier: MIT
+
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Fbmcp.Config.Validation;
+using Fbmcp.Pipeline;
+
+namespace Fbmcp.Remote.Tests;
+
+public sealed class AgentTests : IDisposable
+{
+    private readonly RemoteFixture _fx = new();
+    private readonly HttpRemoteApi _client;
+
+    public AgentTests()
+    {
+        _client = _fx.Client();
+        _fx.WriteLocal(RemoteFixture.Workflow());
+    }
+
+    public void Dispose()
+    {
+        _client.Dispose();
+        _fx.Dispose();
+    }
+
+    private static readonly AgentOptions Fast = new()
+    {
+        PollWaitSeconds = 0,
+        IdleDelay = TimeSpan.FromMilliseconds(20),
+        ErrorDelay = TimeSpan.FromMilliseconds(20),
+        MaxErrorDelay = TimeSpan.FromMilliseconds(100),
+        SyncInterval = TimeSpan.FromHours(1),
+        AuditShipInterval = TimeSpan.FromMilliseconds(200),
+        EventFlushInterval = TimeSpan.FromMilliseconds(20),
+        ReportDeadline = TimeSpan.FromSeconds(10),
+    };
+
+    private AgentService Agent(IRunObserver? runObserver = null) => new(new AgentContext
+    {
+        Instance = _fx.Instance(),
+        Api = _client,
+        Trail = _fx.Trail(),
+        Environment = _fx.Env,
+        NativeCheck = wf => NativeValidator.ValidateWorkflow(wf),
+        Options = Fast,
+        RunObserver = runObserver,
+    });
+
+    private WorkItem Item(string workId = "work-1", string? archive = null, string workflow = "wf") => new()
+    {
+        WorkId = workId,
+        WorkflowId = workflow,
+        Archives = [archive ?? _fx.Zip()],
+        RequestedBy = "alice",
+        RequestId = "req-1",
+    };
+
+    [Fact]
+    public async Task Work_is_claimed_run_and_reported()
+    {
+        using AgentService agent = Agent();
+        RunResult? r = await agent.HandleAsync(Item(), CancellationToken.None);
+
+        Assert.NotNull(r);
+        Assert.Equal(RunStatus.Succeeded, r.Status);
+        Assert.Equal(3UL, r.Report!.RowsOut);
+
+        List<RemoteRunEvent> events = _fx.Api.EventsOf(r.RunId);
+        Assert.Equal(RunEventTypes.RunStarted, events[0].Type);
+        Assert.Equal(RemoteEventsObserver.RunResultType, events[^1].Type);
+        Assert.Equal(Enumerable.Range(1, events.Count).Select(i => (long)i), events.Select(e => e.Seq));
+        Assert.Equal("succeeded", events[^1].Data["status"]!.GetValue<string>());
+
+        List<string> audit = _fx.AuditTypes();
+        Assert.True(audit.IndexOf("work.claimed") < audit.IndexOf("run.started"));
+        Assert.Equal("work.finished", audit[^1]);
+        _fx.AssertAuditVerifies();
+    }
+
+    [Fact]
+    public async Task The_requester_is_the_actor_in_the_audit_trail()
+    {
+        using AgentService agent = Agent();
+        await agent.HandleAsync(Item(), CancellationToken.None);
+
+        string line = Directory.GetFiles(_fx.AuditDir, "????-??-??.ndjson").SelectMany(File.ReadAllLines)
+            .First(l => l.Contains("\"type\":\"work.claimed\"", StringComparison.Ordinal));
+        Assert.Equal("remote:alice", JsonNode.Parse(line)!["actor"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task The_same_work_id_never_runs_twice()
+    {
+        using AgentService agent = Agent();
+        Assert.NotNull(await agent.HandleAsync(Item(), CancellationToken.None));
+        Assert.Null(await agent.HandleAsync(Item(), CancellationToken.None));
+
+        // A new agent (a restart) remembers too.
+        using AgentService restarted = Agent();
+        Assert.Null(await restarted.HandleAsync(Item(), CancellationToken.None));
+
+        Assert.Single(Directory.GetDirectories(Path.Combine(_fx.Root, "work", "runs")));
+        Assert.Equal(2, _fx.AuditTypes().Count(t => t == "work.duplicate"));
+    }
+
+    [Fact]
+    public async Task Work_claimed_by_another_agent_is_skipped()
+    {
+        _fx.Api.ClaimedElsewhere("work-1");
+        using AgentService agent = Agent();
+
+        Assert.Null(await agent.HandleAsync(Item(), CancellationToken.None));
+        Assert.Contains("work.skipped", _fx.AuditTypes());
+        Assert.False(Directory.Exists(Path.Combine(_fx.Root, "work", "runs")));
+    }
+
+    [Fact]
+    public async Task A_cancel_request_from_the_api_cancels_the_run()
+    {
+        _fx.Api.LeaseSeconds = 1;
+        _fx.Api.RequestCancel("work-1");
+        using AgentService agent = Agent(new SlowFiles());
+
+        RunResult? r = await agent.HandleAsync(Item(archive: _fx.Zip(files: 30)), CancellationToken.None);
+
+        Assert.Equal(RunStatus.Cancelled, r!.Status);
+        Assert.Contains("work.cancel.requested", _fx.AuditTypes());
+        Assert.Equal("cancelled", _fx.Api.Results().Single()["status"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task A_lost_lease_cancels_the_run()
+    {
+        _fx.Api.LeaseSeconds = 1;
+        _fx.Api.LoseLease("work-1");
+        using AgentService agent = Agent(new SlowFiles());
+
+        RunResult? r = await agent.HandleAsync(Item(archive: _fx.Zip(files: 30)), CancellationToken.None);
+
+        Assert.Equal(RunStatus.Cancelled, r!.Status);
+        Assert.Contains("work.lease.lost", _fx.AuditTypes());
+    }
+
+    [Fact]
+    public async Task A_workflow_this_agent_does_not_serve_is_reported_as_failed()
+    {
+        using AgentService agent = Agent();
+        RunResult? r = await agent.HandleAsync(Item(workflow: "other"), CancellationToken.None);
+
+        Assert.Equal(RunStatus.Failed, r!.Status);
+        Assert.Contains("not served by this agent", r.Error, StringComparison.Ordinal);
+        Assert.Contains("not served", _fx.Api.Results().Single()["error"]!.GetValue<string>(), StringComparison.Ordinal);
+        Assert.True(File.Exists(Path.Combine(r.RunDirectory, WorkflowRunner.RunFileName)));
+    }
+
+    [Fact]
+    public async Task An_archive_outside_the_allowed_roots_is_refused()
+    {
+        string outside = Path.Combine(_fx.Root, "outside.zip");
+        File.Copy(_fx.Zip(), outside);
+        using AgentService agent = Agent();
+
+        RunResult? r = await agent.HandleAsync(Item(archive: outside), CancellationToken.None);
+
+        Assert.Equal(RunStatus.Failed, r!.Status);
+        Assert.Contains("not under an allowed input root", r.Error, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_given_revision_is_used_instead_of_the_latest()
+    {
+        _fx.Api.SetConfig("wf", RemoteFixture.Workflow(description: "revision one"));
+        _fx.Api.SetConfig("wf", RemoteFixture.Workflow(description: "revision two"));
+        using AgentService agent = Agent();
+
+        RunResult? r = await agent.HandleAsync(Item() with { Revision = 1 }, CancellationToken.None);
+
+        Assert.Equal(RunStatus.Succeeded, r!.Status);
+        Assert.Equal(1, r.Revision);
+        using var record = JsonDocument.Parse(File.ReadAllText(Path.Combine(r.RunDirectory, WorkflowRunner.RunFileName)));
+        Assert.Equal("revision one", record.RootElement.GetProperty("config").GetProperty("description").GetString());
+    }
+
+    [Fact]
+    public async Task Per_run_overrides_apply_and_only_their_names_are_audited()
+    {
+        using AgentService agent = Agent();
+        RunResult? r = await agent.HandleAsync(Item() with { Sets = ["""extract.match.extensions=[".nothing"]"""] }, CancellationToken.None);
+
+        Assert.Contains(r!.Warnings, w => w.Contains("no files matched", StringComparison.Ordinal));
+        string claimed = Directory.GetFiles(_fx.AuditDir, "????-??-??.ndjson").SelectMany(File.ReadAllLines)
+            .First(l => l.Contains("\"type\":\"work.claimed\"", StringComparison.Ordinal));
+        Assert.Contains("\"sets\":[\"extract.match.extensions\"]", claimed, StringComparison.Ordinal);
+        Assert.DoesNotContain(".nothing", claimed, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_serve_loop_registers_runs_work_and_ships_the_audit_trail()
+    {
+        _fx.Api.Offer(Item("work-a"));
+        _fx.Api.Offer(Item("work-b", archive: _fx.Zip("b.zip")));
+        using AgentService agent = Agent();
+        using var cts = new CancellationTokenSource();
+
+        Task loop = agent.RunAsync(cts.Token);
+        await WaitFor(() => _fx.Api.Results().Count == 2);
+        await cts.CancelAsync();
+        await loop.WaitAsync(TimeSpan.FromSeconds(30));
+
+        Assert.Equal("agent-1", _fx.Api.Registrations.Single().AgentId);
+        Assert.All(_fx.Api.Results(), res => Assert.Equal("succeeded", res["status"]!.GetValue<string>()));
+        List<string> audit = _fx.AuditTypes();
+        Assert.Equal("agent.stopped", audit[^1]);
+        Assert.Equal(audit.Count, _fx.Api.Audit.Count); // Everything was sent, through the last entry.
+        Assert.Equal(1L, _fx.Api.Latest("wf")!.Revision); // The local workflow was pushed at startup.
+        _fx.AssertAuditVerifies();
+    }
+
+    [Fact]
+    public async Task An_unreachable_api_is_recorded_once_and_the_agent_waits()
+    {
+        _fx.Api.Down = true;
+        using AgentService agent = Agent();
+        using var cts = new CancellationTokenSource();
+
+        Task loop = agent.RunAsync(cts.Token);
+        await Task.Delay(300);
+        _fx.Api.Down = false;
+        await WaitFor(() => _fx.Api.Registrations.Count == 1);
+        await cts.CancelAsync();
+        await loop.WaitAsync(TimeSpan.FromSeconds(30));
+
+        List<string> audit = _fx.AuditTypes();
+        Assert.Equal(1, audit.Count(t => t == "remote.unreachable"));
+        Assert.Equal(1, audit.Count(t => t == "remote.reachable"));
+    }
+
+    private static async Task WaitFor(Func<bool> condition)
+    {
+        DateTime giveUp = DateTime.UtcNow.AddSeconds(30);
+        while (!condition())
+        {
+            Assert.True(DateTime.UtcNow < giveUp, "timed out");
+            await Task.Delay(20);
+        }
+    }
+
+    /// <summary>Makes each file take a while, so a run is still going when its lease is renewed.</summary>
+    private sealed class SlowFiles : IRunObserver
+    {
+        public void OnEvent(RunEvent e)
+        {
+            if (e.Type == RunEventTypes.FileFinished) Thread.Sleep(100);
+        }
+    }
+}

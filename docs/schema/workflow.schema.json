@@ -1,0 +1,622 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "fbmcp-w workflow config (workflows/<id>.json)",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Optional link to the JSON Schema, for editors. Ignored by fbmcp-w."
+    },
+    "schemaVersion": {
+      "type": "integer",
+      "description": "The config format version. Must be 1."
+    },
+    "id": {
+      "type": "string",
+      "description": "The workflow id. Must match the file name."
+    },
+    "revision": {
+      "type": "integer",
+      "description": "Set by fbmcp-w when it writes the file. The history is authoritative. Not part of the hash."
+    },
+    "description": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "extract": {
+      "type": "object",
+      "properties": {
+        "context": {
+          "type": "object",
+          "properties": {
+            "threads": {
+              "type": "integer"
+            },
+            "maxOpenArchives": {
+              "type": "integer"
+            },
+            "maxActiveArchives": {
+              "type": "integer"
+            },
+            "maxInnerArchives": {
+              "type": "integer"
+            },
+            "memoryBudgetMb": {
+              "type": "integer"
+            },
+            "maxCpuPercent": {
+              "type": "integer",
+              "description": "1-100; 0 means no limit."
+            }
+          },
+          "additionalProperties": false
+        },
+        "kind": {
+          "enum": [
+            "zip",
+            "cab",
+            "zipWithCab",
+            "cabWithZip",
+            "cabWithCab"
+          ]
+        },
+        "format": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Instead of kind: the inputs' format name (\"zip\", \"cab\")."
+        },
+        "innerFormat": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Instead of kind: the inner archives' format name, for nested archives."
+        },
+        "folder": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The folder in the archive to look in. Null or \"\" is the root."
+        },
+        "match": {
+          "type": "object",
+          "properties": {
+            "extensions": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "File extensions, for example \".log\"."
+            },
+            "globs": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Globs on the file name."
+            },
+            "pathGlobs": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Globs on the path below folder."
+            },
+            "recursive": {
+              "type": "boolean",
+              "description": "Include sub-folders."
+            },
+            "caseSensitive": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
+        },
+        "nested": {
+          "type": "object",
+          "properties": {
+            "innerDetect": {
+              "enum": [
+                "extension",
+                "magic"
+              ]
+            },
+            "innerFolder": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "The folder of the outer archive to look for inner archives in. Null is anywhere."
+            },
+            "innerZipMode": {
+              "enum": [
+                "stream",
+                "materialize"
+              ]
+            }
+          },
+          "additionalProperties": false
+        },
+        "strategy": {
+          "enum": [
+            "auto",
+            "locations",
+            "callback",
+            "folder"
+          ]
+        },
+        "callback": {
+          "type": "object",
+          "properties": {
+            "serial": {
+              "type": "boolean",
+              "description": "One thread, in archive order."
+            },
+            "chunked": {
+              "type": "boolean",
+              "description": "Hand files over in pieces of chunkSizeKb instead of whole."
+            },
+            "chunkSizeKb": {
+              "type": "integer",
+              "description": "0 means 1024 (1 MB)."
+            },
+            "skipCrcCheck": {
+              "type": "boolean",
+              "description": "Skip CRC checks: in fbme (callback, folder) and in fbmp for files read in place. Stored files are then read zero-copy."
+            }
+          },
+          "additionalProperties": false
+        },
+        "folderOutput": {
+          "type": "object",
+          "properties": {
+            "layout": {
+              "enum": [
+                "perArchive",
+                "relativeToFolder",
+                "flat"
+              ]
+            },
+            "overwrite": {
+              "enum": [
+                "replace",
+                "skip",
+                "error",
+                "rename"
+              ]
+            },
+            "skipTimestamps": {
+              "type": "boolean"
+            },
+            "skipAttributes": {
+              "type": "boolean"
+            },
+            "durable": {
+              "type": "boolean",
+              "description": "Flush each file to the disk."
+            }
+          },
+          "additionalProperties": false,
+          "description": "Settings for the folder strategy. Files go to a temporary run folder that is deleted afterwards."
+        },
+        "ioMode": {
+          "enum": [
+            "auto",
+            "read",
+            "map"
+          ]
+        },
+        "hints": {
+          "type": "object",
+          "properties": {
+            "archiveCount": {
+              "type": "integer"
+            },
+            "totalBytes": {
+              "type": "integer"
+            },
+            "expectedEntries": {
+              "type": "integer"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false,
+      "description": "fbme: which archives and files to extract, and how."
+    },
+    "parse": {
+      "type": "object",
+      "properties": {
+        "context": {
+          "type": "object",
+          "properties": {
+            "threads": {
+              "type": "integer",
+              "description": "0 means the number of performance cores."
+            },
+            "memoryBudgetMb": {
+              "type": "integer",
+              "description": "0 means 25% of RAM, at most 16 GB."
+            },
+            "maxCpuPercent": {
+              "type": "integer",
+              "description": "1-100; 0 means 100."
+            }
+          },
+          "additionalProperties": false
+        },
+        "parser": {
+          "type": "string",
+          "description": "lines, pattern, jsonl, syslog, logfmt, csv, or a plugin's parser name."
+        },
+        "settings": {
+          "type": "object",
+          "additionalProperties": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "description": "The parser's settings. Values may be strings, numbers, booleans or lists of strings."
+        },
+        "options": {
+          "type": "object",
+          "properties": {
+            "copyStrings": {
+              "type": "boolean"
+            },
+            "lineNumbers": {
+              "type": "boolean"
+            },
+            "multiline": {
+              "type": "boolean"
+            },
+            "keepMalformed": {
+              "type": "boolean"
+            },
+            "assumeSorted": {
+              "type": "boolean"
+            },
+            "defaultYear": {
+              "type": "integer",
+              "description": "Year for timestamps without one. 0 means the current year."
+            },
+            "maxRecords": {
+              "type": "integer",
+              "description": "0 means no limit."
+            },
+            "encoding": {
+              "enum": [
+                "auto",
+                "utf8",
+                "utf16le",
+                "utf16be"
+              ]
+            }
+          },
+          "additionalProperties": false
+        },
+        "filter": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "all": {
+              "type": [
+                "boolean",
+                "null"
+              ],
+              "description": "true: keep every record."
+            },
+            "none": {
+              "type": [
+                "boolean",
+                "null"
+              ],
+              "description": "true: keep no record."
+            },
+            "timeRange": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "from": {
+                  "type": [
+                    "string",
+                    "integer"
+                  ]
+                },
+                "to": {
+                  "type": [
+                    "string",
+                    "integer"
+                  ]
+                }
+              },
+              "additionalProperties": false,
+              "description": "Records with a time in [from, to). ISO 8601 strings or nanoseconds since 1970."
+            },
+            "contains": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "equals": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "prefix": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "exists": {
+              "type": [
+                "boolean",
+                "null"
+              ],
+              "description": "true: the attribute exists. Needs attribute."
+            },
+            "regex": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "A PCRE2 regular expression."
+            },
+            "and": {
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "object",
+                "properties": {
+                  "all": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ],
+                    "description": "true: keep every record."
+                  },
+                  "none": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ],
+                    "description": "true: keep no record."
+                  },
+                  "timeRange": {
+                    "$ref": "#/properties/parse/properties/filter/properties/timeRange",
+                    "description": "Records with a time in [from, to). ISO 8601 strings or nanoseconds since 1970.",
+                    "additionalProperties": false
+                  },
+                  "contains": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "equals": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "prefix": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "exists": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ],
+                    "description": "true: the attribute exists. Needs attribute."
+                  },
+                  "regex": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "A PCRE2 regular expression."
+                  },
+                  "and": {
+                    "$ref": "#/properties/parse/properties/filter/properties/and"
+                  },
+                  "or": {
+                    "type": [
+                      "array",
+                      "null"
+                    ],
+                    "items": {
+                      "$ref": "#/properties/parse/properties/filter/properties/and/items",
+                      "additionalProperties": false
+                    }
+                  },
+                  "not": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "all": {
+                        "type": [
+                          "boolean",
+                          "null"
+                        ],
+                        "description": "true: keep every record."
+                      },
+                      "none": {
+                        "type": [
+                          "boolean",
+                          "null"
+                        ],
+                        "description": "true: keep no record."
+                      },
+                      "timeRange": {
+                        "$ref": "#/properties/parse/properties/filter/properties/timeRange",
+                        "description": "Records with a time in [from, to). ISO 8601 strings or nanoseconds since 1970.",
+                        "additionalProperties": false
+                      },
+                      "contains": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "equals": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "prefix": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "exists": {
+                        "type": [
+                          "boolean",
+                          "null"
+                        ],
+                        "description": "true: the attribute exists. Needs attribute."
+                      },
+                      "regex": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "description": "A PCRE2 regular expression."
+                      },
+                      "and": {
+                        "$ref": "#/properties/parse/properties/filter/properties/and"
+                      },
+                      "or": {
+                        "$ref": "#/properties/parse/properties/filter/properties/and/items/properties/or"
+                      },
+                      "not": {
+                        "$ref": "#/properties/parse/properties/filter/properties/and/items/properties/not",
+                        "additionalProperties": false
+                      },
+                      "attribute": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "description": "For contains, equals, prefix, exists, regex: the attribute to test. Left out: the raw record."
+                      },
+                      "caseInsensitive": {
+                        "type": "boolean",
+                        "description": "For contains, equals, prefix, regex."
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "attribute": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "For contains, equals, prefix, exists, regex: the attribute to test. Left out: the raw record."
+                  },
+                  "caseInsensitive": {
+                    "type": "boolean",
+                    "description": "For contains, equals, prefix, regex."
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "or": {
+              "$ref": "#/properties/parse/properties/filter/properties/and/items/properties/or"
+            },
+            "not": {
+              "$ref": "#/properties/parse/properties/filter/properties/and/items/properties/not",
+              "additionalProperties": false
+            },
+            "attribute": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "For contains, equals, prefix, exists, regex: the attribute to test. Left out: the raw record."
+            },
+            "caseInsensitive": {
+              "type": "boolean",
+              "description": "For contains, equals, prefix, regex."
+            }
+          },
+          "additionalProperties": false,
+          "description": "Which records to keep. Null keeps all."
+        },
+        "plugins": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "fbmp parser plugin files or folders. Relative to the workflow file."
+        }
+      },
+      "additionalProperties": false,
+      "description": "fbmp: how to parse the extracted files."
+    },
+    "report": {
+      "type": "object",
+      "description": "fbmdr: its own config schema, passed through. input.format is always ndjson."
+    },
+    "bridge": {
+      "type": "object",
+      "properties": {
+        "duplicateAttributes": {
+          "enum": [
+            "first",
+            "last",
+            "array"
+          ]
+        },
+        "includeRaw": {
+          "type": "boolean",
+          "description": "Add the record as written (\"raw\") to each NDJSON line."
+        }
+      },
+      "additionalProperties": false,
+      "description": "How fbmp records become fbmdr NDJSON lines."
+    },
+    "audit": {
+      "type": "object",
+      "properties": {
+        "hashFiles": {
+          "type": "boolean",
+          "description": "Also compute SHA-256 of files read in place (locations strategy). Reads them twice."
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

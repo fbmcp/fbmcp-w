@@ -1,0 +1,17 @@
+<Project>
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <AnalysisLevel>latest-recommended</AnalysisLevel>
+    <Deterministic>true</Deterministic>
+    <Version>0.1.0</Version>
+    <Authors>Ioannis Brant-Ioannidis</Authors>
+    <Copyright>Copyright (c) 2026 Ioannis Brant-Ioannidis</Copyright>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <!-- The sibling repos with the native libraries and the fbmdr C# binding. -->
+    <FbmcpSrc Condition="'$(FbmcpSrc)' == ''">$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..'))</FbmcpSrc>
+  </PropertyGroup>
+</Project>

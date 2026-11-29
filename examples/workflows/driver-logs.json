@@ -1,0 +1,40 @@
+// An example workflow: WARN and ERROR lines with "timeout" from driver setup logs.
+{
+  "$schema": "../../docs/schema/workflow.schema.json",
+  "schemaVersion": 1,
+  "id": "driver-logs",
+  "description": "Timeout warnings and errors from driver setup logs",
+
+  "extract": {
+    "kind": "zip",
+    "folder": "logs",
+    "match": { "extensions": [".log"], "recursive": true },
+    "strategy": "auto"
+  },
+
+  "parse": {
+    "parser": "pattern",
+    "settings": { "pattern": "%{ts:iso8601} [%{level}] %{thread} %{logger}: %{msg}" },
+    "filter": {
+      "and": [
+        { "or": [ { "attribute": "level", "equals": "WARN" }, { "attribute": "level", "equals": "ERROR" } ] },
+        { "contains": "timeout", "caseInsensitive": true }
+      ]
+    }
+  },
+
+  "report": {
+    "runtime": { "on_row_error": "skip" },
+    "input": {
+      "fields": [
+        { "name": "ts",    "type": "timestamp", "format": "epoch_ns" },
+        { "name": "level", "path": "$.attrs.level" },
+        { "name": "msg",   "path": "$.attrs.msg" },
+        { "name": "file",  "path": "$.source.path" }
+      ]
+    },
+    "reporters": [ { "type": "sqlite", "path": "out/report.db", "mode": "append" } ]
+  },
+
+  "bridge": { "duplicateAttributes": "first", "includeRaw": false }
+}

@@ -1,0 +1,84 @@
+// Copyright (c) 2026 Ioannis Brant-Ioannidis
+// SPDX-License-Identifier: MIT
+
+using System.Text.Json;
+
+namespace Fbmcp.Pipeline.Tests;
+
+/// <summary>The NDJSON lines the bridge sends to fbmdr, read back through fbmdr's json reporter.</summary>
+public sealed class BridgeTests : IDisposable
+{
+    private readonly Fixture _fx = new();
+
+    public void Dispose() => _fx.Dispose();
+
+    private List<JsonElement> Lines(string log, string bridge = "", string parse = """{ "parser": "lines" }""", bool stored = true)
+    {
+        string zip = _fx.Zip("x.zip", ("logs/a.log", log, stored));
+        var wf = _fx.Workflow(parse: parse,
+            fields: """[ { "name": "all", "path": "$", "type": "json" } ]""",
+            reporters: """[ { "type": "json", "path": "out/lines.ndjson" } ]""",
+            extra: bridge.Length == 0 ? "" : $$""", "bridge": {{bridge}}""");
+        RunResult r = _fx.Run(wf, [zip]);
+        Assert.True(r.Status == RunStatus.Succeeded, r.Error + string.Join("; ", r.Files.Select(f => f.Error)));
+
+        return File.ReadAllLines(Path.Combine(_fx.Root, "workflows", "out", "lines.ndjson"))
+            .Select(l => JsonDocument.Parse(JsonDocument.Parse(l).RootElement.GetProperty("all").GetRawText()).RootElement)
+            .ToList();
+    }
+
+    [Fact]
+    public void A_record_has_the_documented_shape()
+    {
+        JsonElement line = Lines("2026-11-29T10:00:01Z [WARN] io db: timeout\n",
+            parse: $$"""{ "parser": "pattern", "settings": { "pattern": "{{Fixture.Pattern}}" } }""")[0];
+
+        Assert.Equal(new DateTimeOffset(2026, 11, 29, 10, 0, 1, TimeSpan.Zero).ToUnixTimeMilliseconds() * 1_000_000, line.GetProperty("ts").GetInt64());
+        Assert.True(line.GetProperty("has_time").GetBoolean());
+        Assert.Equal(1, line.GetProperty("line").GetInt32());
+        Assert.Equal(0, line.GetProperty("offset").GetInt32());
+        Assert.EndsWith("x.zip", line.GetProperty("source").GetProperty("archive").GetString(), StringComparison.Ordinal);
+        Assert.Equal("logs/a.log", line.GetProperty("source").GetProperty("path").GetString());
+        Assert.False(line.GetProperty("source").TryGetProperty("inner", out _));
+        Assert.Equal("WARN", line.GetProperty("attrs").GetProperty("level").GetString());
+        Assert.Equal("timeout", line.GetProperty("attrs").GetProperty("msg").GetString());
+        Assert.False(line.TryGetProperty("raw", out _));
+    }
+
+    [Fact]
+    public void A_record_without_a_time_has_a_null_ts()
+    {
+        JsonElement line = Lines("no time here\n")[0];
+        Assert.Equal(JsonValueKind.Null, line.GetProperty("ts").ValueKind);
+        Assert.False(line.GetProperty("has_time").GetBoolean());
+    }
+
+    [Fact]
+    public void Include_raw_adds_the_record_as_written() =>
+        Assert.Equal("hello \"world\"", Lines("hello \"world\"\n", """{ "includeRaw": true }""")[0].GetProperty("raw").GetString());
+
+    [Theory]
+    [InlineData("first", "\"1\"")]
+    [InlineData("last", "\"2\"")]
+    [InlineData("array", "[\"1\",\"2\"]")]
+    public void Repeated_attribute_keys_follow_the_bridge_setting(string mode, string expected)
+    {
+        JsonElement line = Lines("k=1 k=2 other=x\n", $$"""{ "duplicateAttributes": "{{mode}}" }""", parse: """{ "parser": "logfmt" }""")[0];
+
+        Assert.Equal(expected, line.GetProperty("attrs").GetProperty("k").GetRawText());
+        Assert.Equal("x", line.GetProperty("attrs").GetProperty("other").GetString());
+    }
+
+    [Fact]
+    public void Text_that_is_not_utf8_is_replaced_instead_of_failing()
+    {
+        string zip = _fx.ZipBytes("bad.zip", ("logs/a.log", [(byte)'o', (byte)'k', 0xFF, 0xFE, (byte)'\n'], true));
+        var wf = _fx.Workflow(parse: """{ "parser": "lines", "options": { "encoding": "utf8" } }""",
+            fields: """[ { "name": "msg", "path": "$.attrs.msg" } ]""");
+
+        RunResult r = _fx.Run(wf, [zip]);
+
+        Assert.True(r.Status == RunStatus.Succeeded, r.Error);
+        Assert.StartsWith("ok�", _fx.CsvRows()[0], StringComparison.Ordinal);
+    }
+}

@@ -1,0 +1,817 @@
+// Copyright (c) 2026 Ioannis Brant-Ioannidis
+// SPDX-License-Identifier: MIT
+
+using System.CommandLine;
+using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Fbmcp.Audit;
+using Fbmcp.Config.Json;
+using Fbmcp.Config.Loading;
+using Fbmcp.Config.Model;
+using Fbmcp.Config.Native;
+using Fbmcp.Config.Schema;
+using Fbmcp.Config.Store;
+using Fbmcp.Config.Validation;
+using Fbmcp.Native;
+using Fbmcp.Pipeline;
+using Fbmcp.Remote;
+
+namespace Fbmcp.Cli;
+
+/// <summary>
+/// The fbmcp commands. Output and environment are passed in, so tests run the real
+/// commands in-process.
+/// </summary>
+public static class CliApp
+{
+    /// <summary>Runs a command. Ctrl+C cancels it; so does <paramref name="cancellationToken"/>.</summary>
+    public static int Run(
+        string[] args, TextWriter output, TextWriter error, IReadOnlyDictionary<string, string> environment,
+        CancellationToken cancellationToken = default) =>
+        Run(args, output, error, environment, remoteHandler: null, agentOptions: null, cancellationToken);
+
+    /// <summary>For tests: <paramref name="remoteHandler"/> answers the remote API calls instead of the network.</summary>
+    internal static int Run(
+        string[] args, TextWriter output, TextWriter error, IReadOnlyDictionary<string, string> environment,
+        HttpMessageHandler? remoteHandler, AgentOptions? agentOptions, CancellationToken cancellationToken)
+    {
+        var app = new Commands(output, error, environment, remoteHandler, agentOptions);
+        ParseResult parsed = app.Root.Parse(args);
+        // Ctrl+C or SIGTERM cancels the command; serve then needs time to report running work and
+        // send the audit trail (the default is about 2 seconds).
+        var invocation = new InvocationConfiguration { Output = output, Error = error, ProcessTerminationTimeout = TimeSpan.FromSeconds(60) };
+        return parsed.InvokeAsync(invocation, cancellationToken)
+            .GetAwaiter().GetResult();
+    }
+
+    private sealed class Commands
+    {
+        private readonly TextWriter _out;
+        private readonly TextWriter _err;
+        private readonly IReadOnlyDictionary<string, string> _env;
+
+        private readonly Option<string?> _config = new("--config", "-c")
+        {
+            Description = $"The instance config file. Default: ${ConfigLoader.ConfigPathVariable}, else ./{ConfigLoader.DefaultInstanceFile}.",
+            Recursive = true,
+        };
+
+        private readonly Option<string?> _workflow = new("--workflow", "-w") { Description = "The workflow id." };
+
+        private readonly Option<string[]> _set = new("--set")
+        {
+            Description = "Override a config value for this command: path=value (for example parse.parser=jsonl).",
+        };
+
+        private readonly HttpMessageHandler? _remoteHandler;
+        private readonly AgentOptions? _agentOptions;
+
+        public Commands(
+            TextWriter output, TextWriter error, IReadOnlyDictionary<string, string> environment,
+            HttpMessageHandler? remoteHandler, AgentOptions? agentOptions)
+        {
+            _out = output;
+            _err = error;
+            _env = environment;
+            _remoteHandler = remoteHandler;
+            _agentOptions = agentOptions;
+            Root = new RootCommand("fbmcp-w: extract archives with fbme, parse them with fbmp, report them with fbmdr.");
+            Root.Options.Add(_config);
+            Root.Subcommands.Add(Version());
+            Root.Subcommands.Add(RunCommand());
+            Root.Subcommands.Add(Validate());
+            Root.Subcommands.Add(ConfigCommand());
+            Root.Subcommands.Add(WorkflowCommand());
+            Root.Subcommands.Add(AuditCommand());
+            Root.Subcommands.Add(ServeCommand());
+        }
+
+        public RootCommand Root { get; }
+
+        private Command Version()
+        {
+            var cmd = new Command("version", "Show the versions of fbmcp-w and the native libraries.");
+            cmd.SetAction(pr =>
+            {
+                LoadedConfig<InstanceConfig>? instance = LoadInstance(pr, []);
+                if (instance is null) return ExitCodes.InvalidConfig;
+                if (!InitNative(instance)) return ExitCodes.Failed;
+                NativeVersions v = NativeLibraries.GetVersions();
+                _out.WriteLine($"fbmcp-w {ProductVersion}");
+                _out.WriteLine($"fbme    {v.Fbme}");
+                _out.WriteLine($"fbmp    {v.Fbmp}");
+                _out.WriteLine($"fbmdr   {v.Fbmdr} ({v.FbmdrFeatures})");
+                return ExitCodes.Ok;
+            });
+            return cmd;
+        }
+
+        private Command RunCommand()
+        {
+            var archives = new Option<string[]>("--archive", "-a")
+            {
+                Description = "An archive to process. Repeat for more.",
+                Required = true,
+            };
+            var json = new Option<bool>("--json") { Description = "Print the full run result as JSON." };
+            var workflow = new Option<string>("--workflow", "-w") { Description = "The workflow id.", Required = true };
+            var cmd = new Command("run", "Run a workflow: extract the archives with fbme, parse them with fbmp, report with fbmdr.");
+            cmd.Options.Add(workflow);
+            cmd.Options.Add(archives);
+            cmd.Options.Add(_set);
+            cmd.Options.Add(json);
+            cmd.SetAction(async (pr, ct) =>
+            {
+                LoadedConfig<InstanceConfig>? instance = LoadInstance(pr, []);
+                if (instance?.Resolved is not { } inst) return ExitCodes.InvalidConfig;
+                if (RequireTrail(instance) is not { } trail) return ExitCodes.InvalidConfig;
+                if (!InitNative(instance)) return ExitCodes.Failed;
+                string id = pr.GetValue(workflow)!;
+                string[] archiveArgs = pr.GetValue(archives) ?? [];
+                var started = new JsonObject
+                {
+                    ["workflowId"] = id,
+                    ["archives"] = new JsonArray(archiveArgs.Select(a => (JsonNode?)Path.GetFullPath(a)).ToArray()),
+                };
+                return await AuditedAsync(trail, "run", started, () => RunAsync(pr, instance, inst, trail, id, archiveArgs, json, ct)).ConfigureAwait(false);
+            });
+            return cmd;
+        }
+
+        private async Task<int> RunAsync(
+            ParseResult pr, LoadedConfig<InstanceConfig> instance, InstanceConfig inst, AuditTrail trail,
+            string id, string[] archiveArgs, Option<bool> json, CancellationToken ct)
+        {
+            var store = new WorkflowStore(instance.ResolvePath(inst.WorkflowsDir));
+            AuditRevisions(store, trail);
+            LoadedConfig<WorkflowConfig>? wf = LoadWorkflow(pr, id, pr.GetValue(_set) ?? []);
+            if (wf is null) return ExitCodes.InvalidConfig;
+            var issues = wf.Issues.Concat(ConfigValidator.ValidateWorkflow(wf)).ToList();
+            if (!issues.Any(i => i.Severity == IssueSeverity.Error))
+            {
+                issues.AddRange(NativeValidator.ValidateWorkflow(wf));
+            }
+            AuditValidated(trail, wf, issues);
+            if (issues.Any(i => i.Severity == IssueSeverity.Error)) return Report(issues);
+
+            // The file as it is now becomes a history revision, so the run can name it.
+            WorkflowRevision revision = store.Snapshot(id, RevisionOrigins.Local, Environment.UserName);
+            using var observer = new AuditObserver(trail);
+            var request = new RunRequest
+            {
+                Workflow = wf,
+                Archives = archiveArgs,
+                Revision = revision.Revision,
+                WorkDir = instance.ResolvePath(inst.Runtime.WorkDir),
+                AllowedInputRoots = inst.Runtime.AllowedInputRoots.Select(instance.ResolvePath).ToList(),
+                Observer = observer,
+            };
+            RunResult result = await Task.Run(() => WorkflowRunner.Run(request, ct), CancellationToken.None).ConfigureAwait(false);
+
+            if (pr.GetValue(json))
+            {
+                await _out.WriteLineAsync(JsonSerializer.Serialize(result, PipelineJsonContext.Default.RunResult)).ConfigureAwait(false);
+            }
+            else
+            {
+                PrintSummary(result);
+            }
+            return result.Status switch
+            {
+                RunStatus.Succeeded => ExitCodes.Ok,
+                RunStatus.PartiallySucceeded => ExitCodes.PartialSuccess,
+                RunStatus.Cancelled => ExitCodes.Cancelled,
+                _ => ExitCodes.Failed,
+            };
+        }
+
+        private void PrintSummary(RunResult r)
+        {
+            int failed = r.Files.Count(f => !f.Ok);
+            _out.WriteLine($"run {r.RunId}: {StatusName(r.Status)}");
+            _out.WriteLine($"  workflow {r.WorkflowId} r{r.Revision} ({Short(r.ConfigHash)})");
+            _out.WriteLine($"  {r.Archives.Count} archive(s), {r.Files.Count} file(s), {failed} failed");
+            if (r.Report is { } rep)
+            {
+                _out.WriteLine($"  {rep.RowsOut} row(s) reported, {rep.RowsRejected} rejected");
+            }
+            foreach (FileResult f in r.Files.Where(f => !f.Ok))
+            {
+                _err.WriteLine($"  failed: {f.Archive}: {f.Path}: {f.Error}");
+            }
+            foreach (string w in r.Warnings)
+            {
+                _err.WriteLine($"  warning: {w}");
+            }
+            if (r.Error is not null)
+            {
+                _err.WriteLine($"  error: {r.Error}");
+            }
+            _out.WriteLine($"  details: {Path.Combine(r.RunDirectory, WorkflowRunner.RunFileName)}");
+        }
+
+        private static string StatusName(RunStatus s) => s switch
+        {
+            RunStatus.Succeeded => "succeeded",
+            RunStatus.PartiallySucceeded => "partially succeeded",
+            RunStatus.Cancelled => "cancelled",
+            _ => "failed",
+        };
+
+        private Command Validate()
+        {
+            var noNative = new Option<bool>("--no-native") { Description = "Skip the checks that load the native libraries." };
+            var cmd = new Command("validate", "Check the instance config and the workflows. Exit code 2 if there are errors.");
+            cmd.Options.Add(_workflow);
+            cmd.Options.Add(_set);
+            cmd.Options.Add(noNative);
+            cmd.SetAction(pr =>
+            {
+                string? only = pr.GetValue(_workflow);
+                string[] sets = pr.GetValue(_set) ?? [];
+                if (sets.Length > 0 && only is null)
+                {
+                    _err.WriteLine("error: --set needs --workflow");
+                    return ExitCodes.InvalidConfig;
+                }
+
+                var issues = new List<ConfigIssue>();
+                LoadedConfig<InstanceConfig> instance = ConfigLoader.LoadInstance(pr.GetValue(_config), Options([]));
+                issues.AddRange(instance.Issues);
+                issues.AddRange(ConfigValidator.ValidateInstance(instance));
+                if (instance.Resolved is null)
+                {
+                    return Report(issues);
+                }
+
+                bool native = !pr.GetValue(noNative) && InitNative(instance, issues);
+                var store = new WorkflowStore(instance.ResolvePath(instance.Resolved.WorkflowsDir));
+                IReadOnlyList<string> ids = only is null ? store.ListIds() : [only];
+                if (ids.Count == 0)
+                {
+                    issues.Add(ConfigIssue.Warning(store.Directory, "", "no workflow files found"));
+                }
+
+                var loadedWorkflows = new List<LoadedConfig<WorkflowConfig>>();
+                foreach (string id in ids)
+                {
+                    LoadedConfig<WorkflowConfig> wf;
+                    try
+                    {
+                        wf = store.Load(id, Options(sets));
+                    }
+                    catch (ArgumentException ex)
+                    {
+                        issues.Add(ConfigIssue.Error(id, "", ex.Message));
+                        continue;
+                    }
+                    loadedWorkflows.Add(wf);
+                    issues.AddRange(wf.Issues);
+                    issues.AddRange(ConfigValidator.ValidateWorkflow(wf));
+                    if (native)
+                    {
+                        issues.AddRange(NativeValidator.ValidateWorkflow(wf));
+                    }
+                }
+                if (native)
+                {
+                    issues.AddRange(NativeValidator.ValidatePluginConflicts(loadedWorkflows));
+                }
+
+                foreach (LoadedConfig<WorkflowConfig> wf in loadedWorkflows.Where(w => !issues.Any(i => i.Source == w.Source)))
+                {
+                    _out.WriteLine($"ok: {wf.Config!.Id} ({Short(wf.Hash)})");
+                }
+
+                // Validation is recorded when the trail can be opened; a missing key is itself one of the errors shown.
+                if (!issues.Any(i => i.Source == instance.Source && i.Severity == IssueSeverity.Error) && OpenTrail(instance) is { } trail)
+                {
+                    int code = Audited(trail, "validate", new JsonObject { ["workflowId"] = only }, () =>
+                    {
+                        foreach (LoadedConfig<WorkflowConfig> wf in loadedWorkflows)
+                        {
+                            AuditValidated(trail, wf, issues.Where(i => i.Source == wf.Source).ToList());
+                        }
+                        return Report(issues);
+                    });
+                    return code;
+                }
+                return Report(issues);
+            });
+            return cmd;
+        }
+
+        private Command ConfigCommand()
+        {
+            var cmd = new Command("config", "Show and inspect configs.");
+
+            var sources = new Option<bool>("--sources") { Description = "Show where each value comes from instead of the config." };
+            var show = new Command("show", "Show the effective config: the file plus remote, environment and --set values, with defaults filled in. ${env:} references are not expanded.");
+            show.Options.Add(_workflow);
+            show.Options.Add(_set);
+            show.Options.Add(sources);
+            show.SetAction(pr =>
+            {
+                string[] sets = pr.GetValue(_set) ?? [];
+                string? id = pr.GetValue(_workflow);
+                if (id is null)
+                {
+                    LoadedConfig<InstanceConfig>? instance = LoadInstance(pr, sets);
+                    return instance is null ? ExitCodes.InvalidConfig
+                        : Show(instance, ConfigJson.Context.InstanceConfig, pr.GetValue(sources));
+                }
+                LoadedConfig<WorkflowConfig>? wf = LoadWorkflow(pr, id, sets);
+                return wf is null ? ExitCodes.InvalidConfig : Show(wf, ConfigJson.Context.WorkflowConfig, pr.GetValue(sources));
+            });
+            cmd.Subcommands.Add(show);
+
+            var which = new Argument<string>("file") { Description = "instance or workflow." };
+            which.AcceptOnlyFromAmong("instance", "workflow");
+            var schema = new Command("schema", "Print the JSON Schema of the instance or the workflow config.");
+            schema.Arguments.Add(which);
+            schema.SetAction(pr =>
+            {
+                _out.Write(pr.GetValue(which) == "instance" ? ConfigSchema.Instance() : ConfigSchema.Workflow());
+                return ExitCodes.Ok;
+            });
+            cmd.Subcommands.Add(schema);
+
+            foreach (string verb in new[] { "sync", "pull", "push" })
+            {
+                var remote = new Command(verb, verb switch
+                {
+                    "sync" => "Sync the workflows with the remote API: push local changes, pull remote ones; when both changed, the remote wins.",
+                    "pull" => "Take the remote configs. Local versions are kept in the history.",
+                    _ => "Push local changes, unless the remote changed since the last sync.",
+                });
+                remote.Options.Add(_workflow);
+                remote.SetAction((pr, ct) => RemoteConfigAsync(pr, verb, ct));
+                cmd.Subcommands.Add(remote);
+            }
+
+            var diffWorkflow = new Option<string>("--workflow", "-w") { Description = "The workflow id.", Required = true };
+            var diff = new Command("diff", "Show what differs between the local and the remote config (secrets hidden).");
+            diff.Options.Add(diffWorkflow);
+            diff.Options.Add(new Option<bool>("--remote") { Description = "Compare with the remote API (the default and only choice)." });
+            diff.SetAction(async (pr, ct) =>
+            {
+                if (OpenRemote(pr) is not { } remote) return ExitCodes.InvalidConfig;
+                using (remote.Api)
+                {
+                    try
+                    {
+                        JsonArray? changes = await remote.Sync.DiffAsync(pr.GetValue(diffWorkflow)!, ct).ConfigureAwait(false);
+                        if (changes is null)
+                        {
+                            _err.WriteLine("the API has no config for this workflow");
+                            return ExitCodes.Failed;
+                        }
+                        _out.WriteLine(changes.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+                        return ExitCodes.Ok;
+                    }
+                    catch (RemoteApiException ex)
+                    {
+                        _err.WriteLine($"error: {ex.Message}");
+                        return ExitCodes.Failed;
+                    }
+                }
+            });
+            cmd.Subcommands.Add(diff);
+            return cmd;
+        }
+
+        private sealed record RemoteParts(LoadedConfig<InstanceConfig> Instance, InstanceConfig Resolved, AuditTrail Trail, HttpRemoteApi Api, ConfigSync Sync, string AgentId);
+
+        /// <summary>The pieces every remote command needs; prints why not and returns null if something is missing.</summary>
+        private RemoteParts? OpenRemote(ParseResult pr)
+        {
+            LoadedConfig<InstanceConfig>? instance = LoadInstance(pr, []);
+            if (instance?.Resolved is not { } inst) return null;
+            if (!inst.Remote.Enabled)
+            {
+                _err.WriteLine($"error: {instance.Source}: remote.enabled is false");
+                return null;
+            }
+            if (RequireTrail(instance) is not { } trail) return null;
+            var api = new HttpRemoteApi(new Uri(inst.Remote.BaseUrl!), inst.Remote.Auth, _remoteHandler);
+            string agentId = inst.InstanceId ?? Environment.MachineName;
+            var store = new WorkflowStore(instance.ResolvePath(inst.WorkflowsDir));
+            AuditRevisions(store, trail);
+            bool native = InitNative(instance, []);
+            var sync = new ConfigSync(store, api, trail, agentId, Environment.UserName, _env,
+                native ? wf => NativeValidator.ValidateWorkflow(wf) : null);
+            return new RemoteParts(instance, inst, trail, api, sync, agentId);
+        }
+
+        private async Task<int> RemoteConfigAsync(ParseResult pr, string verb, CancellationToken ct)
+        {
+            if (OpenRemote(pr) is not { } remote) return ExitCodes.InvalidConfig;
+            using (remote.Api)
+            {
+                string? only = pr.GetValue(_workflow);
+                IReadOnlyList<string> ids = only is null ? remote.Resolved.Remote.Workflows : [only];
+                return await AuditedAsync(remote.Trail, "config." + verb, new JsonObject { ["workflowId"] = only }, async () =>
+                {
+                    int code = ExitCodes.Ok;
+                    foreach (string id in ids)
+                    {
+                        SyncResult r = verb switch
+                        {
+                            "sync" => await remote.Sync.SyncAsync(id, ct).ConfigureAwait(false),
+                            "pull" => await remote.Sync.PullAsync(id, ct).ConfigureAwait(false),
+                            _ => await remote.Sync.PushOnlyAsync(id, ct).ConfigureAwait(false),
+                        };
+                        _out.WriteLine($"{id}: {r.Outcome.ToString().ToLowerInvariant()}{(r.Message is null ? "" : ": " + r.Message)}");
+                        foreach (ConfigIssue issue in r.Issues.Where(i => i.Severity == IssueSeverity.Error))
+                        {
+                            _err.WriteLine($"  {issue}");
+                        }
+                        if (r.Outcome is SyncOutcome.Failed or SyncOutcome.PullRejected or SyncOutcome.Conflict)
+                        {
+                            code = ExitCodes.Failed;
+                        }
+                    }
+                    return code;
+                }).ConfigureAwait(false);
+            }
+        }
+
+        private Command ServeCommand()
+        {
+            var cmd = new Command("serve", "Run as a service: take work from the remote API until stopped (Ctrl+C).");
+            cmd.SetAction(async (pr, ct) =>
+            {
+                if (OpenRemote(pr) is not { } remote) return ExitCodes.InvalidConfig;
+                using (remote.Api)
+                {
+                    if (!InitNative(remote.Instance)) return ExitCodes.Failed;
+                    var context = new AgentContext
+                    {
+                        Instance = remote.Instance,
+                        Api = remote.Api,
+                        Trail = remote.Trail,
+                        Environment = _env,
+                        NativeCheck = wf => NativeValidator.ValidateWorkflow(wf),
+                        Versions = NativeLibraries.GetVersions(),
+                        Options = _agentOptions ?? new AgentOptions(),
+                        Log = _err,
+                    };
+                    using var agent = new AgentService(context);
+                    return await AuditedAsync(remote.Trail, "serve", new JsonObject { ["agentId"] = agent.AgentId }, async () =>
+                    {
+                        _err.WriteLine($"serving as {agent.AgentId}; Ctrl+C stops");
+                        await agent.RunAsync(ct).ConfigureAwait(false);
+                        return ExitCodes.Ok;
+                    }).ConfigureAwait(false);
+                }
+            });
+            return cmd;
+        }
+
+        private Command WorkflowCommand()
+        {
+            var cmd = new Command("workflow", "List workflows and their history.");
+
+            var list = new Command("list", "List the workflow files with their latest revision and hash.");
+            list.SetAction(pr =>
+            {
+                WorkflowStore? store = Store(pr);
+                if (store is null) return ExitCodes.InvalidConfig;
+                foreach (string id in store.ListIds())
+                {
+                    LoadedConfig<WorkflowConfig> wf = store.Load(id);
+                    if (wf.Config is null)
+                    {
+                        _out.WriteLine($"{id,-24} invalid: {wf.Issues.FirstOrDefault()?.Message}");
+                        continue;
+                    }
+                    long revision = SafeLatest(store, id)?.Revision ?? wf.Config.Revision;
+                    _out.WriteLine($"{id,-24} r{revision,-5} {Short(wf.Hash)}  {wf.Config.Description}");
+                }
+                return ExitCodes.Ok;
+            });
+            cmd.Subcommands.Add(list);
+
+            var idArg = new Argument<string>("id") { Description = "The workflow id." };
+            var history = new Command("history", "List the saved revisions of a workflow, oldest first.");
+            history.Arguments.Add(idArg);
+            history.SetAction(pr =>
+            {
+                WorkflowStore? store = Store(pr);
+                if (store is null) return ExitCodes.InvalidConfig;
+                try
+                {
+                    foreach (WorkflowRevision r in store.History(pr.GetValue(idArg)!))
+                    {
+                        _out.WriteLine(string.Create(CultureInfo.InvariantCulture,
+                            $"r{r.Revision,-5} {r.SavedAt:yyyy-MM-ddTHH:mm:ssZ}  {r.Origin,-16} {r.Actor,-16} {Short(r.Hash)}"));
+                    }
+                }
+                catch (ArgumentException ex)
+                {
+                    _err.WriteLine($"error: {ex.Message}");
+                    return ExitCodes.InvalidConfig;
+                }
+                return ExitCodes.Ok;
+            });
+            cmd.Subcommands.Add(history);
+
+            var snapshotId = new Argument<string>("id") { Description = "The workflow id." };
+            var snapshot = new Command("snapshot", "Record the workflow file as a new revision, if it changed since the latest one.");
+            snapshot.Arguments.Add(snapshotId);
+            snapshot.SetAction(pr =>
+            {
+                LoadedConfig<InstanceConfig>? instance = LoadInstance(pr, []);
+                if (instance?.Resolved is not { } inst) return ExitCodes.InvalidConfig;
+                if (RequireTrail(instance) is not { } trail) return ExitCodes.InvalidConfig;
+                var store = new WorkflowStore(instance.ResolvePath(inst.WorkflowsDir));
+                AuditRevisions(store, trail);
+                string id = pr.GetValue(snapshotId)!;
+
+                return Audited(trail, "workflow.snapshot", new JsonObject { ["workflowId"] = id }, () =>
+                {
+                    LoadedConfig<WorkflowConfig>? wf = LoadWorkflow(pr, id, []);
+                    if (wf is null) return ExitCodes.InvalidConfig;
+                    var issues = ConfigValidator.ValidateWorkflow(wf).Concat(wf.Issues).ToList();
+                    AuditValidated(trail, wf, issues);
+                    if (issues.Any(i => i.Severity == IssueSeverity.Error))
+                    {
+                        return Report(issues);
+                    }
+                    WorkflowRevision before = SafeLatest(store, id) ?? new WorkflowRevision();
+                    WorkflowRevision r = store.Snapshot(id, RevisionOrigins.Local, Environment.UserName);
+                    _out.WriteLine(r.Hash == before.Hash
+                        ? $"{id}: unchanged, r{r.Revision} ({Short(r.Hash)})"
+                        : $"{id}: recorded r{r.Revision} ({Short(r.Hash)})");
+                    return ExitCodes.Ok;
+                });
+            });
+            cmd.Subcommands.Add(snapshot);
+            return cmd;
+        }
+
+        private Command AuditCommand()
+        {
+            var cmd = new Command("audit", "Check and export the audit trail.");
+
+            var verify = new Command("verify", "Check every entry, the chain, the signatures and the run files. Exit code 1 if the trail is broken.");
+            verify.SetAction(pr =>
+            {
+                LoadedConfig<InstanceConfig>? instance = LoadInstance(pr, []);
+                if (instance?.Resolved is not { } inst) return ExitCodes.InvalidConfig;
+                string dir = instance.ResolvePath(inst.Audit.Dir);
+                AuditVerification v = AuditVerifier.Verify(dir, AuditTrail.KeyFrom(inst.Audit.HmacKey));
+                foreach (string note in v.Notes)
+                {
+                    _err.WriteLine($"note: {note}");
+                }
+                if (!v.Ok)
+                {
+                    _err.WriteLine($"broken: {v.Problem}");
+                    _out.WriteLine($"audit trail in {dir}: BROKEN after {v.Entries} good entr{(v.Entries == 1 ? "y" : "ies")}");
+                    return ExitCodes.Failed;
+                }
+                _out.WriteLine($"audit trail in {dir}: ok, {v.Entries} entr{(v.Entries == 1 ? "y" : "ies")} in {v.Files} file(s), " +
+                               $"{v.RunFilesChecked} run file(s), last seq {v.LastSeq}{(v.SignaturesChecked ? ", signatures checked" : "")}");
+                return ExitCodes.Ok;
+            });
+            cmd.Subcommands.Add(verify);
+
+            var runId = new Option<string>("--run") { Description = "The run id.", Required = true };
+            var outFile = new Option<string?>("--out", "-o") { Description = "Write to this file instead of the output." };
+            var export = new Command("export", "Export everything the trail holds about one run, as JSON.");
+            export.Options.Add(runId);
+            export.Options.Add(outFile);
+            export.SetAction(pr =>
+            {
+                LoadedConfig<InstanceConfig>? instance = LoadInstance(pr, []);
+                if (instance?.Resolved is not { } inst) return ExitCodes.InvalidConfig;
+                JsonObject doc = AuditVerifier.Export(instance.ResolvePath(inst.Audit.Dir), pr.GetValue(runId)!, AuditTrail.KeyFrom(inst.Audit.HmacKey));
+                if (doc["entries"]!.AsArray().Count == 0)
+                {
+                    _err.WriteLine($"error: the audit trail has no entries for run {pr.GetValue(runId)}");
+                    return ExitCodes.Failed;
+                }
+                string text = doc.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
+                if (pr.GetValue(outFile) is { } file) File.WriteAllText(file, text + "\n");
+                else _out.WriteLine(text);
+                return doc["trailVerified"]!.GetValue<bool>() ? ExitCodes.Ok : ExitCodes.Failed;
+            });
+            cmd.Subcommands.Add(export);
+
+            var ship = new Command("ship", "Send the audit entries the remote API does not have yet.");
+            ship.SetAction(async (pr, ct) =>
+            {
+                if (OpenRemote(pr) is not { } remote) return ExitCodes.InvalidConfig;
+                using (remote.Api)
+                {
+                    using var shipper = new AuditShipper(remote.Trail.Directory, remote.Api, remote.AgentId);
+                    try
+                    {
+                        int n = await shipper.ShipAsync(ct).ConfigureAwait(false);
+                        _out.WriteLine($"sent {n} audit entr{(n == 1 ? "y" : "ies")}; the API has them through seq {shipper.ShippedThrough}");
+                        return ExitCodes.Ok;
+                    }
+                    catch (RemoteApiException ex)
+                    {
+                        _err.WriteLine($"error: {ex.Message}");
+                        return ExitCodes.Failed;
+                    }
+                }
+            });
+            cmd.Subcommands.Add(ship);
+            return cmd;
+        }
+
+        /// <summary>
+        /// For commands that change state: the instance must be valid and the trail writable.
+        /// Prints the reasons and returns null otherwise.
+        /// </summary>
+        private AuditTrail? RequireTrail(LoadedConfig<InstanceConfig> instance)
+        {
+            var errors = instance.Issues.Concat(ConfigValidator.ValidateInstance(instance))
+                .Where(i => i.Severity == IssueSeverity.Error).ToList();
+            AuditTrail? trail = errors.Count == 0 ? OpenTrail(instance) : null;
+            if (trail is null)
+            {
+                if (errors.Count == 0)
+                {
+                    errors.Add(ConfigIssue.Error(instance.Source, "audit.hmacKey", "is empty; set it, or set audit.allowUnsigned for local development"));
+                }
+                Report(errors);
+            }
+            return trail;
+        }
+
+        /// <summary>The audit trail, or null without a key when unsigned entries are not allowed.</summary>
+        private static AuditTrail? OpenTrail(LoadedConfig<InstanceConfig> instance)
+        {
+            InstanceConfig r = instance.Resolved!;
+            byte[]? key = AuditTrail.KeyFrom(r.Audit.HmacKey);
+            if (key is null && !r.Audit.AllowUnsigned) return null;
+            return new AuditTrail(instance.ResolvePath(r.Audit.Dir), key, Environment.UserName, Environment.MachineName);
+        }
+
+        private int Audited(AuditTrail trail, string command, JsonObject data, Func<int> body) =>
+            AuditedAsync(trail, command, data, () => Task.FromResult(body())).GetAwaiter().GetResult();
+
+        /// <summary>Records the start and the end of a command. If the trail cannot be written, the command stops.</summary>
+        private async Task<int> AuditedAsync(AuditTrail trail, string command, JsonObject data, Func<Task<int>> body)
+        {
+            try
+            {
+                var start = (JsonObject)data.DeepClone();
+                start["command"] = command;
+                start["pid"] = Environment.ProcessId;
+                start["fbmcpVersion"] = ProductVersion;
+                if (command == "run")
+                {
+                    NativeVersions v = NativeLibraries.GetVersions();
+                    start["native"] = new JsonObject { ["fbme"] = v.Fbme, ["fbmp"] = v.Fbmp, ["fbmdr"] = v.Fbmdr, ["fbmdrFeatures"] = v.FbmdrFeatures };
+                }
+                if (!trail.IsSigned)
+                {
+                    trail.Append("audit.unsigned", new JsonObject { ["command"] = command });
+                }
+                trail.Append("command.started", start);
+                int code = await body().ConfigureAwait(false);
+                trail.Append("command.finished", new JsonObject { ["command"] = command, ["exitCode"] = code });
+                return code;
+            }
+            catch (AuditException ex)
+            {
+                _err.WriteLine($"error: audit trail: {ex.Message}");
+                return ExitCodes.Failed;
+            }
+        }
+
+        private static void AuditValidated(AuditTrail trail, LoadedConfig<WorkflowConfig> wf, IReadOnlyCollection<ConfigIssue> issues) =>
+            AuditEvents.ConfigValidated(trail, wf, issues);
+
+        private static void AuditRevisions(WorkflowStore store, AuditTrail trail) => AuditEvents.RecordRevisions(store, trail);
+
+        private int Show<T>(LoadedConfig<T> loaded, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> typeInfo, bool sources)
+            where T : class
+        {
+            if (!sources)
+            {
+                _out.WriteLine(JsonSerializer.Serialize(loaded.Config!, typeInfo));
+                return ExitCodes.Ok;
+            }
+            var model = (JsonObject)JsonSerializer.SerializeToNode(loaded.Config!, typeInfo)!;
+            foreach (string path in Leaves(model, ""))
+            {
+                string from = loaded.Sources.TryGetValue(path, out string? layer) ? layer
+                    : loaded.Sources.Keys.Any(k => k.StartsWith(path + ".", StringComparison.Ordinal)) ? "mixed"
+                    : LayerNames.Defaults;
+                _out.WriteLine($"{path,-48} {from}");
+            }
+            return ExitCodes.Ok;
+        }
+
+        private static IEnumerable<string> Leaves(JsonObject obj, string prefix)
+        {
+            foreach (var (key, value) in obj)
+            {
+                string path = prefix.Length == 0 ? key : $"{prefix}.{key}";
+                if (value is JsonObject child && child.Count > 0)
+                {
+                    foreach (string leaf in Leaves(child, path)) yield return leaf;
+                }
+                else
+                {
+                    yield return path;
+                }
+            }
+        }
+
+        private LoadOptions Options(string[] sets) => new() { Environment = _env, Sets = sets };
+
+        private LoadedConfig<InstanceConfig>? LoadInstance(ParseResult pr, string[] sets)
+        {
+            LoadedConfig<InstanceConfig> instance = ConfigLoader.LoadInstance(pr.GetValue(_config), Options(sets));
+            return Usable(instance);
+        }
+
+        private LoadedConfig<WorkflowConfig>? LoadWorkflow(ParseResult pr, string id, string[] sets)
+        {
+            WorkflowStore? store = Store(pr);
+            if (store is null) return null;
+            try
+            {
+                return Usable(store.Load(id, Options(sets)));
+            }
+            catch (ArgumentException ex)
+            {
+                _err.WriteLine($"error: {ex.Message}");
+                return null;
+            }
+        }
+
+        /// <summary>Prints load issues. Returns null if the config could not be read at all.</summary>
+        private LoadedConfig<T>? Usable<T>(LoadedConfig<T> loaded) where T : class
+        {
+            foreach (ConfigIssue issue in loaded.Issues)
+            {
+                _err.WriteLine(issue);
+            }
+            return loaded.Config is null || loaded.Issues.Any(i => i.Severity == IssueSeverity.Error && i.Path.Length == 0)
+                ? null : loaded;
+        }
+
+        private WorkflowStore? Store(ParseResult pr)
+        {
+            LoadedConfig<InstanceConfig>? instance = LoadInstance(pr, []);
+            return instance?.Resolved is null ? null : new WorkflowStore(instance.ResolvePath(instance.Resolved.WorkflowsDir));
+        }
+
+        private bool InitNative(LoadedConfig<InstanceConfig> instance, List<ConfigIssue>? issues = null)
+        {
+            try
+            {
+                NativeLibraries.Initialize(NativeMapping.ToNativePaths(instance.Resolved!.Native, instance.ResolvePath));
+                return true;
+            }
+            catch (Exception ex) when (ex is DllNotFoundException or InvalidOperationException or BadImageFormatException)
+            {
+                var issue = ConfigIssue.Error(instance.Source, "native", ex.Message);
+                if (issues is null) _err.WriteLine(issue);
+                else issues.Add(issue);
+                return false;
+            }
+        }
+
+        private int Report(List<ConfigIssue> issues)
+        {
+            foreach (ConfigIssue issue in issues)
+            {
+                _err.WriteLine(issue);
+            }
+            int errors = issues.Count(i => i.Severity == IssueSeverity.Error);
+            int warnings = issues.Count - errors;
+            _out.WriteLine($"{errors} error(s), {warnings} warning(s)");
+            return errors > 0 ? ExitCodes.InvalidConfig : ExitCodes.Ok;
+        }
+
+        private static WorkflowRevision? SafeLatest(WorkflowStore store, string id)
+        {
+            try
+            {
+                return store.Latest(id);
+            }
+            catch (ArgumentException)
+            {
+                return null;
+            }
+        }
+
+        /// <summary>The version from Directory.Build.props, without the source revision suffix.</summary>
+        private static string ProductVersion =>
+            (typeof(CliApp).Assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
+                .OfType<System.Reflection.AssemblyInformationalVersionAttribute>().FirstOrDefault()?.InformationalVersion ?? "0")
+            .Split('+')[0];
+
+        private static string Short(string? hash) => hash is null ? "-" : hash[..12];
+    }
+}

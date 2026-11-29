@@ -1,0 +1,254 @@
+// Copyright (c) 2026 Ioannis Brant-Ioannidis
+// SPDX-License-Identifier: MIT
+
+using System.Net;
+using System.Net.Http.Json;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+
+namespace Fbmcp.Remote.Tests;
+
+/// <summary>
+/// A throwaway, in-memory stand-in for the remote API (docs/api/openapi.yaml), for tests only.
+/// It plugs into HttpClient as a message handler, so the real client, its JSON and its headers
+/// are exercised without a network. The real API is built separately.
+/// </summary>
+internal sealed partial class FakeApi : HttpMessageHandler
+{
+    public const string Token = "test-token-123";
+
+    private readonly object _gate = new();
+    private readonly Dictionary<string, List<WorkflowConfigDocument>> _configs = new(StringComparer.Ordinal);
+    private readonly List<WorkItem> _offered = [];
+    private readonly Dictionary<string, (string Agent, string LeaseId)> _claims = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _cancel = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _lost = new(StringComparer.Ordinal);
+    private int _failures;
+    private HttpStatusCode _failWith;
+
+    public int LeaseSeconds { get; set; } = 30;
+
+    /// <summary>When set, every call fails as if the network were down.</summary>
+    public bool Down { get; set; }
+
+    /// <summary>Called on a PUT before it is applied (to change the remote "concurrently").</summary>
+    public Action<string>? BeforePut { get; set; }
+
+    public List<(string Method, string Path, HttpRequestMessage Request)> Requests { get; } = [];
+    public List<AgentRegistration> Registrations { get; } = [];
+    public Dictionary<string, List<RemoteRunEvent>> Events { get; } = new(StringComparer.Ordinal);
+    public SortedDictionary<long, JsonObject> Audit { get; } = [];
+
+    public void FailNext(int count, HttpStatusCode status)
+    {
+        lock (_gate)
+        {
+            _failures = count;
+            _failWith = status;
+        }
+    }
+
+    /// <summary>Stores a revision as if someone changed the config on the API side.</summary>
+    public WorkflowConfigDocument SetConfig(string id, JsonObject config, string by = "admin")
+    {
+        lock (_gate)
+        {
+            List<WorkflowConfigDocument> list = Revisions(id);
+            var doc = new WorkflowConfigDocument
+            {
+                WorkflowId = id,
+                Revision = list.Count + 1,
+                Config = (JsonObject)config.DeepClone(),
+                UpdatedAt = DateTimeOffset.UtcNow,
+                UpdatedBy = by,
+                ETag = ETagOf(config),
+            };
+            list.Add(doc);
+            return doc;
+        }
+    }
+
+    public WorkflowConfigDocument? Latest(string id)
+    {
+        lock (_gate)
+        {
+            return _configs.TryGetValue(id, out var list) && list.Count > 0 ? list[^1] : null;
+        }
+    }
+
+    public void Offer(WorkItem item)
+    {
+        lock (_gate) _offered.Add(item);
+    }
+
+    /// <summary>Marks a work item as claimed by another agent.</summary>
+    public void ClaimedElsewhere(string workId)
+    {
+        lock (_gate) _claims[workId] = ("other-agent", "x");
+    }
+
+    public void RequestCancel(string workId)
+    {
+        lock (_gate) _cancel.Add(workId);
+    }
+
+    public void LoseLease(string workId)
+    {
+        lock (_gate) _lost.Add(workId);
+    }
+
+    public List<RemoteRunEvent> EventsOf(string runId)
+    {
+        lock (_gate) return Events.TryGetValue(runId, out var e) ? [.. e] : [];
+    }
+
+    /// <summary>The run.result events received, as JSON.</summary>
+    public List<JsonObject> Results()
+    {
+        lock (_gate)
+        {
+            return Events.Values.SelectMany(e => e).Where(e => e.Type == RemoteEventsObserver.RunResultType).Select(e => e.Data).ToList();
+        }
+    }
+
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        string path = request.RequestUri!.AbsolutePath.TrimStart('/');
+        string? body = request.Content is null ? null : await request.Content.ReadAsStringAsync(cancellationToken);
+        lock (_gate)
+        {
+            Requests.Add((request.Method.Method, path, request));
+            if (Down) throw new HttpRequestException("connection refused (fake)");
+            if (_failures > 0)
+            {
+                _failures--;
+                return new HttpResponseMessage(_failWith) { Content = new StringContent("{\"error\":\"injected\"}") };
+            }
+            bool authorized = request.Headers.Authorization is { Scheme: "Bearer", Parameter: Token }
+                              || (request.Headers.TryGetValues("X-Api-Key", out var keys) && keys.Contains(Token));
+            if (!authorized) return new HttpResponseMessage(HttpStatusCode.Unauthorized);
+            return Route(request, path, body);
+        }
+    }
+
+    private HttpResponseMessage Route(HttpRequestMessage request, string path, string? body)
+    {
+        Match m;
+        if ((m = ConfigRevisionPath().Match(path)).Success && request.Method == HttpMethod.Get)
+        {
+            var list = Revisions(m.Groups[1].Value);
+            long rev = long.Parse(m.Groups[2].Value, System.Globalization.CultureInfo.InvariantCulture);
+            return rev >= 1 && rev <= list.Count ? Doc(list[(int)rev - 1]) : new HttpResponseMessage(HttpStatusCode.NotFound);
+        }
+        if ((m = ConfigPath().Match(path)).Success)
+        {
+            string id = m.Groups[1].Value;
+            if (request.Method == HttpMethod.Get)
+            {
+                var latest = Revisions(id).LastOrDefault();
+                return latest is null ? new HttpResponseMessage(HttpStatusCode.NotFound) : Doc(latest);
+            }
+            Monitor.Exit(_gate);
+            try
+            {
+                BeforePut?.Invoke(id);
+            }
+            finally
+            {
+                Monitor.Enter(_gate);
+            }
+            var latestNow = Revisions(id).LastOrDefault();
+            string? ifMatch = request.Headers.IfMatch.FirstOrDefault()?.Tag;
+            bool create = request.Headers.IfNoneMatch.Any(t => t == System.Net.Http.Headers.EntityTagHeaderValue.Any);
+            if ((create && latestNow is not null) || (!create && latestNow?.ETag != ifMatch))
+            {
+                return new HttpResponseMessage(HttpStatusCode.PreconditionFailed);
+            }
+            var put = JsonSerializer.Deserialize(body!, RemoteJsonContext.Default.PutWorkflowConfigRequest)!;
+            Monitor.Exit(_gate);
+            try
+            {
+                return Doc(SetConfig(id, put.Config, put.Actor ?? "agent"));
+            }
+            finally
+            {
+                Monitor.Enter(_gate);
+            }
+        }
+        if ((m = RegisterPath().Match(path)).Success)
+        {
+            Registrations.Add(JsonSerializer.Deserialize(body!, RemoteJsonContext.Default.AgentRegistration)!);
+            return new HttpResponseMessage(HttpStatusCode.NoContent);
+        }
+        if ((m = WorkPath().Match(path)).Success)
+        {
+            WorkItem? next = _offered.FirstOrDefault();
+            if (next is null) return new HttpResponseMessage(HttpStatusCode.NoContent);
+            _offered.RemoveAt(0);
+            return Json(next, RemoteJsonContext.Default.WorkItem);
+        }
+        if ((m = ClaimPath().Match(path)).Success)
+        {
+            string workId = Uri.UnescapeDataString(m.Groups[1].Value);
+            var claim = JsonSerializer.Deserialize(body!, RemoteJsonContext.Default.ClaimRequest)!;
+            if (_claims.TryGetValue(workId, out var holder) && holder.Agent != claim.AgentId) return new HttpResponseMessage(HttpStatusCode.Conflict);
+            string leaseId = Guid.NewGuid().ToString("N");
+            _claims[workId] = (claim.AgentId, leaseId);
+            return Json(new Lease { LeaseId = leaseId, LeaseSeconds = LeaseSeconds }, RemoteJsonContext.Default.Lease);
+        }
+        if ((m = LeasePath().Match(path)).Success)
+        {
+            string workId = Uri.UnescapeDataString(m.Groups[1].Value);
+            var renew = JsonSerializer.Deserialize(body!, RemoteJsonContext.Default.RenewRequest)!;
+            if (_lost.Contains(workId) || !_claims.TryGetValue(workId, out var holder) || holder.LeaseId != renew.LeaseId)
+            {
+                return new HttpResponseMessage(HttpStatusCode.Conflict);
+            }
+            return Json(new Lease { LeaseId = renew.LeaseId, LeaseSeconds = LeaseSeconds, CancelRequested = _cancel.Contains(workId) }, RemoteJsonContext.Default.Lease);
+        }
+        if ((m = EventsPath().Match(path)).Success)
+        {
+            var batch = JsonSerializer.Deserialize(body!, RemoteJsonContext.Default.RunEventBatch)!;
+            if (!Events.TryGetValue(m.Groups[1].Value, out var list)) Events[m.Groups[1].Value] = list = [];
+            foreach (RemoteRunEvent e in batch.Events.Where(e => list.All(x => x.Seq != e.Seq))) list.Add(e);
+            return new HttpResponseMessage(HttpStatusCode.NoContent);
+        }
+        if (path == "audit/batches")
+        {
+            var batch = JsonSerializer.Deserialize(body!, RemoteJsonContext.Default.AuditBatch)!;
+            foreach (JsonObject e in batch.Entries) Audit[e["seq"]!.GetValue<long>()] = e;
+            return Json(new AuditBatchResult { AcceptedThroughSeq = Audit.Count == 0 ? 0 : Audit.Keys.Max() }, RemoteJsonContext.Default.AuditBatchResult);
+        }
+        return new HttpResponseMessage(HttpStatusCode.NotFound);
+    }
+
+    private List<WorkflowConfigDocument> Revisions(string id)
+    {
+        if (!_configs.TryGetValue(id, out var list)) _configs[id] = list = [];
+        return list;
+    }
+
+    private static HttpResponseMessage Doc(WorkflowConfigDocument doc)
+    {
+        HttpResponseMessage r = Json(doc, RemoteJsonContext.Default.WorkflowConfigDocument);
+        r.Headers.ETag = new System.Net.Http.Headers.EntityTagHeaderValue(doc.ETag!);
+        return r;
+    }
+
+    private static HttpResponseMessage Json<T>(T value, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> info) =>
+        new(HttpStatusCode.OK) { Content = JsonContent.Create(value, info) };
+
+    private static string ETagOf(JsonObject config) =>
+        "\"" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(config.ToJsonString())))[..16] + "\"";
+
+    [GeneratedRegex("^workflows/([^/]+)/config$")] private static partial Regex ConfigPath();
+    [GeneratedRegex("^workflows/([^/]+)/config/([0-9]+)$")] private static partial Regex ConfigRevisionPath();
+    [GeneratedRegex("^agents/([^/]+)/register$")] private static partial Regex RegisterPath();
+    [GeneratedRegex("^agents/([^/]+)/work$")] private static partial Regex WorkPath();
+    [GeneratedRegex("^work/([^/]+)/claim$")] private static partial Regex ClaimPath();
+    [GeneratedRegex("^work/([^/]+)/lease$")] private static partial Regex LeasePath();
+    [GeneratedRegex("^runs/([^/]+)/events$")] private static partial Regex EventsPath();
+}

@@ -1,0 +1,14 @@
+// An example instance config. Run from this folder:
+//   FBMCP_AUDIT_KEY=... dotnet run --project ../src/Fbmcp.Cli -- validate
+{
+  "$schema": "../docs/schema/fbmcp.schema.json",
+  "schemaVersion": 1,
+  "runtime": {
+    "maxConcurrentRuns": 1,
+    "workDir": "./work",
+    "allowedInputRoots": []
+  },
+  "workflowsDir": "./workflows",
+  "audit": { "dir": "./audit", "hmacKey": "${env:FBMCP_AUDIT_KEY}" },
+  "remote": { "enabled": false }
+}

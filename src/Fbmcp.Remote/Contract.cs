@@ -1,0 +1,120 @@
+// Copyright (c) 2026 Ioannis Brant-Ioannidis
+// SPDX-License-Identifier: MIT
+
+// The bodies of docs/api/openapi.yaml. Keep the two in step.
+using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
+
+namespace Fbmcp.Remote;
+
+public sealed record WorkflowConfigDocument
+{
+    public string WorkflowId { get; set; } = "";
+    public long Revision { get; set; }
+    public JsonObject Config { get; set; } = [];
+    public DateTimeOffset? UpdatedAt { get; set; }
+    public string? UpdatedBy { get; set; }
+
+    /// <summary>The response's ETag, for If-Match. Not part of the body.</summary>
+    [JsonIgnore]
+    public string? ETag { get; set; }
+}
+
+public sealed record PutWorkflowConfigRequest
+{
+    public JsonObject Config { get; set; } = [];
+    public string? Hash { get; set; }
+    public string? AgentId { get; set; }
+    public string? Actor { get; set; }
+}
+
+public sealed record NativeVersionsDto
+{
+    public string? Fbme { get; set; }
+    public string? Fbmp { get; set; }
+    public string? Fbmdr { get; set; }
+    public string? FbmdrFeatures { get; set; }
+}
+
+public sealed record AgentRegistration
+{
+    public string AgentId { get; set; } = "";
+    public string? Host { get; set; }
+    public string? FbmcpVersion { get; set; }
+    public NativeVersionsDto? Native { get; set; }
+    public IReadOnlyList<string> Workflows { get; set; } = [];
+    public int MaxConcurrentRuns { get; set; }
+}
+
+public sealed record WorkItem
+{
+    public string WorkId { get; set; } = "";
+    public string WorkflowId { get; set; } = "";
+    public long? Revision { get; set; }
+    public IReadOnlyList<string> Archives { get; set; } = [];
+    public IReadOnlyList<string> Sets { get; set; } = [];
+    public string? RequestedBy { get; set; }
+    public string? RequestId { get; set; }
+}
+
+public sealed record ClaimRequest
+{
+    public string AgentId { get; set; } = "";
+}
+
+public sealed record RenewRequest
+{
+    public string AgentId { get; set; } = "";
+    public string LeaseId { get; set; } = "";
+    public string? RunId { get; set; }
+}
+
+public sealed record Lease
+{
+    public string LeaseId { get; set; } = "";
+    public int LeaseSeconds { get; set; }
+    public DateTimeOffset? ExpiresAt { get; set; }
+    public bool CancelRequested { get; set; }
+}
+
+public sealed record RemoteRunEvent
+{
+    public long Seq { get; set; }
+    public string Type { get; set; } = "";
+    public DateTimeOffset Time { get; set; }
+    public JsonObject Data { get; set; } = [];
+}
+
+public sealed record RunEventBatch
+{
+    public string AgentId { get; set; } = "";
+    public string WorkId { get; set; } = "";
+    public IReadOnlyList<RemoteRunEvent> Events { get; set; } = [];
+}
+
+public sealed record AuditBatch
+{
+    public string AgentId { get; set; } = "";
+    public IReadOnlyList<JsonObject> Entries { get; set; } = [];
+}
+
+public sealed record AuditBatchResult
+{
+    public long AcceptedThroughSeq { get; set; }
+}
+
+[JsonSourceGenerationOptions(
+    PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+    DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+    PropertyNameCaseInsensitive = true)]
+[JsonSerializable(typeof(WorkflowConfigDocument))]
+[JsonSerializable(typeof(PutWorkflowConfigRequest))]
+[JsonSerializable(typeof(AgentRegistration))]
+[JsonSerializable(typeof(WorkItem))]
+[JsonSerializable(typeof(ClaimRequest))]
+[JsonSerializable(typeof(RenewRequest))]
+[JsonSerializable(typeof(Lease))]
+[JsonSerializable(typeof(RunEventBatch))]
+[JsonSerializable(typeof(AuditBatch))]
+[JsonSerializable(typeof(AuditBatchResult))]
+public sealed partial class RemoteJsonContext : JsonSerializerContext;

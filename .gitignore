@@ -1,0 +1,17 @@
+# .NET
+bin/
+obj/
+*.user
+TestResults/
+
+# Native libraries built by scripts/build-native.sh
+/native/
+
+# Editors / OS
+.vs/
+.vscode/
+.idea/
+.DS_Store
+
+# Packages built by scripts/package.sh
+/artifacts/

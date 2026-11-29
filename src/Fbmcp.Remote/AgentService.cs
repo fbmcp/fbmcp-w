@@ -1,0 +1,532 @@
+// Copyright (c) 2026 Ioannis Brant-Ioannidis
+// SPDX-License-Identifier: MIT
+
+using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Fbmcp.Audit;
+using Fbmcp.Config.Loading;
+using Fbmcp.Config.Model;
+using Fbmcp.Config.Store;
+using Fbmcp.Config.Validation;
+using Fbmcp.Native;
+using Fbmcp.Pipeline;
+
+namespace Fbmcp.Remote;
+
+/// <summary>Timings of the serve loop. Defaults suit production; tests shorten them.</summary>
+public sealed record AgentOptions
+{
+    public int PollWaitSeconds { get; init; } = 30;
+
+    /// <summary>Pause after an empty poll, in case the API answers at once instead of waiting.</summary>
+    public TimeSpan IdleDelay { get; init; } = TimeSpan.FromSeconds(1);
+
+    /// <summary>First pause after the API could not be reached; doubles up to <see cref="MaxErrorDelay"/>.</summary>
+    public TimeSpan ErrorDelay { get; init; } = TimeSpan.FromSeconds(2);
+
+    public TimeSpan MaxErrorDelay { get; init; } = TimeSpan.FromMinutes(5);
+
+    /// <summary>Null means remote.sync.intervalSec.</summary>
+    public TimeSpan? SyncInterval { get; init; }
+
+    public TimeSpan AuditShipInterval { get; init; } = TimeSpan.FromMinutes(1);
+
+    public TimeSpan EventFlushInterval { get; init; } = TimeSpan.FromSeconds(1);
+
+    /// <summary>How long a finished run may take to deliver its events and result.</summary>
+    public TimeSpan ReportDeadline { get; init; } = TimeSpan.FromMinutes(2);
+}
+
+/// <summary>What the serve loop needs.</summary>
+public sealed record AgentContext
+{
+    public required LoadedConfig<InstanceConfig> Instance { get; init; }
+    public required IRemoteApi Api { get; init; }
+    public required AuditTrail Trail { get; init; }
+    public IReadOnlyDictionary<string, string> Environment { get; init; } = new Dictionary<string, string>();
+
+    /// <summary>The native checks for workflows (NativeValidator.ValidateWorkflow), if the libraries are loaded.</summary>
+    public Func<LoadedConfig<WorkflowConfig>, IReadOnlyList<ConfigIssue>>? NativeCheck { get; init; }
+
+    public NativeVersions? Versions { get; init; }
+
+    /// <summary>An extra observer for every run, next to the audit trail and the API (for metrics, or tests).</summary>
+    public IRunObserver? RunObserver { get; init; }
+    public AgentOptions Options { get; init; } = new();
+
+    /// <summary>Operational log lines (not the audit trail).</summary>
+    public TextWriter? Log { get; init; }
+}
+
+/// <summary>
+/// <c>fbmcp serve</c> (docs/plan.md, 5.2): registers with the API, syncs the configs, long-polls for
+/// work, claims each item, runs it under a renewed lease, streams its events and result, and sends
+/// the audit trail. Only outbound calls (Q1). A work id never runs twice. If the audit trail cannot
+/// be written, the service stops.
+/// </summary>
+public sealed class AgentService : IDisposable
+{
+    private readonly AgentContext _ctx;
+    private readonly InstanceConfig _instance;
+    private readonly WorkflowStore _store;
+    private readonly ConfigSync _sync;
+    private readonly WorkLedger _ledger;
+    private readonly AuditShipper _shipper;
+    private readonly SemaphoreSlim _slots;
+    private readonly CancellationTokenSource _fatal = new();
+    private Exception? _fatalError;
+    private bool _reachable = true;
+
+    public AgentService(AgentContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        _ctx = context;
+        _instance = context.Instance.Resolved ?? throw new ArgumentException("The instance config has errors.", nameof(context));
+        AgentId = _instance.InstanceId ?? System.Environment.MachineName;
+        _store = new WorkflowStore(context.Instance.ResolvePath(_instance.WorkflowsDir));
+        AuditEvents.RecordRevisions(_store, context.Trail);
+        _sync = new ConfigSync(_store, context.Api, context.Trail, AgentId, "agent:" + AgentId, context.Environment, context.NativeCheck);
+        _ledger = new WorkLedger(context.Instance.ResolvePath(_instance.Runtime.WorkDir));
+        _shipper = new AuditShipper(context.Trail.Directory, context.Api, AgentId);
+        _slots = new SemaphoreSlim(Math.Max(1, _instance.Runtime.MaxConcurrentRuns));
+    }
+
+    public string AgentId { get; }
+
+    public ConfigSync Sync => _sync;
+
+    /// <summary>Runs until <paramref name="ct"/> is cancelled. Running work is cancelled and reported first.</summary>
+    public async Task RunAsync(CancellationToken ct)
+    {
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct, _fatal.Token);
+        CancellationToken token = stop.Token;
+        var running = new List<Task>();
+        Task[] background = [];
+        try
+        {
+            await RegisterAsync(token).ConfigureAwait(false);
+            _ctx.Trail.Append("agent.started", new JsonObject
+            {
+                ["agentId"] = AgentId,
+                ["workflows"] = new JsonArray(_instance.Remote.Workflows.Select(w => (JsonNode?)w).ToArray()),
+                ["maxConcurrentRuns"] = _instance.Runtime.MaxConcurrentRuns,
+                ["api"] = Uri.TryCreate(_instance.Remote.BaseUrl, UriKind.Absolute, out Uri? u) ? u.Host : null,
+            });
+            await SyncAllAsync(token).ConfigureAwait(false);
+            background =
+            [
+                PeriodicAsync(SyncAllAsync, _ctx.Options.SyncInterval ?? TimeSpan.FromSeconds(_instance.Remote.Sync.IntervalSec), token),
+                PeriodicAsync(ShipAuditAsync, _ctx.Options.AuditShipInterval, token),
+            ];
+
+            TimeSpan errorDelay = _ctx.Options.ErrorDelay;
+            while (!token.IsCancellationRequested)
+            {
+                await _slots.WaitAsync(token).ConfigureAwait(false);
+                WorkItem? item;
+                try
+                {
+                    item = await _ctx.Api.PollWorkAsync(AgentId, _ctx.Options.PollWaitSeconds, token).ConfigureAwait(false);
+                    Reachable(true, null);
+                    errorDelay = _ctx.Options.ErrorDelay;
+                }
+                catch (RemoteApiException ex)
+                {
+                    _slots.Release();
+                    Reachable(false, ex);
+                    await Task.Delay(errorDelay, token).ConfigureAwait(false);
+                    errorDelay = TimeSpan.FromTicks(Math.Min(errorDelay.Ticks * 2, _ctx.Options.MaxErrorDelay.Ticks));
+                    continue;
+                }
+                catch
+                {
+                    _slots.Release();
+                    throw;
+                }
+
+                if (item is null)
+                {
+                    _slots.Release();
+                    await Task.Delay(_ctx.Options.IdleDelay, token).ConfigureAwait(false);
+                    continue;
+                }
+                running.RemoveAll(t => t.IsCompleted);
+                running.Add(Task.Run(async () =>
+                {
+                    try
+                    {
+                        await HandleAsync(item, token).ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        _slots.Release();
+                    }
+                }, CancellationToken.None));
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            // Stopping.
+        }
+        finally
+        {
+            await Task.WhenAll(running).ConfigureAwait(false);
+            try
+            {
+                await Task.WhenAll(background).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                // Stopped with the loop.
+            }
+            if (_fatalError is null)
+            {
+                _ctx.Trail.Append("agent.stopped", new JsonObject { ["agentId"] = AgentId });
+                using var last = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                await ShipAuditAsync(last.Token).ConfigureAwait(false);
+            }
+        }
+        if (_fatalError is not null)
+        {
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(_fatalError);
+        }
+    }
+
+    /// <summary>Handles one work item: claim, run under a lease, report. Returns the result, or null if not run here.</summary>
+    public async Task<RunResult?> HandleAsync(WorkItem item, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        string actor = "remote:" + (string.IsNullOrEmpty(item.RequestedBy) ? "api" : item.RequestedBy);
+        try
+        {
+            if (_ledger.Get(item.WorkId) is { } done)
+            {
+                // Offered again (for example the API missed the result): never run it twice, report it again.
+                _ctx.Trail.Append("work.duplicate", new JsonObject { ["workId"] = item.WorkId, ["runId"] = done.RunId, ["status"] = done.Status }, done.RunId, actor);
+                if (!done.Reported && ReadRecord(done.RunRecordPath) is { } previous)
+                {
+                    bool ok = await ReportAsync(item, previous).ConfigureAwait(false);
+                    _ledger.Put(done with { Reported = ok });
+                }
+                return null;
+            }
+
+            Lease? lease = await _ctx.Api.ClaimAsync(item.WorkId, new ClaimRequest { AgentId = AgentId }, ct).ConfigureAwait(false);
+            if (lease is null)
+            {
+                _ctx.Trail.Append("work.skipped", new JsonObject { ["workId"] = item.WorkId, ["reason"] = "claimed by another agent" }, actor: actor);
+                return null;
+            }
+
+            string runId = RunIds.New();
+            _ctx.Trail.Append("work.claimed", new JsonObject
+            {
+                ["workId"] = item.WorkId,
+                ["workflowId"] = item.WorkflowId,
+                ["revision"] = item.Revision,
+                ["archives"] = new JsonArray(item.Archives.Select(a => (JsonNode?)a).ToArray()),
+                ["sets"] = new JsonArray(item.Sets.Select(s => (JsonNode?)s.Split('=', 2)[0]).ToArray()),
+                ["requestedBy"] = item.RequestedBy,
+                ["requestId"] = item.RequestId,
+                ["leaseSeconds"] = lease.LeaseSeconds,
+            }, runId, actor);
+
+            using var events = new RemoteEventsObserver(_ctx.Api, runId, AgentId, item.WorkId, flushInterval: _ctx.Options.EventFlushInterval);
+            using var runCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            using var renewStop = new CancellationTokenSource();
+            Task renew = RenewLoopAsync(item, lease, runId, actor, runCts, renewStop.Token);
+
+            RunResult result;
+            try
+            {
+                result = await ExecuteAsync(item, runId, actor, events, runCts.Token).ConfigureAwait(false);
+            }
+            finally
+            {
+                await renewStop.CancelAsync().ConfigureAwait(false);
+                await renew.ConfigureAwait(false);
+            }
+
+            bool reported = await events.CompleteAsync(result, _ctx.Options.ReportDeadline).ConfigureAwait(false);
+            _ledger.Put(new WorkLedger.Entry(item.WorkId, runId, Name(result.Status), Path.Combine(result.RunDirectory, WorkflowRunner.RunFileName), reported));
+            _ctx.Trail.Append("work.finished", new JsonObject
+            {
+                ["workId"] = item.WorkId,
+                ["status"] = Name(result.Status),
+                ["reported"] = reported,
+                ["reportError"] = events.Error,
+            }, runId, actor);
+            return result;
+        }
+        catch (AuditException ex)
+        {
+            Fatal(ex);
+            return null;
+        }
+        catch (RemoteApiException ex)
+        {
+            Log($"work {item.WorkId}: {ex.Message}");
+            return null;
+        }
+    }
+
+    private async Task<RunResult> ExecuteAsync(WorkItem item, string runId, string actor, RemoteEventsObserver events, CancellationToken ct)
+    {
+        DateTimeOffset started = DateTimeOffset.UtcNow;
+        string workDir = _ctx.Instance.ResolvePath(_instance.Runtime.WorkDir);
+        if (!_instance.Remote.Workflows.Contains(item.WorkflowId, StringComparer.Ordinal))
+        {
+            return Rejected(runId, item.WorkflowId, workDir, started, $"workflow '{item.WorkflowId}' is not served by this agent (remote.workflows)");
+        }
+
+        var options = new LoadOptions { Environment = _ctx.Environment, Sets = item.Sets };
+        LoadedConfig<WorkflowConfig>? wf;
+        IReadOnlyList<ConfigIssue> issues;
+        long? revision = item.Revision;
+        if (item.Revision is { } rev)
+        {
+            (wf, issues) = await _sync.LoadRevisionAsync(item.WorkflowId, rev, options, ct).ConfigureAwait(false);
+        }
+        else
+        {
+            await _sync.SyncAsync(item.WorkflowId, ct).ConfigureAwait(false); // Latest: catch up first.
+            wf = _store.Load(item.WorkflowId, options);
+            var all = wf.Issues.Concat(ConfigValidator.ValidateWorkflow(wf)).ToList();
+            if (_ctx.NativeCheck is not null && !all.Any(i => i.Severity == IssueSeverity.Error))
+            {
+                all.AddRange(_ctx.NativeCheck(wf));
+            }
+            issues = all;
+        }
+        if (wf is not null)
+        {
+            AuditEvents.ConfigValidated(_ctx.Trail, wf, [.. issues], actor);
+        }
+        if (wf is null || issues.Any(i => i.Severity == IssueSeverity.Error))
+        {
+            return Rejected(runId, item.WorkflowId, workDir, started,
+                "the workflow config has errors: " + string.Join("; ", issues.Where(i => i.Severity == IssueSeverity.Error).Select(i => $"{i.Path}: {i.Message}")));
+        }
+        if (item.Revision is null)
+        {
+            revision = _store.Snapshot(item.WorkflowId, RevisionOrigins.Local, "agent:" + AgentId).Revision;
+        }
+
+        using var audit = new AuditObserver(_ctx.Trail, actor);
+        var request = new RunRequest
+        {
+            Workflow = wf,
+            Archives = item.Archives,
+            Revision = revision,
+            WorkDir = workDir,
+            AllowedInputRoots = _instance.Runtime.AllowedInputRoots.Select(_ctx.Instance.ResolvePath).ToList(),
+            Observer = _ctx.RunObserver is null ? new CompositeObserver(audit, events) : new CompositeObserver(audit, events, _ctx.RunObserver),
+            RunId = runId,
+        };
+        return await Task.Run(() => WorkflowRunner.Run(request, ct), CancellationToken.None).ConfigureAwait(false);
+    }
+
+    /// <summary>A failed result for work that did not get to run; also written as run.json.</summary>
+    private static RunResult Rejected(string runId, string workflowId, string workDir, DateTimeOffset started, string error)
+    {
+        string dir = Path.Combine(workDir, "runs", runId);
+        Directory.CreateDirectory(dir);
+        var result = new RunResult
+        {
+            RunId = runId,
+            WorkflowId = workflowId,
+            Status = RunStatus.Failed,
+            StartedAt = started,
+            FinishedAt = DateTimeOffset.UtcNow,
+            RunDirectory = dir,
+            Error = error,
+        };
+        File.WriteAllText(Path.Combine(dir, WorkflowRunner.RunFileName),
+            JsonSerializer.Serialize(new RunRecord { Result = result }, PipelineJsonContext.Default.RunRecord) + "\n");
+        return result;
+    }
+
+    private async Task RenewLoopAsync(WorkItem item, Lease lease, string runId, string actor, CancellationTokenSource run, CancellationToken stop)
+    {
+        DateTimeOffset lastOk = DateTimeOffset.UtcNow;
+        int seconds = Math.Max(1, lease.LeaseSeconds);
+        bool cancelRecorded = false;
+        try
+        {
+            while (true)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(seconds / 3.0), stop).ConfigureAwait(false);
+                try
+                {
+                    Lease? renewed = await _ctx.Api.RenewAsync(item.WorkId,
+                        new RenewRequest { AgentId = AgentId, LeaseId = lease.LeaseId, RunId = runId }, stop).ConfigureAwait(false);
+                    if (renewed is null)
+                    {
+                        _ctx.Trail.Append("work.lease.lost", new JsonObject { ["workId"] = item.WorkId, ["reason"] = "refused" }, runId, actor);
+                        await run.CancelAsync().ConfigureAwait(false);
+                        return;
+                    }
+                    lastOk = DateTimeOffset.UtcNow;
+                    seconds = Math.Max(1, renewed.LeaseSeconds);
+                    if (renewed.CancelRequested && !cancelRecorded)
+                    {
+                        cancelRecorded = true;
+                        _ctx.Trail.Append("work.cancel.requested", new JsonObject { ["workId"] = item.WorkId }, runId, actor);
+                        await run.CancelAsync().ConfigureAwait(false);
+                    }
+                }
+                catch (RemoteApiException ex) when (!stop.IsCancellationRequested)
+                {
+                    if (DateTimeOffset.UtcNow - lastOk > TimeSpan.FromSeconds(seconds))
+                    {
+                        _ctx.Trail.Append("work.lease.lost", new JsonObject { ["workId"] = item.WorkId, ["reason"] = "expired", ["error"] = ex.Message }, runId, actor);
+                        await run.CancelAsync().ConfigureAwait(false);
+                        return;
+                    }
+                }
+            }
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested)
+        {
+            // The run finished.
+        }
+        catch (AuditException ex)
+        {
+            Fatal(ex);
+            await run.CancelAsync().ConfigureAwait(false);
+        }
+    }
+
+    private async Task<bool> ReportAsync(WorkItem item, RunResult result)
+    {
+        using var events = new RemoteEventsObserver(_ctx.Api, result.RunId, AgentId, item.WorkId, flushInterval: _ctx.Options.EventFlushInterval);
+        return await events.CompleteAsync(result, _ctx.Options.ReportDeadline).ConfigureAwait(false);
+    }
+
+    private static RunResult? ReadRecord(string path)
+    {
+        if (path.Length == 0 || !File.Exists(path)) return null;
+        return JsonSerializer.Deserialize(File.ReadAllText(path), PipelineJsonContext.Default.RunRecord)?.Result;
+    }
+
+    /// <summary>Syncs every workflow in remote.workflows. Failures are recorded by the sync and logged.</summary>
+    public async Task SyncAllAsync(CancellationToken ct)
+    {
+        foreach (string id in _instance.Remote.Workflows)
+        {
+            try
+            {
+                SyncResult r = await _sync.SyncAsync(id, ct).ConfigureAwait(false);
+                if (r.Outcome is not (SyncOutcome.Unchanged or SyncOutcome.Nothing))
+                {
+                    Log($"sync {id}: {r.Outcome}{(r.Message is null ? "" : ": " + r.Message)}");
+                }
+            }
+            catch (AuditException ex)
+            {
+                Fatal(ex);
+                return;
+            }
+            catch (ArgumentException ex)
+            {
+                Log($"sync {id}: {ex.Message}");
+            }
+        }
+    }
+
+    private async Task ShipAuditAsync(CancellationToken ct)
+    {
+        try
+        {
+            int n = await _shipper.ShipAsync(ct).ConfigureAwait(false);
+            if (n > 0) Log($"sent {n} audit entr{(n == 1 ? "y" : "ies")}");
+        }
+        catch (RemoteApiException ex)
+        {
+            Log($"audit shipping: {ex.Message}");
+        }
+        catch (OperationCanceledException)
+        {
+            // Stopping.
+        }
+    }
+
+    private async Task RegisterAsync(CancellationToken ct)
+    {
+        var registration = new AgentRegistration
+        {
+            AgentId = AgentId,
+            Host = System.Environment.MachineName,
+            FbmcpVersion = typeof(AgentService).Assembly.GetName().Version?.ToString(),
+            Native = _ctx.Versions is { } v ? new NativeVersionsDto { Fbme = v.Fbme, Fbmp = v.Fbmp, Fbmdr = v.Fbmdr, FbmdrFeatures = v.FbmdrFeatures } : null,
+            Workflows = _instance.Remote.Workflows,
+            MaxConcurrentRuns = _instance.Runtime.MaxConcurrentRuns,
+        };
+        TimeSpan delay = _ctx.Options.ErrorDelay;
+        while (true)
+        {
+            try
+            {
+                await _ctx.Api.RegisterAsync(registration, ct).ConfigureAwait(false);
+                Reachable(true, null);
+                return;
+            }
+            catch (RemoteApiException ex)
+            {
+                if (ex is RemoteAuthException)
+                {
+                    _ctx.Trail.Append("remote.auth.failed", new JsonObject { ["call"] = "register", ["status"] = ex.Status });
+                }
+                Reachable(false, ex);
+                await Task.Delay(delay, ct).ConfigureAwait(false);
+                delay = TimeSpan.FromTicks(Math.Min(delay.Ticks * 2, _ctx.Options.MaxErrorDelay.Ticks));
+            }
+        }
+    }
+
+    /// <summary>Records when the API stops or starts answering, once per change, not per call.</summary>
+    private void Reachable(bool now, RemoteApiException? ex)
+    {
+        if (now == _reachable) return;
+        _reachable = now;
+        _ctx.Trail.Append(now ? "remote.reachable" : "remote.unreachable", new JsonObject { ["error"] = ex?.Message, ["status"] = ex?.Status });
+        if (ex is RemoteAuthException) _ctx.Trail.Append("remote.auth.failed", new JsonObject { ["call"] = "poll", ["status"] = ex.Status });
+        Log(now ? "the API answers again" : $"the API cannot be reached: {ex?.Message}");
+    }
+
+    private void Fatal(AuditException ex)
+    {
+        _fatalError ??= ex;
+        Log($"stopping: the audit trail cannot be written: {ex.Message}");
+        _fatal.Cancel();
+    }
+
+    private static async Task PeriodicAsync(Func<CancellationToken, Task> work, TimeSpan interval, CancellationToken ct)
+    {
+        using var timer = new PeriodicTimer(interval);
+        try
+        {
+            while (await timer.WaitForNextTickAsync(ct).ConfigureAwait(false))
+            {
+                await work(ct).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            // Stopping.
+        }
+    }
+
+    private void Log(string message) =>
+        _ctx.Log?.WriteLine(string.Create(CultureInfo.InvariantCulture, $"{DateTimeOffset.UtcNow:yyyy-MM-ddTHH:mm:ssZ} {message}"));
+
+    private static string Name(RunStatus s) => JsonSerializer.SerializeToNode(s, PipelineJsonContext.Default.RunStatus)!.GetValue<string>();
+
+    public void Dispose()
+    {
+        _slots.Dispose();
+        _fatal.Dispose();
+        _shipper.Dispose();
+    }
+}

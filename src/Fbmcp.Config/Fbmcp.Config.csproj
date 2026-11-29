@@ -1,0 +1,19 @@
+<!-- Copyright (c) 2026 Ioannis Brant-Ioannidis -->
+<!-- SPDX-License-Identifier: MIT -->
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Fbmcp.Config</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <Description>fbmcp-w configuration: model, loading, layers, hashing, history, validation, and mapping to the native libraries.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../Fbmcp.Native/Fbmcp.Native.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Fbmcp.Config.Tests" />
+  </ItemGroup>
+
+</Project>

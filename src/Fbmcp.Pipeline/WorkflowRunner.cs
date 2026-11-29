@@ -1,0 +1,271 @@
+// Copyright (c) 2026 Ioannis Brant-Ioannidis
+// SPDX-License-Identifier: MIT
+
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Fbmcp.Config.Json;
+using Fbmcp.Config.Model;
+using Fbmcp.Config.Native;
+using Fbmcp.Native.Fbme;
+using Fbmcp.Native.Fbmp;
+using Fbmdr;
+
+namespace Fbmcp.Pipeline;
+
+/// <summary>
+/// Runs a workflow: fbme extracts, fbmp parses, fbmdr reports, all streaming (docs/plan.md, 5.3).
+/// Load the native libraries first (<see cref="Fbmcp.Native.NativeLibraries.Initialize"/>).
+/// A run never throws for a problem with its inputs or the libraries: the result says what happened.
+/// Only an observer that cannot record the start or the end of the run (the audit trail) makes it throw,
+/// because work must not go unrecorded.
+/// </summary>
+public static class WorkflowRunner
+{
+    public const string RunFileName = "run.json";
+
+    public static RunResult Run(RunRequest request, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        WorkflowConfig workflow = request.Workflow.Resolved is { } r && !request.Workflow.HasErrors
+            ? r
+            : throw new ArgumentException("The workflow has config errors; validate it first.", nameof(request));
+
+        string runId = request.RunId ?? RunIds.New();
+        string runDir = Path.Combine(Path.GetFullPath(request.WorkDir), "runs", runId);
+        Fbmcp.Audit.PrivateDirectory.Create(runDir);
+        var events = new Events(request.Observer, runId);
+        var files = new List<FileResult>();
+        var warnings = new List<string>();
+        var archives = new List<ArchiveResult>();
+        ReportResult? report = null;
+        string? error = null;
+        DateTimeOffset started = DateTimeOffset.UtcNow;
+
+        events.Emit(RunEventTypes.RunStarted, new JsonObject
+        {
+            ["workflowId"] = workflow.Id,
+            ["revision"] = request.Revision,
+            ["configHash"] = request.Workflow.Hash,
+            ["archives"] = new JsonArray(request.Archives.Select(a => (JsonNode?)a).ToArray()),
+        });
+
+        void OnFile(FileResult f)
+        {
+            lock (files)
+            {
+                files.Add(f);
+            }
+            events.Emit(RunEventTypes.FileFinished, (JsonObject)JsonSerializer.SerializeToNode(f, PipelineJsonContext.Default.FileResult)!);
+        }
+
+        try
+        {
+            IReadOnlyList<string> problems = InputGuard.Check(request.Archives, request.AllowedInputRoots);
+            if (problems.Count > 0)
+            {
+                throw new RunInputException(string.Join("; ", problems));
+            }
+            var paths = request.Archives.Select(Path.GetFullPath).Distinct(StringComparer.Ordinal).ToList();
+            var hashes = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (string path in paths)
+            {
+                hashes[path] = InputGuard.Sha256(path);
+                events.Emit(RunEventTypes.ArchiveChecked, new JsonObject
+                {
+                    ["path"] = path,
+                    ["sha256"] = hashes[path],
+                    ["size"] = new FileInfo(path).Length,
+                });
+            }
+
+            var plugins = new List<FbmpPluginRegistry.Use>();
+            try
+            {
+                foreach (string plugin in workflow.Parse.Plugins)
+                {
+                    plugins.Add(FbmpPluginRegistry.Acquire(request.Workflow.ResolvePath(plugin)));
+                }
+
+                using var fbme = new FbmeContext(NativeMapping.ToFbmeContextOptions(workflow.Extract.Context));
+                using var cancel = new FbmeCancelToken();
+                using var fbmp = new FbmpContext(NativeMapping.ToFbmpContextOptions(workflow.Parse.Context));
+                using FbmpFilter? filter = NativeMapping.CompileFilter(workflow.Parse.Filter);
+                using var session = new FbmpSession(fbmp, workflow.Parse.Parser, workflow.Parse.Settings, filter,
+                    NativeMapping.ToFbmpSessionOptions(workflow.Parse.Options));
+
+                string fbmdrConfig = NativeMapping.ToFbmdrConfig(workflow.Report, request.Workflow.ResolvePath);
+                CreateOutputFolders(fbmdrConfig);
+                using var sink = new ReportSink(fbmdrConfig, workflow.Bridge);
+                using CancellationTokenRegistration onCancel = cancellationToken.Register(() =>
+                {
+                    cancel.Cancel();
+                    sink.Cancel();
+                });
+
+                events.Emit(RunEventTypes.StageStarted, new JsonObject { ["stage"] = "extract" });
+                var extraction = new Extraction(workflow, fbme, cancel, session, sink, OnFile, runDir, cancellationToken);
+                IReadOnlyList<FbmeFileRecord> archiveRecords = extraction.Run(paths);
+                events.Emit(RunEventTypes.StageFinished, new JsonObject { ["stage"] = "extract" });
+
+                ReportStats stats = sink.Complete();
+                report = ToReportResult(stats);
+                events.Emit(RunEventTypes.StageFinished, new JsonObject
+                {
+                    ["stage"] = "report",
+                    ["rowsOut"] = stats.RowsOut,
+                    ["rowsRejected"] = stats.RowsRejected,
+                });
+
+                archives.AddRange(paths.Select(p => new ArchiveResult
+                {
+                    Path = p,
+                    Sha256 = hashes[p],
+                    Size = new FileInfo(p).Length,
+                    Status = archiveRecords.FirstOrDefault(a => a.SourceFile == p)?.Status.ToString() ?? "Ok",
+                    Files = files.Count(f => f.Archive == p),
+                }));
+            }
+            finally
+            {
+                foreach (FbmpPluginRegistry.Use p in plugins)
+                {
+                    p.Dispose();
+                }
+            }
+        }
+        catch (FbmdrException ex) when (ex.Status == Fbmdr.Status.Cancelled && cancellationToken.IsCancellationRequested)
+        {
+            // Cancelled: the status says so.
+        }
+        catch (Exception ex) when (ex is RunInputException or FbmeException or FbmpException or FbmdrException
+                                       or Fbmcp.Audit.AuditException
+                                       or IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            error = ex.Message;
+        }
+
+        if (archives.Count == 0)
+        {
+            archives.AddRange(request.Archives.Select(a => new ArchiveResult { Path = Path.GetFullPath(a), Status = "NotRead" }));
+        }
+        List<FileResult> fileList;
+        lock (files)
+        {
+            fileList = [.. files.OrderBy(f => f.Archive, StringComparer.Ordinal).ThenBy(f => f.InnerArchive, StringComparer.Ordinal)
+                .ThenBy(f => f.Path, StringComparer.Ordinal)];
+        }
+        if (error is null && fileList.Count == 0)
+        {
+            warnings.Add("no files matched the extract settings");
+        }
+        foreach (ArchiveResult a in archives.Where(a => a.Status is not ("Ok" or "NotRead")))
+        {
+            warnings.Add($"{a.Path}: {a.Status}");
+        }
+
+        RunStatus status =
+            cancellationToken.IsCancellationRequested ? RunStatus.Cancelled
+            : error is not null ? RunStatus.Failed
+            : fileList.Count > 0 && fileList.All(f => !f.Ok) ? RunStatus.Failed
+            : fileList.Any(f => !f.Ok) || archives.Any(a => a.Status != "Ok") ? RunStatus.PartiallySucceeded
+            : RunStatus.Succeeded;
+
+        var result = new RunResult
+        {
+            RunId = runId,
+            WorkflowId = workflow.Id,
+            Revision = request.Revision,
+            ConfigHash = request.Workflow.Hash ?? "",
+            Status = status,
+            StartedAt = started,
+            FinishedAt = DateTimeOffset.UtcNow,
+            RunDirectory = runDir,
+            Archives = archives,
+            Files = fileList,
+            Report = report,
+            Error = error ?? (status == RunStatus.Failed ? "every file failed" : null),
+            Warnings = warnings,
+        };
+        WriteRunRecord(request, result, runDir);
+        events.Emit(RunEventTypes.RunFinished, new JsonObject
+        {
+            ["status"] = JsonSerializer.SerializeToNode(status, PipelineJsonContext.Default.RunStatus),
+            ["files"] = fileList.Count,
+            ["filesFailed"] = fileList.Count(f => !f.Ok),
+            ["rowsOut"] = report?.RowsOut,
+            ["error"] = result.Error,
+        });
+        return result;
+    }
+
+    /// <summary>fbmdr does not create folders for its output files.</summary>
+    private static void CreateOutputFolders(string fbmdrConfig)
+    {
+        if (JsonNode.Parse(fbmdrConfig)?["reporters"] is not JsonArray reporters) return;
+        foreach (JsonObject reporter in reporters.OfType<JsonObject>())
+        {
+            foreach (string key in new[] { "path", "dead_letter_path" })
+            {
+                if (reporter[key] is JsonValue v && v.TryGetValue(out string? p) && Path.IsPathFullyQualified(p)
+                    && Path.GetDirectoryName(p) is { Length: > 0 } dir)
+                {
+                    Directory.CreateDirectory(dir);
+                }
+            }
+        }
+    }
+
+    private static ReportResult ToReportResult(ReportStats s) => new()
+    {
+        BytesIn = s.BytesIn,
+        RecordsIn = s.RecordsIn,
+        RowsOut = s.RowsOut,
+        RowsRejected = s.RowsRejected,
+        Batches = s.Batches,
+        ElapsedMs = s.Elapsed.TotalMilliseconds,
+        PeakMemory = s.PeakMemory,
+        Reporters = s.Reporters.Select(r => new ReporterResult
+        {
+            Name = r.Name,
+            RowsWritten = r.Stats.RowsWritten,
+            BytesWritten = r.Stats.BytesWritten,
+            Requests = r.Stats.Requests,
+            Failures = r.Stats.Failures,
+        }).ToList(),
+    };
+
+    private static void WriteRunRecord(RunRequest request, RunResult result, string runDir)
+    {
+        var record = new RunRecord
+        {
+            Result = result,
+            Config = (JsonObject)JsonSerializer.SerializeToNode(request.Workflow.Config!, ConfigJson.Context.WorkflowConfig)!,
+            Sources = request.Workflow.Sources,
+        };
+        string path = Path.Combine(runDir, RunFileName);
+        string temp = path + ".tmp";
+        File.WriteAllText(temp, JsonSerializer.Serialize(record, PipelineJsonContext.Default.RunRecord) + "\n");
+        File.Move(temp, path, overwrite: true);
+    }
+
+    private sealed class Events(IRunObserver? observer, string runId)
+    {
+        public void Emit(string type, JsonObject data) => observer?.OnEvent(new RunEvent(type, runId, DateTimeOffset.UtcNow, data));
+    }
+}
+
+/// <summary>The run's inputs failed the checks of <see cref="InputGuard"/>.</summary>
+public sealed class RunInputException : Exception
+{
+    public RunInputException()
+    {
+    }
+
+    public RunInputException(string message) : base(message)
+    {
+    }
+
+    public RunInputException(string message, Exception inner) : base(message, inner)
+    {
+    }
+}

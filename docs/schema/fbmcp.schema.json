@@ -1,0 +1,156 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "fbmcp-w instance config (fbmcp.json)",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Optional link to the JSON Schema, for editors. Ignored by fbmcp-w."
+    },
+    "schemaVersion": {
+      "type": "integer",
+      "description": "The config format version. Must be 1."
+    },
+    "instanceId": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "The agent id towards the remote API. Defaults to the machine name."
+    },
+    "runtime": {
+      "type": "object",
+      "properties": {
+        "maxConcurrentRuns": {
+          "type": "integer",
+          "description": "How many runs may execute at the same time."
+        },
+        "workDir": {
+          "type": "string",
+          "description": "Where runs keep their temporary files."
+        },
+        "allowedInputRoots": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Archives must be under one of these folders. Empty means no limit; required in remote mode."
+        }
+      },
+      "additionalProperties": false
+    },
+    "native": {
+      "type": "object",
+      "properties": {
+        "fbme": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fbmp": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fbmdr": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "checkVersions": {
+          "type": "boolean",
+          "description": "Refuse native libraries that report other versions than the ones fbmcp-w was built and tested with."
+        }
+      },
+      "additionalProperties": false
+    },
+    "workflowsDir": {
+      "type": "string",
+      "description": "The folder with the workflow files (<id>.json)."
+    },
+    "audit": {
+      "type": "object",
+      "properties": {
+        "dir": {
+          "type": "string",
+          "description": "Where the audit trail is written."
+        },
+        "hmacKey": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The HMAC-SHA-256 key for audit entries. Use ${env:NAME}; never write the key itself here."
+        },
+        "allowUnsigned": {
+          "type": "boolean",
+          "description": "Allow running without an HMAC key. For local development only."
+        }
+      },
+      "additionalProperties": false
+    },
+    "remote": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "baseUrl": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The remote API's base URL (https)."
+        },
+        "auth": {
+          "type": "object",
+          "properties": {
+            "type": {
+              "enum": [
+                "bearer",
+                "apiKey"
+              ]
+            },
+            "token": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "The token or API key. Use ${env:NAME}."
+            },
+            "headerName": {
+              "type": "string",
+              "description": "The header that carries an API key."
+            }
+          },
+          "additionalProperties": false
+        },
+        "sync": {
+          "type": "object",
+          "properties": {
+            "intervalSec": {
+              "type": "integer",
+              "description": "Seconds between config syncs."
+            }
+          },
+          "additionalProperties": false
+        },
+        "workflows": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The workflows this instance syncs and runs."
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

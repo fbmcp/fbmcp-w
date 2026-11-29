@@ -1,0 +1,111 @@
+/* Copyright (c) 2026 Ioannis Brant-Ioannidis
+ * SPDX-License-Identifier: MIT
+ *
+ * Prints sizeof and offsetof of every C struct that fbmcp-w mirrors in C#,
+ * as JSON. tests/Fbmcp.Native.Tests compares the C# layouts against it, so a
+ * header change in fbme or fbmp fails the tests instead of corrupting memory.
+ * Add a struct here when you mirror one in src/Fbmcp.Native. */
+#include <stddef.h>
+#include <stdio.h>
+
+#include "fbme/fbme_c.h"
+#include "fbmp/fbmp_c.h"
+
+static int first_struct = 1;
+static int first_field = 1;
+
+#define BEGIN(T)                                                           \
+  printf("%s\n  \"%s\": {\"size\": %zu, \"fields\": {", first_struct ? "" : ",", \
+         #T, sizeof(T));                                                   \
+  first_struct = 0;                                                        \
+  first_field = 1;
+#define F(T, f)                                                     \
+  printf("%s\"%s\": %zu", first_field ? "" : ", ", #f, offsetof(T, f)); \
+  first_field = 0;
+#define END() printf("}}");
+
+int main(void) {
+  printf("{");
+
+  BEGIN(fbme_context_options)
+  F(fbme_context_options, size) F(fbme_context_options, threads)
+  F(fbme_context_options, max_open_archives)
+  F(fbme_context_options, max_active_archives)
+  F(fbme_context_options, max_inner_archives)
+  F(fbme_context_options, memory_budget)
+  F(fbme_context_options, max_cpu_percent)
+  END()
+
+  BEGIN(fbme_request)
+  F(fbme_request, size) F(fbme_request, archives) F(fbme_request, archive_count)
+  F(fbme_request, hint_archive_count) F(fbme_request, hint_total_bytes)
+  F(fbme_request, hint_expected_entries) F(fbme_request, kind)
+  F(fbme_request, folder) F(fbme_request, extensions)
+  F(fbme_request, extension_count) F(fbme_request, globs)
+  F(fbme_request, glob_count) F(fbme_request, path_globs)
+  F(fbme_request, path_glob_count) F(fbme_request, recursive)
+  F(fbme_request, case_sensitive) F(fbme_request, output)
+  F(fbme_request, callback) F(fbme_request, callback_user)
+  F(fbme_request, callback_serial) F(fbme_request, callback_chunked)
+  F(fbme_request, chunk_size) F(fbme_request, skip_crc_check)
+  F(fbme_request, io_mode) F(fbme_request, cancel) F(fbme_request, output_dir)
+  F(fbme_request, folder_layout) F(fbme_request, overwrite)
+  F(fbme_request, skip_timestamps) F(fbme_request, skip_attributes)
+  F(fbme_request, durable) F(fbme_request, inner_detect)
+  F(fbme_request, inner_folder) F(fbme_request, inner_zip_mode)
+  F(fbme_request, format) F(fbme_request, inner_format)
+  END()
+
+  BEGIN(fbme_byte_range)
+  F(fbme_byte_range, offset) F(fbme_byte_range, length)
+  END()
+
+  BEGIN(fbme_file_record)
+  F(fbme_file_record, size) F(fbme_file_record, type) F(fbme_file_record, path)
+  F(fbme_file_record, folder) F(fbme_file_record, name)
+  F(fbme_file_record, extension) F(fbme_file_record, source_file)
+  F(fbme_file_record, archive_kind) F(fbme_file_record, uncompressed_size)
+  F(fbme_file_record, compressed_size) F(fbme_file_record, crc32)
+  F(fbme_file_record, method) F(fbme_file_record, raw_method)
+  F(fbme_file_record, modified_time) F(fbme_file_record, modified_time_is_utc)
+  F(fbme_file_record, attributes) F(fbme_file_record, unix_mode)
+  F(fbme_file_record, is_encrypted) F(fbme_file_record, status)
+  F(fbme_file_record, status_detail) F(fbme_file_record, location_kind)
+  F(fbme_file_record, directly_readable) F(fbme_file_record, ranges)
+  F(fbme_file_record, range_count) F(fbme_file_record, disk_path)
+  F(fbme_file_record, logical_offset) F(fbme_file_record, inner_kind)
+  F(fbme_file_record, inner_archive) F(fbme_file_record, inner_archive_kind)
+  F(fbme_file_record, inner_archive_method)
+  F(fbme_file_record, inner_archive_size)
+  F(fbme_file_record, inner_archive_location_kind)
+  F(fbme_file_record, inner_archive_ranges)
+  F(fbme_file_record, inner_archive_range_count)
+  F(fbme_file_record, inner_archive_logical_offset)
+  F(fbme_file_record, format) F(fbme_file_record, inner_archive_format)
+  END()
+
+  BEGIN(fbmp_str)
+  F(fbmp_str, data) F(fbmp_str, size)
+  END()
+
+  BEGIN(fbmp_record)
+  F(fbmp_record, timestamp_ns) F(fbmp_record, time_flags) F(fbmp_record, flags)
+  F(fbmp_record, raw) F(fbmp_record, byte_offset) F(fbmp_record, line_number)
+  F(fbmp_record, input_index) F(fbmp_record, attribute_count)
+  END()
+
+  BEGIN(fbmp_options)
+  F(fbmp_options, copy_strings) F(fbmp_options, line_numbers)
+  F(fbmp_options, multiline) F(fbmp_options, keep_malformed)
+  F(fbmp_options, assume_sorted) F(fbmp_options, default_year)
+  F(fbmp_options, max_records) F(fbmp_options, encoding)
+  END()
+
+  BEGIN(fbmp_context_options)
+  F(fbmp_context_options, threads) F(fbmp_context_options, memory_budget)
+  F(fbmp_context_options, max_cpu_percent)
+  END()
+
+  printf("\n}\n");
+  return 0;
+}

@@ -1,0 +1,42 @@
+<!-- Copyright (c) 2026 Ioannis Brant-Ioannidis -->
+<!-- SPDX-License-Identifier: MIT -->
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>fbmcp</AssemblyName>
+    <RootNamespace>Fbmcp.Cli</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <Description>The fbmcp command line.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="System.CommandLine" Version="3.0.0" />
+  </ItemGroup>
+
+  <!--
+    Release packages (scripts/package.sh, -p:FbmcpAot=true) are NativeAOT, self-contained. The AOT compiler and the
+    runtime pack follow the SDK's runtime patch by default; pin them to a patch without known
+    vulnerabilities (NuGet audit, NU1903). Raise it with each .NET patch release.
+  -->
+  <PropertyGroup Condition="'$(FbmcpAot)' == 'true'">
+    <!-- Set here, not on the command line, so it does not flow into the referenced libraries. -->
+    <PublishAot>true</PublishAot>
+    <FbmcpRuntimePatch Condition="'$(FbmcpRuntimePatch)' == ''">10.0.15</FbmcpRuntimePatch>
+    <RuntimeFrameworkVersion>$(FbmcpRuntimePatch)</RuntimeFrameworkVersion>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(FbmcpAot)' == 'true'">
+    <PackageReference Include="Microsoft.DotNet.ILCompiler" Version="$(FbmcpRuntimePatch)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../Fbmcp.Remote/Fbmcp.Remote.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Fbmcp.Cli.Tests" />
+    <InternalsVisibleTo Include="Fbmcp.Remote.Tests" />
+  </ItemGroup>
+
+</Project>
