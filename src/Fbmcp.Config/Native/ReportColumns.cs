@@ -36,6 +36,16 @@ public static class ReportColumns
         new("file", "$.source.path", "string"),
         new("line", "$.line", "int64"),
         new("raw", "$.raw", "string"),
+
+        // The event's details and its hashes (10.3), so fbmcp-c can check row_hash and search similar rows.
+        new("event_ts", "$.ts", "int64"),
+        new("event_date", "$.date", "string"),
+        new("event_time", "$.time", "string"),
+        new("event_attrs", "$.attrs_json", "string"),
+        new("inner_archive", "$.source.inner", "string"),
+        new("row_hash", "$.hash.row", "string"),
+        new("row_simhash", "$.hash.sim", "int64"),
+        new("hash_version", "$.hash.version", "int64"),
     ];
 
     /// <summary>The group keys a summary may use besides <c>attrs.&lt;key&gt;</c>.</summary>

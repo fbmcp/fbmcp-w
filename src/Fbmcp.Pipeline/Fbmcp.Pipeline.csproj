@@ -9,6 +9,11 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- XxHash64 for row_simhash (RowHashes.cs). -->
+    <PackageReference Include="System.IO.Hashing" Version="10.0.15" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="../Fbmcp.Config/Fbmcp.Config.csproj" />
     <ProjectReference Include="../Fbmcp.Audit/Fbmcp.Audit.csproj" />
   </ItemGroup>

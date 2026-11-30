@@ -39,13 +39,17 @@ public sealed class BridgeTests : IDisposable
         Assert.Equal(0, line.GetProperty("offset").GetInt32());
         Assert.EndsWith("x.zip", line.GetProperty("source").GetProperty("archive").GetString(), StringComparison.Ordinal);
         Assert.Equal("logs/a.log", line.GetProperty("source").GetProperty("path").GetString());
-        Assert.False(line.GetProperty("source").TryGetProperty("inner", out _));
+        Assert.Equal("", line.GetProperty("source").GetProperty("inner").GetString()); // Always written: inner_archive is a column.
         Assert.Equal("WARN", line.GetProperty("attrs").GetProperty("level").GetString());
         Assert.Equal("timeout", line.GetProperty("attrs").GetProperty("msg").GetString());
         Assert.Equal("2026-11-29T10:00:01Z [WARN] io db: timeout", line.GetProperty("raw").GetString());
         Assert.Equal("2026-11-29", line.GetProperty("date").GetString());
         Assert.Equal("10:00:01.000", line.GetProperty("time").GetString());
         Assert.Equal("", line.GetProperty("source").GetProperty("terminal").GetString());
+        Assert.Equal(line.GetProperty("attrs").GetRawText(), line.GetProperty("attrs_json").GetString());
+        Assert.Equal(64, line.GetProperty("hash").GetProperty("row").GetString()!.Length);
+        Assert.Equal(JsonValueKind.Number, line.GetProperty("hash").GetProperty("sim").ValueKind);
+        Assert.Equal(1, line.GetProperty("hash").GetProperty("version").GetInt32());
 
         JsonElement run = line.GetProperty("run");
         Assert.Equal("wf", run.GetProperty("workflow").GetString());

@@ -48,7 +48,7 @@ public sealed record RowContext
 
 /// <summary>
 /// Writes fbmp records as NDJSON lines for fbmdr (docs/plan.md, 2.2):
-/// <code>{"ts":…,"has_time":…,"date":…,"time":…,"line":…,"offset":…,"raw":…,"run":{…},"source":{…},"attrs":{…}}</code>
+/// <code>{"ts":…,"has_time":…,"date":…,"time":…,"line":…,"offset":…,"raw":…,"run":{…},"source":{…},"attrs":{…},"attrs_json":"…","hash":{"row":…,"sim":…,"version":1}}</code>
 /// <c>flags</c> is added when fbmp set any. <c>date</c> and <c>time</c> are the timestamp's
 /// wall-clock date and time (docs/plan.md, 10.3). Text that is not valid UTF-8 is written with
 /// replacement characters instead of failing the run.
@@ -75,10 +75,12 @@ internal sealed class NdjsonRecordWriter
     {
         long written = 0;
         using var w = new Utf8JsonWriter(output, Options);
+        var attrs = new ArrayBufferWriter<byte>(1024);
+        using var attrsWriter = new Utf8JsonWriter(attrs, Options);
         int count = results.Count;
         for (int i = 0; i < count; i++)
         {
-            WriteRecord(w, results[i], source);
+            WriteRecord(w, results[i], source, attrs, attrsWriter);
             w.Flush();
             output.Write("\n"u8);
             w.Reset(output);
@@ -91,22 +93,42 @@ internal sealed class NdjsonRecordWriter
         return written;
     }
 
-    private void WriteRecord(Utf8JsonWriter w, FbmpRecord r, FileSource source)
+    private void WriteRecord(Utf8JsonWriter w, FbmpRecord r, FileSource source, ArrayBufferWriter<byte> attrs, Utf8JsonWriter attrsWriter)
     {
-        w.WriteStartObject();
-        if (r.HasTime)
+        // The attributes first, into a scratch buffer: they are written twice (as an object and as JSON
+        // text for the event_attrs column) and hashed (docs/plan.md, 10.3).
+        attrs.ResetWrittenCount();
+        attrsWriter.Reset(attrs);
+        attrsWriter.WriteStartObject();
+        WriteAttributes(attrsWriter, r);
+        attrsWriter.WriteEndObject();
+        attrsWriter.Flush();
+        ReadOnlySpan<byte> attrsJson = attrs.WrittenSpan;
+
+        long? ts = r.HasTime ? r.TimestampNs : null;
+        string? date = null, time = null;
+        if (r.HasTime && ToDateTime(r.TimestampNs) is { } t)
         {
-            w.WriteNumber("ts"u8, r.TimestampNs);
+            date = t.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+            time = t.ToString("HH:mm:ss.fff", System.Globalization.CultureInfo.InvariantCulture);
+        }
+        // As WriteValue writes it: invalid UTF-8 becomes replacement characters.
+        string raw = Encoding.UTF8.GetString(r.Raw);
+
+        w.WriteStartObject();
+        if (ts is { } tsValue)
+        {
+            w.WriteNumber("ts"u8, tsValue);
         }
         else
         {
             w.WriteNull("ts"u8);
         }
         w.WriteBoolean("has_time"u8, r.HasTime);
-        if (r.HasTime && ToDateTime(r.TimestampNs) is { } t)
+        if (date is not null)
         {
-            w.WriteString("date"u8, t.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture));
-            w.WriteString("time"u8, t.ToString("HH:mm:ss.fff", System.Globalization.CultureInfo.InvariantCulture));
+            w.WriteString("date"u8, date);
+            w.WriteString("time"u8, time);
         }
         else
         {
@@ -119,23 +141,26 @@ internal sealed class NdjsonRecordWriter
         {
             w.WriteNumber("flags"u8, r.Flags);
         }
-        WriteText(w, "raw"u8, r.Raw);
+        w.WriteString("raw"u8, raw);
 
         w.WritePropertyName("run"u8);
         w.WriteRawValue(_run, skipInputValidation: true);
 
         w.WriteStartObject("source"u8);
         w.WriteString("archive"u8, source.Archive);
-        if (source.InnerArchive.Length > 0)
-        {
-            w.WriteString("inner"u8, source.InnerArchive);
-        }
+        w.WriteString("inner"u8, source.InnerArchive);
         w.WriteString("path"u8, source.Path);
         w.WriteString("terminal"u8, source.Terminal);
         w.WriteEndObject();
 
-        w.WriteStartObject("attrs"u8);
-        WriteAttributes(w, r);
+        w.WritePropertyName("attrs"u8);
+        w.WriteRawValue(attrsJson, skipInputValidation: true);
+        w.WriteString("attrs_json"u8, attrsJson);
+
+        w.WriteStartObject("hash"u8);
+        w.WriteString("row"u8, RowHashes.RowHash(attrsJson, date, source.Path, source.InnerArchive, checked((long)r.LineNumber), raw, source.Terminal, time, ts));
+        w.WriteNumber("sim"u8, RowHashes.SimHash(attrsJson, source.Path, raw, source.Terminal));
+        w.WriteNumber("version"u8, RowHashes.Version);
         w.WriteEndObject();
         w.WriteEndObject();
     }
