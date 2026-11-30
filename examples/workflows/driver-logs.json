@@ -29,12 +29,11 @@
       "fields": [
         { "name": "ts",    "type": "timestamp", "format": "epoch_ns" },
         { "name": "level", "path": "$.attrs.level" },
-        { "name": "msg",   "path": "$.attrs.msg" },
-        { "name": "file",  "path": "$.source.path" }
+        { "name": "msg",   "path": "$.attrs.msg" }
       ]
     },
     "reporters": [ { "type": "sqlite", "path": "out/report.db", "mode": "append" } ]
   },
 
-  "bridge": { "duplicateAttributes": "first", "includeRaw": false }
+  "bridge": { "duplicateAttributes": "first" }
 }

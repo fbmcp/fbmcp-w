@@ -95,8 +95,12 @@ public sealed class HttpRemoteApi : IRemoteApi, IDisposable
 
     public async Task RegisterAsync(AgentRegistration registration, CancellationToken ct)
     {
-        using HttpResponseMessage _ = await SendAsync(() => Post($"agents/{Esc(registration.AgentId)}/register",
-            JsonContent.Create(registration, RemoteJsonContext.Default.AgentRegistration)), ct).ConfigureAwait(false);
+        using HttpResponseMessage r = await SendAsync(() => Post($"agents/{Esc(registration.AgentId)}/register",
+            JsonContent.Create(registration, RemoteJsonContext.Default.AgentRegistration)), ct, HttpStatusCode.Conflict).ConfigureAwait(false);
+        if (r.StatusCode == HttpStatusCode.Conflict)
+        {
+            throw new RemoteConflictException(409, $"Another fbmcp-w instance is active with the id '{registration.AgentId}'; every instance needs its own instanceId.");
+        }
     }
 
     public async Task<WorkItem?> PollWorkAsync(string agentId, int waitSeconds, CancellationToken ct)

@@ -19,7 +19,7 @@ public sealed record InstanceConfig
     [Description("The config format version. Must be 1.")]
     public int SchemaVersion { get; set; } = 1;
 
-    [Description("The agent id towards the remote API. Defaults to the machine name.")]
+    [Description("Required. The unique id of this instance: reported on every row, and its agent id towards the remote API. 1-128 letters, digits, '.', '_' and '-'.")]
     public string? InstanceId { get; set; }
 
     public RuntimeConfig Runtime { get; set; } = new();
@@ -32,6 +32,39 @@ public sealed record InstanceConfig
     public InstanceAuditConfig Audit { get; set; } = new();
 
     public RemoteConfig Remote { get; set; } = new();
+
+    [Description("Where analyzed archives go after a cycle. Reported on every row.")]
+    public BackupConfig Backup { get; set; } = new();
+
+    [Description("Cycles: every workflow runs on a set of archives, then the archives are backed up.")]
+    public CycleConfig Cycle { get; set; } = new();
+}
+
+public sealed record BackupConfig
+{
+    [Description("The backup folder of this instance. Archives go to <dir>/<yyyy-MM-dd>/<cycleId>/, failed ones to <dir>/failed/<yyyy-MM-dd>/<cycleId>/.")]
+    public string Dir { get; set; } = "./backup";
+
+    [Description("copy keeps the archives where they are; move deletes them after the copy is checked.")]
+    public BackupMode Mode { get; set; } = BackupMode.Copy;
+}
+
+public sealed record CycleConfig
+{
+    [Description("The folder that scheduled cycles and `fbmcp cycle` without --archive take their archives from. Null: only archives passed in.")]
+    public string? InputDir { get; set; }
+
+    [Description("File name patterns (* and ?) of the archives in inputDir. Case is ignored.")]
+    public IReadOnlyList<string> Patterns { get; set; } = ["*.cab", "*.zip"];
+
+    [Description("Include the sub-folders of inputDir.")]
+    public bool Recursive { get; set; }
+
+    [Description("Skip files changed less than this many seconds ago: they may still be written.")]
+    public int SettleSec { get; set; } = 30;
+
+    [Description("fbmcp serve starts a cycle this often. 0 means never.")]
+    public int IntervalSec { get; set; }
 }
 
 public sealed record RuntimeConfig

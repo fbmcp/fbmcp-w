@@ -1,6 +1,6 @@
 # fbmcp-w: analysis and plan
 
-Status: draft. All open questions are decided (section 9). Ready for phase 1.
+Status: phases 1-7 done (section 8). All open questions are decided (section 9; phase 7 in section 10).
 
 fbmcp-w is a .NET workflow orchestrator. It runs three native libraries in a row:
 
@@ -462,6 +462,7 @@ Read-only commands (`config show`, `config schema`, `workflow list`, `workflow h
 | 4. Audit | Events, hash-chained writer, per-run file lists, `audit verify` / `export`. | **Done.** Tests change, remove, swap, cut off, move between days and re-chain entries without the key, forge the head and change run files; each is detected. |
 | 5. Remote | API client, config pull / push / sync with ETag, trigger and status, `fbmcp serve`, idempotency. | **Done** (fbmcp-w's side only; the API is built separately from `docs/api/openapi.yaml`). Tests against an in-memory fake API: auth, retries, every sync case and race, claims, leases, cancel, duplicate work, outages, audit shipping, and the CLI. |
 | 6. Hardening | Concurrency limits, retries, Windows x64 build of the native libraries (fbme and fbmp Windows code must be compiled first), packaging per RID, docs. | **Done for macOS ARM64**: NativeAOT package (`scripts/package.sh`) tested from a fresh folder; shared plugin registry, history lock, native version check, owner-only folders, SIGTERM handling, deployment guide (`docs/deploy.md`). **Windows x64 prepared, not verified**: `build-native.ps1`, `package.ps1` and a CI job that may fail until fbme and fbmp compile on Windows. |
+| 7. Terminals and cycles | Instance id, terminals, standard report columns, summaries, cycles, backups (section 10). | **Done for macOS ARM64.** Tests for each terminal source, mixed terminals, the columns, the summary, backups (copy, move, failed), duplicate instances. |
 
 ---
 
@@ -482,6 +483,14 @@ Read-only commands (`config show`, `config schema`, `workflow list`, `workflow h
 | Q11 | Repeated attribute keys | `bridge.duplicateAttributes`: `first` (default), `last` or `array`. |
 | Q12 | Extracted files | Not kept. Only hashes are kept (section 7). |
 | Q13 | .NET version | .NET 10 LTS. |
+| Q14 | Instance identity | `instanceId` is required and unique; marker files guard local folders, `sessionId` on register guards the API (section 10.1). |
+| Q15 | Terminal | Per workflow: machine name, regex on the archive name, or regex on a file in the same or another archive; `onMissing` per workflow (10.2). |
+| Q16 | Report columns | Fixed standard columns on every row; `ts`, `date`, `time` and attributes only when configured (10.3). |
+| Q17 | Filters | One filter per workflow. Several workflows may analyze the same archives with different filters. |
+| Q18 | Aggregation | Configurable `groupBy`, default `terminal`, reported separately with its own reporters (10.4). |
+| Q19 | Cycle | All workflows in `workflowsDir`, on an input folder (scheduled) or on archives passed in (10.5). |
+| Q20 | Backup | Per instance, `copy` or `move`, laid out per date and cycle; failed archives go to `failed/`. |
+| Q21 | Several workflows on the same archives | Separate runs inside one cycle; shared extraction later. |
 | — | Remote API code | Only fbmcp-w's side (client, sync, serve) is in this repo; the API is implemented separately from `docs/api/openapi.yaml`. A fake API exists only in the tests. |
 | — | Audit shipping | Included: entries go to `POST /audit/batches`. |
 | — | Remote cancel | Through lease renewal (`cancelRequested`), no separate call. |
@@ -505,3 +514,111 @@ Read-only commands (`config show`, `config schema`, `workflow list`, `workflow h
 - **Windows.** fbme and fbmp have never compiled their Windows code. fbmcp-w's Windows scripts and CI job are written but have never run; Windows x64 support depends on that. A Windows service host around `fbmcp serve` is not built yet.
 - **Process-wide native state.** fbmp's parser registry and fbmdr's log callback are shared by all runs in the process (section 2.3).
 - **Library drift.** New native settings must show up in fbmcp-w's config. The parity test (section 4.1) catches this.
+
+---
+
+## 10. Instances, terminals, report columns, summaries, cycles and backups (phase 7)
+
+Decided with the users in phase 7 (Q14-Q21). Many instances may run on one machine or on many, and one run may hold archives from many terminals.
+
+### 10.1 Instance id and backup folder
+
+`fbmcp.json`:
+
+```jsonc
+{
+  "instanceId": "lab-mac-01-a",            // required, unique, reported on every row
+  "backup": { "dir": "./backup", "mode": "copy" },   // copy | move
+  "cycle": {
+    "inputDir": "./inbox",                 // null: cycles only run on archives passed in
+    "patterns": ["*.cab", "*.zip"],
+    "recursive": false,
+    "settleSec": 30,                       // skip files changed in the last 30 s (still being written)
+    "intervalSec": 0                       // fbmcp serve starts a cycle this often; 0 = never
+  }
+}
+```
+
+- `instanceId` is required (1-128 letters, digits, `.`, `_`, `-`). There is no fallback to the machine name any more, because two instances on one machine would share it.
+- **Same machine:** each instance writes a marker file `.fbmcp-instance` with its id into the folders it owns: work, audit, backup and input. A command that changes state refuses to start when one of them belongs to another id. The CLI and the service of the *same* instance still share the folders.
+- **Different machines:** `POST /agents/{id}/register` carries a random `sessionId` per process. The API answers 409 when another session of the same agent id is active; `fbmcp serve` then records `agent.duplicate` and stops.
+- `backup.dir` defaults to `./backup`, so every instance has one. It is reported on every row (`backup_dir`).
+
+### 10.2 Terminal per archive
+
+A workflow says how to find the terminal of each archive. The terminal is resolved per archive, so one run can hold archives from many terminals.
+
+```jsonc
+"terminal": {
+  "source": "archiveFile",            // none (default) | machineName | archiveName | archiveFile
+  "pattern": "TerminalId=(?<terminal>\\w+)",
+  "file": "Config/terminal.ini",      // archiveFile: the file in the archive; without '/' it matches the name anywhere
+  "archive": {                         // archiveFile: another archive holds the file; null = the same archive
+    "match": "^(?<set>ArchMan_\\d+_\\d+)_",
+    "name": "{set}_CONFIG FOLDER.cab"   // looked up in the log archive's folder
+  },
+  "kind": null,                        // the holding archive's kind; null = extract.kind (and its nested settings)
+  "encoding": "auto",                  // auto | utf8 | utf16le | utf16be | latin1
+  "maxFileKb": 1024,
+  "onMissing": { "action": "fail", "value": null }   // fail | empty | value
+}
+```
+
+- `machineName`: `Environment.MachineName`, once per run.
+- `archiveName`: the regex runs on the archive's file name.
+- `archiveFile`: the file is read with its own small fbme request (callback mode), decoded, and the regex runs on its text. A holding archive is read once per run, however many log archives point to it. It must be under `runtime.allowedInputRoots`.
+- The terminal is the regex group `terminal`, or group 1. Patterns are checked at validation time.
+- `onMissing`: `fail` leaves the archive out of the run (status `TerminalNotFound`, the run is partial); `empty` reports an empty terminal; `value` reports the fixed `value`. Every archive's terminal, where it came from and any error are in the run result and in a `terminal.resolved` audit entry.
+
+### 10.3 Report columns
+
+Every detail row starts with these standard columns, whatever the workflow's fbmdr `input.fields` say. fbmcp-w adds them to the fbmdr config; a workflow field with the same name is dropped with a warning.
+
+| Column | Value |
+|---|---|
+| `instance` | `instanceId` |
+| `cycle_id` | The cycle, or empty for `fbmcp run` |
+| `backup_dir` | The instance's backup folder |
+| `workflow`, `workflow_revision`, `config_hash` | Which workflow config, and so which filter, produced the row |
+| `run_id` | The run |
+| `terminal` | The archive's terminal |
+| `archive`, `file`, `line` | Where the record is |
+| `raw` | The record as written |
+
+The bridge's record carries them as `$.run.*`, `$.source.terminal`, `$.source.archive`, `$.source.path`, `$.line` and `$.raw`. `raw` is always written now; `bridge.includeRaw` is ignored. The record also has `date` (`YYYY-MM-DD`) and `time` (`HH:MM:SS.fff`) of `ts`, in the log's own wall-clock time. `ts`, `date`, `time` and the parsed attributes are reported only when the workflow names them.
+
+### 10.4 Summary
+
+The matched rows and their aggregation are reported separately. A workflow's `summary` section has its own fbmdr reporters:
+
+```jsonc
+"summary": {
+  "groupBy": ["terminal"],             // default; also archive, file, day, attrs.<key>
+  "reporters": [ { "type": "sqlite", "path": "out/summary.db", "table": "summary", "mode": "append" } ]
+}
+```
+
+- One summary row per group: the run columns (`instance` to `run_id`), the group columns, `matched`, `first_ts`, `last_ts`.
+- When `groupBy` uses only `terminal`, `archive` and `file`, groups without matches get a row with `matched` 0, so "nothing found" differs from "not checked".
+- The summary is also in the run result (`run.json`, the remote `run.result`). Without reporters it is only there.
+- Each workflow has one filter (Q17). The workflow id, revision and hash on every row tie it to its filter, extract settings and terminal method.
+
+### 10.5 Cycles and backups
+
+A cycle runs every workflow in `workflowsDir` on a set of archives, then backs the archives up.
+
+- Start: `fbmcp cycle` takes the archives in `cycle.inputDir`; `fbmcp cycle -a ...` takes the archives passed in. `fbmcp serve` starts a cycle every `cycle.intervalSec` (with or without the remote API).
+- Every workflow is validated first, with the native checks. One invalid workflow stops the cycle before anything is read or moved.
+- The workflows run one after another, each as its own run with its own run id, `run.json` and summary, all with the same `cycle_id`. Archives are read once per workflow.
+- After the last run, each archive is copied or moved (`backup.mode`) to `<backup>/<yyyy-MM-dd>/<cycleId>/`, or to `<backup>/failed/<yyyy-MM-dd>/<cycleId>/` when it failed in at least one workflow (a file failed, the archive could not be read, or its terminal was not found with `onMissing: fail`). Dates are UTC.
+- A backup is copy, check SHA-256 against the hash recorded when the archive was analyzed, then (for move) delete the original. A failed backup leaves the archive where it is and makes the cycle partial. A cancelled cycle backs nothing up.
+- In copy mode the archives stay in the input folder, so `<workDir>/cycles/processed.tsv` remembers what was backed up (path, size, time, hash); the next scan skips them.
+- The cycle result is written to `<workDir>/cycles/<cycleId>/cycle.json`. Audit entries: `cycle.started`, `archive.backed_up`, `archive.backup.failed`, `cycle.finished`.
+- `fbmcp run` stays a single workflow run without a backup, for trying a workflow.
+- Shared outputs: several workflows may write to the same file. A run holds a lock file (`<output>.lock`) on each of its output files, so runs of the CLI and the service never write one file at the same time.
+
+### 10.6 Not done yet
+
+- Remote work items still start single-workflow runs; a remote "cycle" work item is not in the contract yet.
+- Cycles run on the service's own timer; their results are in the audit trail (and shipped with it), but are not sent as `run.result` events.
+- Reading one archive once for all workflows of a cycle (shared extraction) is left for later.

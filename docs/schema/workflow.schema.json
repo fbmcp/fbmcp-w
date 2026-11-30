@@ -601,11 +601,121 @@
         },
         "includeRaw": {
           "type": "boolean",
-          "description": "Add the record as written (\"raw\") to each NDJSON line."
+          "description": "Ignored: the record as written (\"raw\") is always reported now. Kept so older files stay valid."
         }
       },
       "additionalProperties": false,
       "description": "How fbmp records become fbmdr NDJSON lines."
+    },
+    "terminal": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "enum": [
+            "none",
+            "machineName",
+            "archiveName",
+            "archiveFile"
+          ],
+          "description": "none, machineName (this computer), archiveName (regex on the archive's file name), archiveFile (regex on a file inside an archive)."
+        },
+        "pattern": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "archiveName and archiveFile: the regex. The terminal is its group 'terminal', or group 1."
+        },
+        "file": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "archiveFile: the file inside the archive. With '/' it is a path glob below the root; without, a file name glob matched in every folder."
+        },
+        "archive": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "match": {
+              "type": "string",
+              "description": "A regex on the log archive's file name. Its named groups fill the {placeholders} of name."
+            },
+            "name": {
+              "type": "string",
+              "description": "The holding archive's file name, in the log archive's folder, for example \"{set}_CONFIG FOLDER.cab\"."
+            }
+          },
+          "additionalProperties": false,
+          "description": "archiveFile: the archive that holds the file, when it is not the log archive itself."
+        },
+        "kind": {
+          "enum": [
+            "zip",
+            "cab",
+            "zipWithCab",
+            "cabWithZip",
+            "cabWithCab",
+            null
+          ],
+          "description": "archiveFile: the holding archive's kind. Null uses extract.kind with its nested settings."
+        },
+        "encoding": {
+          "enum": [
+            "auto",
+            "utf8",
+            "utf16le",
+            "utf16be",
+            "latin1"
+          ]
+        },
+        "maxFileKb": {
+          "type": "integer",
+          "description": "archiveFile: files larger than this count as missing."
+        },
+        "onMissing": {
+          "type": "object",
+          "properties": {
+            "action": {
+              "enum": [
+                "fail",
+                "empty",
+                "value"
+              ]
+            },
+            "value": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "The terminal reported with action 'value'."
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false,
+      "description": "How the terminal of each archive is found. Reported on every row."
+    },
+    "summary": {
+      "type": "object",
+      "properties": {
+        "groupBy": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The group columns: terminal, archive, file, day, or attrs.<key> for a parsed attribute."
+        },
+        "reporters": {
+          "type": "array",
+          "description": "fbmdr reporters for the summary rows, in fbmdr's own schema. Empty: the summary is only in the run result."
+        }
+      },
+      "additionalProperties": false,
+      "description": "The aggregation of the matched rows, reported apart from them."
     },
     "audit": {
       "type": "object",

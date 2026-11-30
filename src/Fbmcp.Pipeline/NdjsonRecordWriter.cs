@@ -12,13 +12,46 @@ using Fbmcp.Native.Fbmp;
 namespace Fbmcp.Pipeline;
 
 /// <summary>Where a file's records come from, written as the record's <c>source</c>.</summary>
-public sealed record FileSource(string Archive, string InnerArchive, string Path);
+public sealed record FileSource(string Archive, string InnerArchive, string Path, string Terminal = "");
+
+/// <summary>The run's values on every row (docs/plan.md, 10.3), written as the record's <c>run</c>.</summary>
+public sealed record RowContext
+{
+    public string Instance { get; init; } = "";
+    public string CycleId { get; init; } = "";
+    public string BackupDir { get; init; } = "";
+    public string Workflow { get; init; } = "";
+    public long? Revision { get; init; }
+    public string ConfigHash { get; init; } = "";
+    public string RunId { get; init; } = "";
+
+    /// <summary>The <c>run</c> object as JSON, written once and copied into every record.</summary>
+    public byte[] ToJson()
+    {
+        var buffer = new ArrayBufferWriter<byte>();
+        using (var w = new Utf8JsonWriter(buffer, new JsonWriterOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }))
+        {
+            w.WriteStartObject();
+            w.WriteString("instance"u8, Instance);
+            w.WriteString("cycle_id"u8, CycleId);
+            w.WriteString("backup_dir"u8, BackupDir);
+            w.WriteString("workflow"u8, Workflow);
+            if (Revision is { } r) w.WriteNumber("revision"u8, r);
+            else w.WriteNull("revision"u8);
+            w.WriteString("config_hash"u8, ConfigHash);
+            w.WriteString("id"u8, RunId);
+            w.WriteEndObject();
+        }
+        return buffer.WrittenSpan.ToArray();
+    }
+}
 
 /// <summary>
 /// Writes fbmp records as NDJSON lines for fbmdr (docs/plan.md, 2.2):
-/// <code>{"ts":…,"has_time":…,"line":…,"offset":…,"source":{…},"attrs":{…}}</code>
-/// <c>raw</c> is added with bridge.includeRaw, <c>flags</c> when fbmp set any. Text that is not
-/// valid UTF-8 is written with replacement characters instead of failing the run.
+/// <code>{"ts":…,"has_time":…,"date":…,"time":…,"line":…,"offset":…,"raw":…,"run":{…},"source":{…},"attrs":{…}}</code>
+/// <c>flags</c> is added when fbmp set any. <c>date</c> and <c>time</c> are the timestamp's
+/// wall-clock date and time (docs/plan.md, 10.3). Text that is not valid UTF-8 is written with
+/// replacement characters instead of failing the run.
 /// </summary>
 internal sealed class NdjsonRecordWriter
 {
@@ -29,8 +62,13 @@ internal sealed class NdjsonRecordWriter
     };
 
     private readonly BridgeConfig _bridge;
+    private readonly byte[] _run;
 
-    public NdjsonRecordWriter(BridgeConfig bridge) => _bridge = bridge;
+    public NdjsonRecordWriter(BridgeConfig bridge, RowContext? row = null)
+    {
+        _bridge = bridge;
+        _run = (row ?? new RowContext()).ToJson();
+    }
 
     /// <summary>Writes every record of <paramref name="results"/>. Calls <paramref name="afterRecord"/> after each line; it returns false to stop.</summary>
     public long Write(FbmpResults results, FileSource source, IBufferWriter<byte> output, Func<bool> afterRecord)
@@ -65,16 +103,26 @@ internal sealed class NdjsonRecordWriter
             w.WriteNull("ts"u8);
         }
         w.WriteBoolean("has_time"u8, r.HasTime);
+        if (r.HasTime && ToDateTime(r.TimestampNs) is { } t)
+        {
+            w.WriteString("date"u8, t.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture));
+            w.WriteString("time"u8, t.ToString("HH:mm:ss.fff", System.Globalization.CultureInfo.InvariantCulture));
+        }
+        else
+        {
+            w.WriteNull("date"u8);
+            w.WriteNull("time"u8);
+        }
         w.WriteNumber("line"u8, r.LineNumber);
         w.WriteNumber("offset"u8, r.ByteOffset);
         if (r.Flags != 0)
         {
             w.WriteNumber("flags"u8, r.Flags);
         }
-        if (_bridge.IncludeRaw)
-        {
-            WriteText(w, "raw"u8, r.Raw);
-        }
+        WriteText(w, "raw"u8, r.Raw);
+
+        w.WritePropertyName("run"u8);
+        w.WriteRawValue(_run, skipInputValidation: true);
 
         w.WriteStartObject("source"u8);
         w.WriteString("archive"u8, source.Archive);
@@ -83,6 +131,7 @@ internal sealed class NdjsonRecordWriter
             w.WriteString("inner"u8, source.InnerArchive);
         }
         w.WriteString("path"u8, source.Path);
+        w.WriteString("terminal"u8, source.Terminal);
         w.WriteEndObject();
 
         w.WriteStartObject("attrs"u8);
@@ -153,6 +202,15 @@ internal sealed class NdjsonRecordWriter
             if (r.GetAttribute(b).Key.SequenceEqual(key)) return true;
         }
         return false;
+    }
+
+    /// <summary>fbmp's timestamp as a date and time, or null when it is out of range.</summary>
+    internal static DateTime? ToDateTime(long ns)
+    {
+        long ticks = ns / 100;
+        long max = DateTime.MaxValue.Ticks - DateTime.UnixEpoch.Ticks;
+        long min = -DateTime.UnixEpoch.Ticks;
+        return ticks < min || ticks > max ? null : DateTime.UnixEpoch.AddTicks(ticks);
     }
 
     private static void WriteText(Utf8JsonWriter w, ReadOnlySpan<byte> key, ReadOnlySpan<byte> value)

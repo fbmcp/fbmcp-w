@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Ioannis Brant-Ioannidis
 // SPDX-License-Identifier: MIT
 
+using System.Globalization;
 using System.Text.Json;
 using Fbmcp.Cli;
 
@@ -12,15 +13,41 @@ public sealed class CliTests : IDisposable
     private readonly string _root = Path.Combine(Path.GetTempPath(), "fbmcp-cli-tests-" + Guid.NewGuid().ToString("N"));
     private readonly Dictionary<string, string> _env = new() { ["FBMCP_AUDIT_KEY"] = new string('k', 32) };
 
-    public CliTests()
+    public CliTests() => CopyExamples(Path.Combine(RepoRoot(), "examples"), _root);
+
+    /// <summary>
+    /// Copies only the instance config and the workflow files. Running the examples in place
+    /// leaves an audit trail, history and reports behind, signed with another key; copying
+    /// those would make every audited command fail.
+    /// </summary>
+    private static void CopyExamples(string examples, string root)
     {
-        string examples = Path.Combine(RepoRoot(), "examples");
-        foreach (string file in Directory.EnumerateFiles(examples, "*.json", SearchOption.AllDirectories))
+        Directory.CreateDirectory(Path.Combine(root, "workflows"));
+        File.Copy(Path.Combine(examples, "fbmcp.json"), Path.Combine(root, "fbmcp.json"));
+        foreach (string file in Directory.EnumerateFiles(Path.Combine(examples, "workflows"), "*.json"))
         {
-            string target = Path.Combine(_root, Path.GetRelativePath(examples, file));
-            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-            File.Copy(file, target);
+            File.Copy(file, Path.Combine(root, "workflows", Path.GetFileName(file)));
         }
+    }
+
+    [Fact]
+    public void Leftovers_of_running_the_examples_in_place_are_not_copied()
+    {
+        string examples = Path.Combine(_root, "fake-examples");
+        string target = Path.Combine(_root, "fake-copy");
+        Directory.CreateDirectory(Path.Combine(examples, "audit"));
+        Directory.CreateDirectory(Path.Combine(examples, "workflows", "history", "w"));
+        File.WriteAllText(Path.Combine(examples, "fbmcp.json"), "{}");
+        File.WriteAllText(Path.Combine(examples, "workflows", "w.json"), "{}");
+        File.WriteAllText(Path.Combine(examples, "audit", "head.json"), "{}");
+        File.WriteAllText(Path.Combine(examples, "workflows", "history", "w", "r1.json"), "{}");
+
+        CopyExamples(examples, target);
+
+        Assert.True(File.Exists(Path.Combine(target, "fbmcp.json")));
+        Assert.True(File.Exists(Path.Combine(target, "workflows", "w.json")));
+        Assert.False(Directory.Exists(Path.Combine(target, "audit")));
+        Assert.False(Directory.Exists(Path.Combine(target, "workflows", "history")));
     }
 
     private string Config => Path.Combine(_root, "fbmcp.json");
@@ -231,12 +258,12 @@ public sealed class CliTests : IDisposable
         var types = AuditEntries().Select(Type).ToList();
         Assert.Equal(
             ["command.started", "config.validated", "workflow.revision.recorded", "run.started", "archive.checked",
-             "stage.started", "stage.finished", "stage.finished", "run.files", "run.finished", "command.finished"],
+             "terminal.resolved", "stage.started", "stage.finished", "stage.finished", "run.files", "run.finished", "command.finished"],
             types);
 
         var (code, verified, _) = Run("audit", "verify");
         Assert.True(code == ExitCodes.Ok, verified);
-        Assert.Contains("ok, 11 entries", verified, StringComparison.Ordinal);
+        Assert.Contains("ok, 12 entries", verified, StringComparison.Ordinal);
         Assert.Contains("signatures checked", verified, StringComparison.Ordinal);
 
         var (exportCode, export, _) = Run("audit", "export", "--run", runId);
@@ -312,12 +339,144 @@ public sealed class CliTests : IDisposable
     {
         _env.Remove("FBMCP_AUDIT_KEY");
         Run("validate", "--set", "x=1", "-w", "driver-logs"); // Not audited: the instance is invalid without a key.
-        File.WriteAllText(Config, """{ "audit": { "allowUnsigned": true }, "workflowsDir": "./workflows" }""");
+        File.WriteAllText(Config, """{ "instanceId": "example-01", "audit": { "allowUnsigned": true }, "workflowsDir": "./workflows" }""");
 
         Assert.Equal(ExitCodes.Ok, Run("workflow", "snapshot", "driver-logs").Code);
         Assert.Equal("audit.unsigned", Type(AuditEntries()[0]));
         var (_, _, notes) = Run("audit", "verify");
         Assert.Contains("not signed", notes, StringComparison.Ordinal);
+    }
+
+    private void EditConfig(string from, string to)
+    {
+        string text = File.ReadAllText(Config);
+        Assert.Contains(from, text, StringComparison.Ordinal);
+        File.WriteAllText(Config, text.Replace(from, to, StringComparison.Ordinal));
+    }
+
+    private static string Today => DateTime.UtcNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+    [Fact]
+    public void Cycle_runs_every_workflow_then_backs_the_archives_up()
+    {
+        File.Delete(Path.Combine(_root, "workflows", "always-on-gentrace.json"));
+        string zip = LogZip();
+
+        var (code, output, error) = Run("cycle", "-a", zip, "--json");
+
+        Assert.True(code == ExitCodes.Ok, error + output);
+        using var doc = JsonDocument.Parse(output);
+        string cycleId = doc.RootElement.GetProperty("cycleId").GetString()!;
+        Assert.Equal("example-01", doc.RootElement.GetProperty("instanceId").GetString());
+        Assert.Equal("driver-logs", doc.RootElement.GetProperty("runs")[0].GetProperty("workflowId").GetString());
+        string copy = Path.Combine(_root, "backup", Today, cycleId, "setup.zip");
+        Assert.True(File.Exists(copy));
+        Assert.True(File.Exists(zip)); // The example's backup.mode is copy.
+
+        var types = AuditEntries().Select(Type).ToList();
+        Assert.Contains("cycle.started", types);
+        Assert.Contains("terminal.resolved", types);
+        Assert.Contains("archive.backed_up", types);
+        Assert.Contains("cycle.finished", types);
+        Assert.Equal("command.finished", types[^1]);
+        var (verifyCode, verified, _) = Run("audit", "verify");
+        Assert.True(verifyCode == ExitCodes.Ok, verified);
+
+        var report = Path.Combine(_root, "workflows", "out", "report.db");
+        Assert.True(File.Exists(report));
+    }
+
+    [Fact]
+    public void A_cycle_puts_archives_that_failed_in_one_workflow_into_failed()
+    {
+        // always-on-gentrace reads CABs in CABs and needs an ArchMan name: a plain ZIP fails there.
+        var (code, output, error) = Run("cycle", "-a", LogZip());
+
+        Assert.True(code == ExitCodes.PartialSuccess, error + output);
+        string failed = Path.Combine(_root, "backup", "failed", Today);
+        Assert.Single(Directory.EnumerateFiles(failed, "setup.zip", SearchOption.AllDirectories));
+        Assert.Contains("(failed)", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Cycle_without_archives_needs_an_input_folder() =>
+        Assert.Equal(ExitCodes.InvalidConfig, Run("cycle").Code);
+
+    [Fact]
+    public void Cycle_takes_the_input_folder_and_moves_the_archives()
+    {
+        File.Delete(Path.Combine(_root, "workflows", "always-on-gentrace.json"));
+        string inbox = Path.Combine(_root, "inbox");
+        Directory.CreateDirectory(inbox);
+        string zip = Path.Combine(inbox, "setup.zip");
+        File.Move(LogZip(), zip);
+        File.SetLastWriteTimeUtc(zip, DateTime.UtcNow.AddMinutes(-5));
+        EditConfig("\"inputDir\": null", "\"inputDir\": \"./inbox\"");
+        EditConfig("\"mode\": \"copy\"", "\"mode\": \"move\"");
+
+        var (code, output, error) = Run("cycle");
+
+        Assert.True(code == ExitCodes.Ok, error + output);
+        Assert.False(File.Exists(zip));
+        Assert.Single(Directory.EnumerateFiles(Path.Combine(_root, "backup", Today), "setup.zip", SearchOption.AllDirectories));
+        Assert.Contains("no archives to process", Run("cycle").Out, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Two_instances_cannot_share_a_folder()
+    {
+        Assert.Equal(ExitCodes.Ok, Run("workflow", "snapshot", "driver-logs").Code);
+        File.WriteAllText(Path.Combine(_root, "other.json"), """
+            { "instanceId": "example-02", "audit": { "hmacKey": "${env:FBMCP_AUDIT_KEY}" },
+              "runtime": { "workDir": "./work2" }, "backup": { "dir": "./backup2" } }
+            """);
+
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        int code = CliApp.Run(["workflow", "snapshot", "driver-logs", "--config", Path.Combine(_root, "other.json")], output, error, _env);
+
+        Assert.Equal(ExitCodes.InvalidConfig, code);
+        Assert.Contains("belongs to instance 'example-01'", error.ToString(), StringComparison.Ordinal);
+        Assert.Contains("audit.dir", error.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Serve_without_remote_or_cycles_has_nothing_to_do()
+    {
+        var (code, _, error) = Run("serve");
+        Assert.Equal(ExitCodes.InvalidConfig, code);
+        Assert.Contains("nothing to serve", error, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Serve_runs_scheduled_cycles_without_the_remote_api()
+    {
+        File.Delete(Path.Combine(_root, "workflows", "always-on-gentrace.json"));
+        string inbox = Path.Combine(_root, "inbox");
+        Directory.CreateDirectory(inbox);
+        string zip = Path.Combine(inbox, "setup.zip");
+        File.Move(LogZip(), zip);
+        File.SetLastWriteTimeUtc(zip, DateTime.UtcNow.AddMinutes(-5));
+        EditConfig("\"inputDir\": null", "\"inputDir\": \"./inbox\"");
+        EditConfig("\"intervalSec\": 0", "\"intervalSec\": 3600");
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        Task<int> serve = Task.Run(() => CliApp.Run(["serve", "--config", Config], output, error, _env, cts.Token));
+        string backup = Path.Combine(_root, "backup", Today);
+        while (!(Directory.Exists(backup) && Directory.EnumerateFiles(backup, "setup.zip", SearchOption.AllDirectories).Any())
+               && !serve.IsCompleted && !cts.IsCancellationRequested)
+        {
+            await Task.Delay(50);
+        }
+        await cts.CancelAsync();
+        int code = await serve;
+
+        Assert.True(code == ExitCodes.Ok, error.ToString());
+        Assert.Single(Directory.EnumerateFiles(backup, "setup.zip", SearchOption.AllDirectories));
+        Assert.Contains("serving cycles as example-01", error.ToString(), StringComparison.Ordinal);
+        Assert.Contains(AuditEntries(), d => Type(d) == "cycle.finished" && d.RootElement.GetProperty("actor").GetString() == "schedule");
     }
 
     [Fact]

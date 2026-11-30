@@ -39,6 +39,10 @@ public sealed record NativeVersionsDto
 public sealed record AgentRegistration
 {
     public string AgentId { get; set; } = "";
+
+    /// <summary>Random per process. The API refuses (409) a second active session of the same agent id: two instances with one id.</summary>
+    public string? SessionId { get; set; }
+
     public string? Host { get; set; }
     public string? FbmcpVersion { get; set; }
     public NativeVersionsDto? Native { get; set; }

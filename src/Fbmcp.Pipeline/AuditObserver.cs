@@ -10,14 +10,14 @@ namespace Fbmcp.Pipeline;
 /// Records a run's events in the audit trail (docs/plan.md, 7). Per-file results go to the
 /// run's own file list; when the run finishes, that list's hash goes into the main trail
 /// (a <c>run.files</c> entry), then <c>run.finished</c>. If the trail cannot be written, the
-/// exception stops the run.
+/// exception stops the run. One observer can follow several runs (a cycle): each has its own file list.
 /// </summary>
 public sealed class AuditObserver : IRunObserver, IDisposable
 {
     private readonly AuditTrail _trail;
     private readonly string? _actor;
     private readonly object _gate = new();
-    private RunFileWriter? _files;
+    private readonly Dictionary<string, RunFileWriter> _files = new(StringComparer.Ordinal);
 
     /// <param name="actor">Who started the run, if not the trail's actor (for example a remote caller).</param>
     public AuditObserver(AuditTrail trail, string? actor = null)
@@ -33,18 +33,19 @@ public sealed class AuditObserver : IRunObserver, IDisposable
         {
             if (e.Type == RunEventTypes.FileFinished)
             {
-                _files ??= _trail.OpenRunFile(e.RunId);
-                _files.Append(e.Data);
+                Files(e.RunId).Append(e.Data);
                 return;
             }
             if (e.Type == RunEventTypes.RunFinished)
             {
-                _files ??= _trail.OpenRunFile(e.RunId);
-                long lines = _files.Lines;
-                string sha = _files.Close();
+                RunFileWriter files = Files(e.RunId);
+                long lines = files.Lines;
+                string sha = files.Close();
+                files.Dispose();
+                _files.Remove(e.RunId);
                 _trail.Append(AuditVerifier.RunFilesType, new JsonObject
                 {
-                    ["file"] = _files.RelativePath,
+                    ["file"] = files.RelativePath,
                     ["sha256"] = sha,
                     ["lines"] = lines,
                 }, e.RunId, _actor);
@@ -53,11 +54,25 @@ public sealed class AuditObserver : IRunObserver, IDisposable
         }
     }
 
+    private RunFileWriter Files(string runId)
+    {
+        if (!_files.TryGetValue(runId, out RunFileWriter? files))
+        {
+            files = _trail.OpenRunFile(runId);
+            _files[runId] = files;
+        }
+        return files;
+    }
+
     public void Dispose()
     {
         lock (_gate)
         {
-            _files?.Dispose();
+            foreach (RunFileWriter f in _files.Values)
+            {
+                f.Dispose();
+            }
+            _files.Clear();
         }
     }
 }

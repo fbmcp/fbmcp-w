@@ -18,9 +18,11 @@ The package needs no .NET: `fbmcp` is a native binary. Keep `runtimes/osx-arm64/
 ## Configure
 
 1. Copy `examples/fbmcp.json` and `examples/workflows/` to where the instance should live, for example `/usr/local/var/fbmcp`.
-2. Set the audit key in the environment, never in the file: `FBMCP_AUDIT_KEY` (32 or more random characters, for example `openssl rand -hex 32`). Keep it somewhere safe: without it the audit trail cannot be verified.
-3. For remote mode, set `remote.enabled`, `remote.baseUrl`, `remote.workflows`, `runtime.allowedInputRoots`, and the token in `FBMCP_API_TOKEN` (`"token": "${env:FBMCP_API_TOKEN}"`).
-4. Check it: `fbmcp validate -c /usr/local/var/fbmcp/fbmcp.json`.
+2. Give the instance its own `instanceId` (required). Every instance on every machine needs a different one: it is reported on every row and is the instance's agent id towards the API. Two instances on one machine also need their own work, audit, backup and input folders; fbmcp-w refuses to start when a folder belongs to another instance (it keeps the owner's id in `.fbmcp-instance`).
+3. Set `backup.dir` and `backup.mode` (`copy` or `move`). For scheduled cycles, set `cycle.inputDir` and `cycle.intervalSec` (docs/plan.md, 10.5).
+4. Set the audit key in the environment, never in the file: `FBMCP_AUDIT_KEY` (32 or more random characters, for example `openssl rand -hex 32`). Keep it somewhere safe: without it the audit trail cannot be verified.
+5. For remote mode, set `remote.enabled`, `remote.baseUrl`, `remote.workflows`, `runtime.allowedInputRoots`, and the token in `FBMCP_API_TOKEN` (`"token": "${env:FBMCP_API_TOKEN}"`).
+6. Check it: `fbmcp validate -c /usr/local/var/fbmcp/fbmcp.json`.
 
 The audit and run folders are created readable by their owner only. Run fbmcp-w as a dedicated user that can read the input folders and write its own folder.
 
@@ -55,6 +57,8 @@ The audit and run folders are created readable by their owner only. Run fbmcp-w 
 </dict>
 </plist>
 ```
+
+`fbmcp serve` also starts a cycle every `cycle.intervalSec` when `cycle.inputDir` is set: every workflow runs on the ready archives in that folder, then they are copied or moved to `backup.dir`. Without the remote API (`remote.enabled: false`), `serve` runs only these cycles. A one-off cycle is `fbmcp cycle` (the input folder) or `fbmcp cycle -a <archive> ...`.
 
 On stop (SIGTERM, Ctrl+C) `fbmcp serve` cancels running work, reports it to the API, sends the remaining audit entries and exits.
 

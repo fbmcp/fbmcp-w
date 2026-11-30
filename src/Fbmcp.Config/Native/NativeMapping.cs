@@ -212,11 +212,12 @@ public static class NativeMapping
     public static IReadOnlyList<string> ReporterPathKeys { get; } = ["path", "dead_letter_path", "ca_file", "plugin"];
 
     /// <summary>
-    /// The fbmdr config text: the report section with <c>input.format</c> set to ndjson. With
+    /// The fbmdr config text: the report section with <c>input.format</c> set to ndjson and, with
+    /// <paramref name="standardColumns"/>, the standard columns first (<see cref="ReportColumns"/>). With
     /// <paramref name="resolvePath"/>, relative reporter paths and <c>runtime.plugin_dirs</c> are made
     /// absolute, so a run does not depend on the process's current folder. "-" (stdout) is kept.
     /// </summary>
-    public static string ToFbmdrConfig(JsonObject report, Func<string, string>? resolvePath = null)
+    public static string ToFbmdrConfig(JsonObject report, Func<string, string>? resolvePath = null, bool standardColumns = true)
     {
         ArgumentNullException.ThrowIfNull(report);
         var copy = (JsonObject)report.DeepClone();
@@ -252,6 +253,10 @@ public static class NativeMapping
             copy["input"] = input;
         }
         input["format"] = "ndjson";
+        if (standardColumns)
+        {
+            input["fields"] = ReportColumns.WithStandard(input["fields"] as JsonArray);
+        }
         return copy.ToJsonString();
     }
 

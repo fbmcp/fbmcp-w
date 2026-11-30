@@ -36,7 +36,7 @@ scripts/package.sh               # NativeAOT release package in artifacts/ (Wind
 |---|---|
 | `src/Fbmcp.Native/` | P/Invoke for fbme and fbmp, the native library loader, and safe managed wrappers. fbmdr comes from its own binding project (`../fbmdr/bindings/csharp/Fbmdr`). |
 | `src/Fbmcp.Config/` | Config model, loading and layers, `${env:}` references, canonical hash, workflow store and history, validation, JSON Schema, and the mapping to native settings (`Native/NativeMapping.cs`, `Native/NativeParity.cs`). |
-| `src/Fbmcp.Pipeline/` | Runs: input checks, the extract strategies and the fbme → fbmp bridge (`Extraction.cs`), the fbmp → NDJSON → fbmdr bridge (`NdjsonRecordWriter.cs`, `ReportSink.cs`), results and events (`WorkflowRunner.cs`). |
+| `src/Fbmcp.Pipeline/` | Runs: input checks, the extract strategies and the fbme → fbmp bridge (`Extraction.cs`), the fbmp → NDJSON → fbmdr bridge (`NdjsonRecordWriter.cs`, `ReportSink.cs`), terminals (`TerminalResolver.cs`), summaries (`Summary.cs`), output locks, results and events (`WorkflowRunner.cs`), cycles and backups (`Cycle.cs`). |
 | `src/Fbmcp.Audit/` | The audit trail: entry format and hash chain (`AuditEntry.cs`), the locked, flushed writer (`AuditTrail.cs`), the verifier and export (`AuditVerifier.cs`), config diffs with secrets hidden (`JsonDiff.cs`). |
 | `src/Fbmcp.Remote/` | fbmcp-w's side of the remote API: DTOs (`Contract.cs`, mirror of `docs/api/openapi.yaml`), the HTTP client (`HttpRemoteApi.cs`), config sync (`ConfigSync.cs`), the serve loop (`AgentService.cs`), event streaming, the work ledger, audit shipping. |
 | `src/Fbmcp.Cli/` | The `fbmcp` command line. |
@@ -68,6 +68,9 @@ scripts/package.sh               # NativeAOT release package in artifacts/ (Wind
 - **Regenerate the schemas after a model change:** `dotnet run --project src/Fbmcp.Cli -- config schema instance > docs/schema/fbmcp.schema.json`, and the same with `workflow` into `docs/schema/workflow.schema.json`. A test fails while they are stale.
 - **Load parser plugins only through `FbmpPluginRegistry`.** fbmp's registry is process-wide; never load or unload a plugin directly.
 - **Shared folders are locked.** The audit trail and the workflow history take a lock file for every write, so the CLI and the service can run at once.
+- **Every row carries the standard columns** (`Config/Native/ReportColumns.cs`, docs/plan.md 10.3). Change them in that one list; the bridge writes their values.
+- **Every instance has its own `instanceId` and folders.** Never fall back to the machine name.
+- **A backup never deletes an original it has not checked.** Copy, compare the SHA-256 with the one recorded at analysis, then (move mode) delete.
 - **Check both fbmp statuses.** A failed input can leave the overall results status `Ok`; read the input's status too.
 - **A run never throws for bad inputs or library errors.** It returns a result with a status and an error, and still writes `run.json`.
 - **The audit trail is append-only and fails closed.** Never rewrite or delete entries in code. A command that changes state (run, snapshot, later sync) must stop when the trail cannot be written. Audit data never holds secrets: use `JsonDiff` for config changes, and names, not values, for overrides.

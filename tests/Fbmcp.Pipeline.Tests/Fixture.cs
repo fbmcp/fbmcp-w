@@ -69,19 +69,21 @@ internal sealed class Fixture : IDisposable
         string? reporters = null,
         string fields = """[ { "name": "file", "path": "$.source.path" }, { "name": "line" }, { "name": "level", "path": "$.attrs.level" }, { "name": "msg", "path": "$.attrs.msg" } ]""",
         string extra = "",
-        IReadOnlyList<string>? sets = null)
+        IReadOnlyList<string>? sets = null,
+        string id = "wf")
     {
         reporters ??= """[ { "type": "csv", "path": "out/report.csv" } ]""";
         string json = $$"""
             {
-              "id": "wf",
+              "id": "{{id}}",
               "extract": {{extract}},
               "parse": {{parse}},
               "report": { "input": { "fields": {{fields}} }, "reporters": {{reporters}} }{{extra}}
             }
             """;
-        string file = Path.Combine(Root, "workflows", "wf.json");
+        string file = Path.Combine(Root, "workflows", id + ".json");
         File.WriteAllText(file, json);
+        _fields = [.. System.Text.Json.Nodes.JsonNode.Parse(fields)!.AsArray().Select(f => f!["name"]!.GetValue<string>())];
         LoadedConfig<WorkflowConfig> loaded = ConfigLoader.LoadWorkflow(file, new LoadOptions { Sets = sets ?? [] });
         Assert.False(loaded.HasErrors, string.Join("; ", loaded.Issues));
         return loaded;
@@ -98,8 +100,58 @@ internal sealed class Fixture : IDisposable
             AllowedInputRoots = allowedRoots ?? [],
         }, ct);
 
-    /// <summary>The CSV rows without the header, sorted, so strategies with different orders compare equal.</summary>
-    public List<string> CsvRows() => [.. File.ReadAllLines(Csv).Skip(1).Order(StringComparer.Ordinal)];
+    private List<string> _fields = [];
+
+    /// <summary>
+    /// The CSV rows without the header, sorted, so strategies with different orders compare equal.
+    /// Only the workflow's own fields are kept, in their order: the standard columns hold run ids
+    /// and hashes that differ from run to run (see <see cref="CsvTable"/> for all columns).
+    /// </summary>
+    public List<string> CsvRows() =>
+        [.. CsvTable().Select(r => string.Join(',', _fields.Select(f => r[f]))).Order(StringComparer.Ordinal)];
+
+    /// <summary>Every CSV row as column name to value.</summary>
+    public List<Dictionary<string, string>> CsvTable(string? path = null)
+    {
+        List<List<string>> rows = ParseCsv(File.ReadAllText(path ?? Csv));
+        List<string> header = rows[0];
+        return [.. rows.Skip(1).Select(r => header.Select((h, i) => (h, v: i < r.Count ? r[i] : "")).ToDictionary(x => x.h, x => x.v))];
+    }
+
+    /// <summary>RFC 4180 CSV: quoted fields may hold commas, quotes ("") and newlines.</summary>
+    public static List<List<string>> ParseCsv(string text)
+    {
+        var rows = new List<List<string>>();
+        var row = new List<string>();
+        var field = new StringBuilder();
+        bool quoted = false;
+        for (int i = 0; i < text.Length; i++)
+        {
+            char c = text[i];
+            if (quoted)
+            {
+                if (c == '"' && i + 1 < text.Length && text[i + 1] == '"') { field.Append('"'); i++; }
+                else if (c == '"') quoted = false;
+                else field.Append(c);
+            }
+            else if (c == '"') quoted = true;
+            else if (c == ',') { row.Add(field.ToString()); field.Clear(); }
+            else if (c == '\n')
+            {
+                row.Add(field.ToString());
+                field.Clear();
+                rows.Add(row);
+                row = [];
+            }
+            else if (c != '\r') field.Append(c);
+        }
+        if (field.Length > 0 || row.Count > 0)
+        {
+            row.Add(field.ToString());
+            rows.Add(row);
+        }
+        return rows;
+    }
 
     public static string FbmeTestData(string relative)
     {

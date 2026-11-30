@@ -90,3 +90,46 @@ public enum RemoteAuthType
     [JsonStringEnumMemberName("bearer")] Bearer,
     [JsonStringEnumMemberName("apiKey")] ApiKey,
 }
+
+/// <summary>What a cycle does with the analyzed archives (docs/plan.md, 10.5).</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<BackupMode>))]
+public enum BackupMode
+{
+    [JsonStringEnumMemberName("copy")] Copy,
+    [JsonStringEnumMemberName("move")] Move,
+}
+
+/// <summary>Where a workflow finds the terminal of an archive (docs/plan.md, 10.2).</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<TerminalSource>))]
+public enum TerminalSource
+{
+    [JsonStringEnumMemberName("none")] None,
+    [JsonStringEnumMemberName("machineName")] MachineName,
+    [JsonStringEnumMemberName("archiveName")] ArchiveName,
+    [JsonStringEnumMemberName("archiveFile")] ArchiveFile,
+}
+
+/// <summary>What happens to an archive whose terminal cannot be found.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<TerminalMissingAction>))]
+public enum TerminalMissingAction
+{
+    /// <summary>The archive is left out of the run and counts as failed.</summary>
+    [JsonStringEnumMemberName("fail")] Fail,
+
+    /// <summary>The rows are reported with an empty terminal.</summary>
+    [JsonStringEnumMemberName("empty")] Empty,
+
+    /// <summary>The rows are reported with a fixed value.</summary>
+    [JsonStringEnumMemberName("value")] Value,
+}
+
+/// <summary>How the terminal file is decoded before the regex runs on it.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<TerminalFileEncoding>))]
+public enum TerminalFileEncoding
+{
+    [JsonStringEnumMemberName("auto")] Auto,
+    [JsonStringEnumMemberName("utf8")] Utf8,
+    [JsonStringEnumMemberName("utf16le")] Utf16Le,
+    [JsonStringEnumMemberName("utf16be")] Utf16Be,
+    [JsonStringEnumMemberName("latin1")] Latin1,
+}

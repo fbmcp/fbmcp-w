@@ -18,6 +18,7 @@ public interface IRemoteApi
     /// </summary>
     Task<WorkflowConfigDocument> PutConfigAsync(string workflowId, PutWorkflowConfigRequest request, string? ifMatch, CancellationToken ct);
 
+    /// <remarks>Throws <see cref="RemoteConflictException"/> (409) when another instance is active with the same agent id.</remarks>
     Task RegisterAsync(AgentRegistration registration, CancellationToken ct);
 
     /// <summary>A work item, or null when there is none (204).</summary>

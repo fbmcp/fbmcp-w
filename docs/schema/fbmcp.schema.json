@@ -19,7 +19,7 @@
         "string",
         "null"
       ],
-      "description": "The agent id towards the remote API. Defaults to the machine name."
+      "description": "Required. The unique id of this instance: reported on every row, and its agent id towards the remote API. 1-128 letters, digits, '.', '_' and '-'."
     },
     "runtime": {
       "type": "object",
@@ -150,6 +150,57 @@
         }
       },
       "additionalProperties": false
+    },
+    "backup": {
+      "type": "object",
+      "properties": {
+        "dir": {
+          "type": "string",
+          "description": "The backup folder of this instance. Archives go to <dir>/<yyyy-MM-dd>/<cycleId>/, failed ones to <dir>/failed/<yyyy-MM-dd>/<cycleId>/."
+        },
+        "mode": {
+          "enum": [
+            "copy",
+            "move"
+          ],
+          "description": "copy keeps the archives where they are; move deletes them after the copy is checked."
+        }
+      },
+      "additionalProperties": false,
+      "description": "Where analyzed archives go after a cycle. Reported on every row."
+    },
+    "cycle": {
+      "type": "object",
+      "properties": {
+        "inputDir": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The folder that scheduled cycles and `fbmcp cycle` without --archive take their archives from. Null: only archives passed in."
+        },
+        "patterns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "File name patterns (* and ?) of the archives in inputDir. Case is ignored."
+        },
+        "recursive": {
+          "type": "boolean",
+          "description": "Include the sub-folders of inputDir."
+        },
+        "settleSec": {
+          "type": "integer",
+          "description": "Skip files changed less than this many seconds ago: they may still be written."
+        },
+        "intervalSec": {
+          "type": "integer",
+          "description": "fbmcp serve starts a cycle this often. 0 means never."
+        }
+      },
+      "additionalProperties": false,
+      "description": "Cycles: every workflow runs on a set of archives, then the archives are backed up."
     }
   },
   "additionalProperties": false

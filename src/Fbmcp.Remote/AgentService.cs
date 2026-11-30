@@ -57,6 +57,25 @@ public sealed record AgentContext
 
     /// <summary>Operational log lines (not the audit trail).</summary>
     public TextWriter? Log { get; init; }
+
+    /// <summary>Scheduled cycles on cycle.inputDir (docs/plan.md, 10.5), if the instance has them. Each takes a run slot.</summary>
+    public CycleScheduler? Cycles { get; init; }
+}
+
+/// <summary>Another instance is active with the same id (the API answered 409 on register).</summary>
+public sealed class DuplicateAgentException : Exception
+{
+    public DuplicateAgentException()
+    {
+    }
+
+    public DuplicateAgentException(string message) : base(message)
+    {
+    }
+
+    public DuplicateAgentException(string message, Exception inner) : base(message, inner)
+    {
+    }
 }
 
 /// <summary>
@@ -83,7 +102,7 @@ public sealed class AgentService : IDisposable
         ArgumentNullException.ThrowIfNull(context);
         _ctx = context;
         _instance = context.Instance.Resolved ?? throw new ArgumentException("The instance config has errors.", nameof(context));
-        AgentId = _instance.InstanceId ?? System.Environment.MachineName;
+        AgentId = _instance.InstanceId ?? throw new ArgumentException("instanceId is required.", nameof(context));
         _store = new WorkflowStore(context.Instance.ResolvePath(_instance.WorkflowsDir));
         AuditEvents.RecordRevisions(_store, context.Trail);
         _sync = new ConfigSync(_store, context.Api, context.Trail, AgentId, "agent:" + AgentId, context.Environment, context.NativeCheck);
@@ -93,6 +112,9 @@ public sealed class AgentService : IDisposable
     }
 
     public string AgentId { get; }
+
+    /// <summary>Random per process, sent on register so the API can tell a restart from a second instance with the same id.</summary>
+    public string SessionId { get; } = Guid.NewGuid().ToString("N");
 
     public ConfigSync Sync => _sync;
 
@@ -118,6 +140,7 @@ public sealed class AgentService : IDisposable
             [
                 PeriodicAsync(SyncAllAsync, _ctx.Options.SyncInterval ?? TimeSpan.FromSeconds(_instance.Remote.Sync.IntervalSec), token),
                 PeriodicAsync(ShipAuditAsync, _ctx.Options.AuditShipInterval, token),
+                CyclesAsync(token),
             ];
 
             TimeSpan errorDelay = _ctx.Options.ErrorDelay;
@@ -277,7 +300,7 @@ public sealed class AgentService : IDisposable
         string workDir = _ctx.Instance.ResolvePath(_instance.Runtime.WorkDir);
         if (!_instance.Remote.Workflows.Contains(item.WorkflowId, StringComparer.Ordinal))
         {
-            return Rejected(runId, item.WorkflowId, workDir, started, $"workflow '{item.WorkflowId}' is not served by this agent (remote.workflows)");
+            return Rejected(runId, AgentId, item.WorkflowId, workDir, started, $"workflow '{item.WorkflowId}' is not served by this agent (remote.workflows)");
         }
 
         var options = new LoadOptions { Environment = _ctx.Environment, Sets = item.Sets };
@@ -305,7 +328,7 @@ public sealed class AgentService : IDisposable
         }
         if (wf is null || issues.Any(i => i.Severity == IssueSeverity.Error))
         {
-            return Rejected(runId, item.WorkflowId, workDir, started,
+            return Rejected(runId, AgentId, item.WorkflowId, workDir, started,
                 "the workflow config has errors: " + string.Join("; ", issues.Where(i => i.Severity == IssueSeverity.Error).Select(i => $"{i.Path}: {i.Message}")));
         }
         if (item.Revision is null)
@@ -320,7 +343,9 @@ public sealed class AgentService : IDisposable
             Archives = item.Archives,
             Revision = revision,
             WorkDir = workDir,
-            AllowedInputRoots = _instance.Runtime.AllowedInputRoots.Select(_ctx.Instance.ResolvePath).ToList(),
+            AllowedInputRoots = CycleService.AllowedRoots(_ctx.Instance),
+            InstanceId = AgentId,
+            BackupDir = _ctx.Instance.ResolvePath(_instance.Backup.Dir),
             Observer = _ctx.RunObserver is null ? new CompositeObserver(audit, events) : new CompositeObserver(audit, events, _ctx.RunObserver),
             RunId = runId,
         };
@@ -328,13 +353,14 @@ public sealed class AgentService : IDisposable
     }
 
     /// <summary>A failed result for work that did not get to run; also written as run.json.</summary>
-    private static RunResult Rejected(string runId, string workflowId, string workDir, DateTimeOffset started, string error)
+    private static RunResult Rejected(string runId, string instanceId, string workflowId, string workDir, DateTimeOffset started, string error)
     {
         string dir = Path.Combine(workDir, "runs", runId);
         Directory.CreateDirectory(dir);
         var result = new RunResult
         {
             RunId = runId,
+            InstanceId = instanceId,
             WorkflowId = workflowId,
             Status = RunStatus.Failed,
             StartedAt = started,
@@ -435,6 +461,19 @@ public sealed class AgentService : IDisposable
         }
     }
 
+    private async Task CyclesAsync(CancellationToken ct)
+    {
+        if (_ctx.Cycles is null) return;
+        try
+        {
+            await _ctx.Cycles.RunAsync(_slots, ct).ConfigureAwait(false);
+        }
+        catch (AuditException ex)
+        {
+            Fatal(ex);
+        }
+    }
+
     private async Task ShipAuditAsync(CancellationToken ct)
     {
         try
@@ -457,6 +496,7 @@ public sealed class AgentService : IDisposable
         var registration = new AgentRegistration
         {
             AgentId = AgentId,
+            SessionId = SessionId,
             Host = System.Environment.MachineName,
             FbmcpVersion = typeof(AgentService).Assembly.GetName().Version?.ToString(),
             Native = _ctx.Versions is { } v ? new NativeVersionsDto { Fbme = v.Fbme, Fbmp = v.Fbmp, Fbmdr = v.Fbmdr, FbmdrFeatures = v.FbmdrFeatures } : null,
@@ -471,6 +511,11 @@ public sealed class AgentService : IDisposable
                 await _ctx.Api.RegisterAsync(registration, ct).ConfigureAwait(false);
                 Reachable(true, null);
                 return;
+            }
+            catch (RemoteConflictException ex)
+            {
+                _ctx.Trail.Append("agent.duplicate", new JsonObject { ["agentId"] = AgentId, ["sessionId"] = SessionId, ["error"] = ex.Message });
+                throw new DuplicateAgentException(ex.Message, ex);
             }
             catch (RemoteApiException ex)
             {

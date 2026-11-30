@@ -26,4 +26,5 @@ public sealed record RunRecord
 [JsonSerializable(typeof(FileResult))]
 [JsonSerializable(typeof(ArchiveResult))]
 [JsonSerializable(typeof(RunStatus))]
+[JsonSerializable(typeof(TerminalResult))]
 public sealed partial class PipelineJsonContext : JsonSerializerContext;

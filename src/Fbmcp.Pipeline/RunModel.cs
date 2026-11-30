@@ -30,6 +30,15 @@ public sealed record RunRequest
 
     /// <summary>A run id to use instead of a new one.</summary>
     public string? RunId { get; init; }
+
+    /// <summary>The instance id, reported on every row (docs/plan.md, 10.1).</summary>
+    public string InstanceId { get; init; } = "";
+
+    /// <summary>The cycle this run belongs to; empty for a single run.</summary>
+    public string CycleId { get; init; } = "";
+
+    /// <summary>The instance's backup folder (absolute), reported on every row.</summary>
+    public string BackupDir { get; init; } = "";
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter<RunStatus>))]
@@ -71,6 +80,44 @@ public sealed record ArchiveResult
     public string Status { get; init; } = "";
 
     public int Files { get; init; }
+
+    /// <summary>The archive's terminal, as reported on its rows. Null when it was not found and the archive was left out.</summary>
+    public string? Terminal { get; init; }
+}
+
+/// <summary>How an archive's terminal was found (docs/plan.md, 10.2).</summary>
+public sealed record TerminalResult
+{
+    public string Archive { get; init; } = "";
+
+    /// <summary>The terminal reported on the rows; null when the archive was left out (onMissing: fail).</summary>
+    public string? Terminal { get; init; }
+
+    /// <summary>none, machineName, archiveName or archiveFile.</summary>
+    public string Source { get; init; } = "";
+
+    /// <summary>archiveFile: the archive that held the file.</summary>
+    public string? HoldingArchive { get; init; }
+
+    /// <summary>archiveFile: the file's path in that archive.</summary>
+    public string? File { get; init; }
+
+    /// <summary>Why the terminal was not found; onMissing then decided the value.</summary>
+    public string? Error { get; init; }
+}
+
+/// <summary>One group of the summary (docs/plan.md, 10.4).</summary>
+public sealed record SummaryRow
+{
+    /// <summary>The group columns and their values, in summary.groupBy order.</summary>
+    public IReadOnlyDictionary<string, string> Group { get; init; } = new Dictionary<string, string>();
+
+    public long Matched { get; init; }
+
+    /// <summary>The earliest and latest timestamp in the group (epoch ns), if any record had one.</summary>
+    public long? FirstTs { get; init; }
+
+    public long? LastTs { get; init; }
 }
 
 public sealed record FileResult
@@ -132,6 +179,9 @@ public sealed record ReportResult
 public sealed record RunResult
 {
     public string RunId { get; init; } = "";
+    public string InstanceId { get; init; } = "";
+    public string CycleId { get; init; } = "";
+    public string BackupDir { get; init; } = "";
     public string WorkflowId { get; init; } = "";
     public long? Revision { get; init; }
     public string ConfigHash { get; init; } = "";
@@ -142,6 +192,15 @@ public sealed record RunResult
     public IReadOnlyList<ArchiveResult> Archives { get; init; } = [];
     public IReadOnlyList<FileResult> Files { get; init; } = [];
     public ReportResult? Report { get; init; }
+
+    /// <summary>Each archive's terminal and where it came from.</summary>
+    public IReadOnlyList<TerminalResult> Terminals { get; init; } = [];
+
+    /// <summary>The summary rows (summary.groupBy), also sent to the summary reporters if there are any.</summary>
+    public IReadOnlyList<SummaryRow> Summary { get; init; } = [];
+
+    /// <summary>The summary reporters' stats, when the workflow has summary reporters.</summary>
+    public ReportResult? SummaryReport { get; init; }
 
     /// <summary>Why the run failed, if it did.</summary>
     public string? Error { get; init; }

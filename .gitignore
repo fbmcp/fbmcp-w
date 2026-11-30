@@ -15,3 +15,9 @@ TestResults/
 
 # Packages built by scripts/package.sh
 /artifacts/
+
+# Written when the example config is run in place (examples/fbmcp.json)
+/examples/audit/
+/examples/work/
+/examples/workflows/history/
+/examples/workflows/out/

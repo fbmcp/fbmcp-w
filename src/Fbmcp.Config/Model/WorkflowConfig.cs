@@ -41,6 +41,12 @@ public sealed record WorkflowConfig
     [Description("How fbmp records become fbmdr NDJSON lines.")]
     public BridgeConfig Bridge { get; set; } = new();
 
+    [Description("How the terminal of each archive is found. Reported on every row.")]
+    public TerminalConfig Terminal { get; set; } = new();
+
+    [Description("The aggregation of the matched rows, reported apart from them.")]
+    public SummaryConfig Summary { get; set; } = new();
+
     public WorkflowAuditConfig Audit { get; set; } = new();
 }
 
@@ -203,8 +209,59 @@ public sealed record BridgeConfig
 {
     public DuplicateAttributes DuplicateAttributes { get; set; } = DuplicateAttributes.First;
 
-    [Description("Add the record as written (\"raw\") to each NDJSON line.")]
+    [Description("Ignored: the record as written (\"raw\") is always reported now. Kept so older files stay valid.")]
     public bool IncludeRaw { get; set; }
+}
+
+public sealed record TerminalConfig
+{
+    [Description("none, machineName (this computer), archiveName (regex on the archive's file name), archiveFile (regex on a file inside an archive).")]
+    public TerminalSource Source { get; set; } = TerminalSource.None;
+
+    [Description("archiveName and archiveFile: the regex. The terminal is its group 'terminal', or group 1.")]
+    public string? Pattern { get; set; }
+
+    [Description("archiveFile: the file inside the archive. With '/' it is a path glob below the root; without, a file name glob matched in every folder.")]
+    public string? File { get; set; }
+
+    [Description("archiveFile: the archive that holds the file, when it is not the log archive itself.")]
+    public TerminalArchiveConfig? Archive { get; set; }
+
+    [Description("archiveFile: the holding archive's kind. Null uses extract.kind with its nested settings.")]
+    public ArchiveKind? Kind { get; set; }
+
+    public TerminalFileEncoding Encoding { get; set; } = TerminalFileEncoding.Auto;
+
+    [Description("archiveFile: files larger than this count as missing.")]
+    public int MaxFileKb { get; set; } = 1024;
+
+    public TerminalMissingConfig OnMissing { get; set; } = new();
+}
+
+public sealed record TerminalArchiveConfig
+{
+    [Description("A regex on the log archive's file name. Its named groups fill the {placeholders} of name.")]
+    public string Match { get; set; } = "";
+
+    [Description("The holding archive's file name, in the log archive's folder, for example \"{set}_CONFIG FOLDER.cab\".")]
+    public string Name { get; set; } = "";
+}
+
+public sealed record TerminalMissingConfig
+{
+    public TerminalMissingAction Action { get; set; } = TerminalMissingAction.Fail;
+
+    [Description("The terminal reported with action 'value'.")]
+    public string? Value { get; set; }
+}
+
+public sealed record SummaryConfig
+{
+    [Description("The group columns: terminal, archive, file, day, or attrs.<key> for a parsed attribute.")]
+    public IReadOnlyList<string> GroupBy { get; set; } = ["terminal"];
+
+    [Description("fbmdr reporters for the summary rows, in fbmdr's own schema. Empty: the summary is only in the run result.")]
+    public JsonArray Reporters { get; set; } = [];
 }
 
 public sealed record WorkflowAuditConfig

@@ -3,6 +3,7 @@
 {
   "$schema": "../docs/schema/fbmcp.schema.json",
   "schemaVersion": 1,
+  "instanceId": "example-01",       // unique per instance; reported on every row
   "runtime": {
     "maxConcurrentRuns": 1,
     "workDir": "./work",
@@ -10,5 +11,8 @@
   },
   "workflowsDir": "./workflows",
   "audit": { "dir": "./audit", "hmacKey": "${env:FBMCP_AUDIT_KEY}" },
-  "remote": { "enabled": false }
+  "remote": { "enabled": false },
+  "backup": { "dir": "./backup", "mode": "copy" },
+  // Scheduled cycles: set inputDir and intervalSec, then run `fbmcp serve`.
+  "cycle": { "inputDir": null, "patterns": ["*.cab", "*.zip"], "intervalSec": 0 }
 }

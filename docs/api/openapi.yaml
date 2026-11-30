@@ -80,6 +80,12 @@ paths:
     post:
       summary: Announce an agent when `fbmcp serve` starts.
       operationId: registerAgent
+      description: |
+        The agent id is the instance's `instanceId`, unique per fbmcp-w instance (docs/plan.md, 10.1). Each process
+        sends a new random `sessionId`. When another session of the same agent id is still active (it registered,
+        polled or renewed a lease within its last lease time), the API answers 409: two instances share one id.
+        The agent then records `agent.duplicate` and stops. A restart of the same instance after its session went
+        quiet registers normally.
       requestBody:
         required: true
         content:
@@ -87,6 +93,7 @@ paths:
             schema: { $ref: '#/components/schemas/AgentRegistration' }
       responses:
         '204': { description: Registered. }
+        '409': { description: Another instance is active with this agent id. }
 
   /agents/{agentId}/work:
     parameters:
@@ -155,6 +162,11 @@ paths:
         Events come in order, in batches. The last batch of a run has a `run.result` event whose data is the full
         RunResult (the same as run.json in the agent's work folder). Batches may be sent again after a failure;
         `seq` makes them idempotent.
+
+        Besides the run's status and stats, a RunResult carries (docs/plan.md, 10): `instanceId`, `cycleId` (empty
+        outside a cycle), `backupDir`, each archive's `terminal`, `terminals` (per archive: terminal, source,
+        holding archive and file, error) and `summary` (one entry per group: `group` columns, `matched`,
+        `firstTs`, `lastTs` in epoch nanoseconds), plus `summaryReport` when the workflow has summary reporters.
       requestBody:
         required: true
         content:
@@ -216,7 +228,8 @@ components:
       type: object
       required: [agentId]
       properties:
-        agentId: { type: string }
+        agentId: { type: string, description: 'The instanceId: 1-128 letters, digits, ".", "_", "-".' }
+        sessionId: { type: string, description: Random per agent process; tells a restart from a second instance with the same id. }
         host: { type: string }
         fbmcpVersion: { type: string }
         native:
@@ -278,7 +291,7 @@ components:
             required: [seq, type, time, data]
             properties:
               seq: { type: integer, description: Per run, from 1. }
-              type: { type: string, description: 'run.started, archive.checked, stage.started, stage.finished, file.finished, run.finished, run.result, ...' }
+              type: { type: string, description: 'run.started, archive.checked, terminal.resolved, stage.started, stage.finished, file.finished, run.finished, run.result, ...' }
               time: { type: string, format: date-time }
               data: { type: object }
     AuditBatch:

@@ -33,12 +33,14 @@ internal sealed class Extraction
     private readonly Action<FileResult> _onFile;
     private readonly CancellationToken _ct;
     private readonly string _runDir;
+    private readonly Func<string, string> _terminalOf;
     private long _nextSourceId;
 
     public Extraction(
         WorkflowConfig workflow, FbmeContext fbme, FbmeCancelToken cancel, FbmpSession session,
-        ReportSink sink, Action<FileResult> onFile, string runDir, CancellationToken ct)
+        ReportSink sink, Action<FileResult> onFile, string runDir, CancellationToken ct, Func<string, string>? terminalOf = null)
     {
+        _terminalOf = terminalOf ?? (_ => "");
         _workflow = workflow;
         _fbme = fbme;
         _cancel = cancel;
@@ -251,7 +253,7 @@ internal sealed class Extraction
         IReadOnlyList<FbmpInputStats> inputs = results.Inputs;
         FbmpInputStats? input = inputs.Count > 0 ? inputs[0] : null;
         FbmpStatus status = results.Status != FbmpStatus.Ok ? results.Status : input?.Status ?? FbmpStatus.Ok;
-        bool written = status == FbmpStatus.Ok && _sink.Write(results, FileKey.Of(f).Source);
+        bool written = status == FbmpStatus.Ok && _sink.Write(results, FileKey.Of(f).Source with { Terminal = _terminalOf(f.SourceFile) });
         _onFile(new FileResult
         {
             Archive = f.SourceFile,

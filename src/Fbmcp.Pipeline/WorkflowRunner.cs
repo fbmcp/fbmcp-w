@@ -37,12 +37,27 @@ public static class WorkflowRunner
         var files = new List<FileResult>();
         var warnings = new List<string>();
         var archives = new List<ArchiveResult>();
+        var terminals = new List<TerminalResult>();
+        IReadOnlyList<SummaryRow> summary = [];
         ReportResult? report = null;
+        ReportResult? summaryReport = null;
+        var row = new RowContext
+        {
+            Instance = request.InstanceId,
+            CycleId = request.CycleId,
+            BackupDir = request.BackupDir,
+            Workflow = workflow.Id,
+            Revision = request.Revision,
+            ConfigHash = request.Workflow.Hash ?? "",
+            RunId = runId,
+        };
         string? error = null;
         DateTimeOffset started = DateTimeOffset.UtcNow;
 
         events.Emit(RunEventTypes.RunStarted, new JsonObject
         {
+            ["instanceId"] = request.InstanceId,
+            ["cycleId"] = request.CycleId.Length > 0 ? request.CycleId : null,
             ["workflowId"] = workflow.Id,
             ["revision"] = request.Revision,
             ["configHash"] = request.Workflow.Hash,
@@ -93,9 +108,29 @@ public static class WorkflowRunner
                 using var session = new FbmpSession(fbmp, workflow.Parse.Parser, workflow.Parse.Settings, filter,
                     NativeMapping.ToFbmpSessionOptions(workflow.Parse.Options));
 
+                // Each archive's terminal first: an archive without one may be left out (terminal.onMissing).
+                var resolver = new TerminalResolver(workflow, fbme, cancel, request.AllowedInputRoots);
+                var terminalOf = new Dictionary<string, string?>(StringComparer.Ordinal);
+                foreach (string path in paths)
+                {
+                    TerminalResult t = resolver.Resolve(path);
+                    terminals.Add(t);
+                    terminalOf[path] = t.Terminal;
+                    events.Emit(RunEventTypes.TerminalResolved, (JsonObject)JsonSerializer.SerializeToNode(t, PipelineJsonContext.Default.TerminalResult)!);
+                    if (t.Error is not null)
+                    {
+                        warnings.Add($"{path}: terminal: {t.Error}{(t.Terminal is null ? "; the archive is left out" : $"; reported as '{t.Terminal}'")}");
+                    }
+                }
+                var toRead = paths.Where(p => terminalOf[p] is not null).ToList();
+
                 string fbmdrConfig = NativeMapping.ToFbmdrConfig(workflow.Report, request.Workflow.ResolvePath);
+                string? summaryConfig = ReportColumns.SummaryFbmdrConfig(workflow, request.Workflow.ResolvePath);
                 CreateOutputFolders(fbmdrConfig);
-                using var sink = new ReportSink(fbmdrConfig, workflow.Bridge);
+                if (summaryConfig is not null) CreateOutputFolders(summaryConfig);
+                using OutputLocks locks = OutputLocks.Acquire([fbmdrConfig, summaryConfig]);
+                var aggregator = new SummaryAggregator(workflow.Summary.GroupBy);
+                using var sink = new ReportSink(fbmdrConfig, workflow.Bridge, row, aggregator);
                 using CancellationTokenRegistration onCancel = cancellationToken.Register(() =>
                 {
                     cancel.Cancel();
@@ -103,8 +138,9 @@ public static class WorkflowRunner
                 });
 
                 events.Emit(RunEventTypes.StageStarted, new JsonObject { ["stage"] = "extract" });
-                var extraction = new Extraction(workflow, fbme, cancel, session, sink, OnFile, runDir, cancellationToken);
-                IReadOnlyList<FbmeFileRecord> archiveRecords = extraction.Run(paths);
+                var extraction = new Extraction(workflow, fbme, cancel, session, sink, OnFile, runDir, cancellationToken,
+                    archive => terminalOf.TryGetValue(archive, out string? t) ? t ?? "" : "");
+                IReadOnlyList<FbmeFileRecord> archiveRecords = toRead.Count > 0 ? extraction.Run(toRead) : [];
                 events.Emit(RunEventTypes.StageFinished, new JsonObject { ["stage"] = "extract" });
 
                 ReportStats stats = sink.Complete();
@@ -121,9 +157,38 @@ public static class WorkflowRunner
                     Path = p,
                     Sha256 = hashes[p],
                     Size = new FileInfo(p).Length,
-                    Status = archiveRecords.FirstOrDefault(a => a.SourceFile == p)?.Status.ToString() ?? "Ok",
+                    Status = terminalOf[p] is null ? "TerminalNotFound"
+                        : archiveRecords.FirstOrDefault(a => a.SourceFile == p)?.Status.ToString() ?? "Ok",
                     Files = files.Count(f => f.Archive == p),
+                    Terminal = terminalOf[p],
                 }));
+
+                // Groups without matches are listed too, so "nothing found" differs from "not checked".
+                bool perFile = workflow.Summary.GroupBy.Contains("file");
+                foreach (string p in toRead)
+                {
+                    if (!perFile)
+                    {
+                        aggregator.Seed(terminalOf[p]!, p, "");
+                        continue;
+                    }
+                    lock (files)
+                    {
+                        foreach (FileResult f in files.Where(f => f.Archive == p && f.Ok))
+                        {
+                            aggregator.Seed(terminalOf[p]!, p, f.Path);
+                        }
+                    }
+                }
+                summary = aggregator.Rows();
+                if (summaryConfig is not null)
+                {
+                    summaryReport = ToReportResult(SummaryReport.Write(summaryConfig, row, summary));
+                }
+                if (toRead.Count == 0)
+                {
+                    error = "no archive has a terminal, and terminal.onMissing is fail";
+                }
             }
             finally
             {
@@ -173,6 +238,9 @@ public static class WorkflowRunner
         var result = new RunResult
         {
             RunId = runId,
+            InstanceId = request.InstanceId,
+            CycleId = request.CycleId,
+            BackupDir = request.BackupDir,
             WorkflowId = workflow.Id,
             Revision = request.Revision,
             ConfigHash = request.Workflow.Hash ?? "",
@@ -183,6 +251,9 @@ public static class WorkflowRunner
             Archives = archives,
             Files = fileList,
             Report = report,
+            Terminals = terminals,
+            Summary = summary,
+            SummaryReport = summaryReport,
             Error = error ?? (status == RunStatus.Failed ? "every file failed" : null),
             Warnings = warnings,
         };

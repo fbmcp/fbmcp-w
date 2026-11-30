@@ -42,7 +42,20 @@ public sealed class BridgeTests : IDisposable
         Assert.False(line.GetProperty("source").TryGetProperty("inner", out _));
         Assert.Equal("WARN", line.GetProperty("attrs").GetProperty("level").GetString());
         Assert.Equal("timeout", line.GetProperty("attrs").GetProperty("msg").GetString());
-        Assert.False(line.TryGetProperty("raw", out _));
+        Assert.Equal("2026-11-29T10:00:01Z [WARN] io db: timeout", line.GetProperty("raw").GetString());
+        Assert.Equal("2026-11-29", line.GetProperty("date").GetString());
+        Assert.Equal("10:00:01.000", line.GetProperty("time").GetString());
+        Assert.Equal("", line.GetProperty("source").GetProperty("terminal").GetString());
+
+        JsonElement run = line.GetProperty("run");
+        Assert.Equal("wf", run.GetProperty("workflow").GetString());
+        Assert.Equal(JsonValueKind.Null, run.GetProperty("revision").ValueKind);
+        Assert.Equal(64, run.GetProperty("config_hash").GetString()!.Length);
+        Assert.Equal(26, run.GetProperty("id").GetString()!.Length);
+        foreach (string key in new[] { "instance", "cycle_id", "backup_dir" })
+        {
+            Assert.Equal(JsonValueKind.String, run.GetProperty(key).ValueKind);
+        }
     }
 
     [Fact]
@@ -51,11 +64,16 @@ public sealed class BridgeTests : IDisposable
         JsonElement line = Lines("no time here\n")[0];
         Assert.Equal(JsonValueKind.Null, line.GetProperty("ts").ValueKind);
         Assert.False(line.GetProperty("has_time").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, line.GetProperty("date").ValueKind);
+        Assert.Equal(JsonValueKind.Null, line.GetProperty("time").ValueKind);
     }
 
-    [Fact]
-    public void Include_raw_adds_the_record_as_written() =>
-        Assert.Equal("hello \"world\"", Lines("hello \"world\"\n", """{ "includeRaw": true }""")[0].GetProperty("raw").GetString());
+    [Theory]
+    [InlineData("")]
+    [InlineData("""{ "includeRaw": true }""")]
+    [InlineData("""{ "includeRaw": false }""")]
+    public void Raw_is_always_written_whatever_include_raw_says(string bridge) =>
+        Assert.Equal("hello \"world\"", Lines("hello \"world\"\n", bridge)[0].GetProperty("raw").GetString());
 
     [Theory]
     [InlineData("first", "\"1\"")]

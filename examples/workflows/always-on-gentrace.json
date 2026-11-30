@@ -1,0 +1,71 @@
+// GenTrace.xml from "ALWAYS ON LOGS" CABs.
+//
+// Each ALWAYS ON CAB holds one inner CAB, and GenTrace.xml sits deep inside it
+// (RawData/Session001/GenTrace.xml). The file is UTF-16LE without a BOM, and
+// a trace record looks like:
+//   <Z><Q>time</Q><R>component</R><O>module</O><T>level</T> ...details... <J>pid</J><K>tid</K><L>n</L></Z>
+// The details change from record to record (<F>, <Y>, <E>, <P> ...), and some
+// messages run over several lines. The pattern parser matches the first line
+// only, so the pattern stops after <T>: "detail" is the rest of the first line,
+// and "continuation" holds the following lines of a multi-line record.
+// Header lines (<HEADER> ...) do not match and are dropped.
+//
+// Every row also gets the standard columns (instance, cycle_id, backup_dir, workflow,
+// workflow_revision, config_hash, run_id, terminal, archive, file, line, raw).
+//
+// A workflow does not pick its archives; the run does. Pass only the ALWAYS ON CABs:
+//   args=(); for f in /path/to/cabs/*"ALWAYS ON"*.cab; do args+=(-a "$f"); done
+//   fbmcp run -w always-on-gentrace "${args[@]}"
+{
+  "$schema": "../../docs/schema/workflow.schema.json",
+  "schemaVersion": 1,
+  "id": "always-on-gentrace",
+  "description": "Trace records from GenTrace.xml inside ALWAYS ON LOGS CABs",
+
+  "extract": {
+    "kind": "cabWithCab",
+    // The inner archive is named *.CAB (upper case), so detect it by content.
+    "nested": { "innerDetect": "magic" },
+    "match": { "globs": ["GenTrace.xml"], "recursive": true, "caseSensitive": false },
+    "strategy": "auto"
+  },
+
+  "parse": {
+    "parser": "pattern",
+    "settings": {
+      "pattern": "<Z><Q>%{ts:iso8601}</Q><R>%{component}</R><O>%{module}</O><T>%{level}</T>%{detail}"
+    },
+    // No BOM in the file, so name the encoding instead of relying on detection.
+    "options": { "encoding": "utf16le" }
+  },
+
+  "report": {
+    "runtime": { "on_row_error": "skip" },
+    "input": {
+      "fields": [
+        { "name": "ts",           "type": "timestamp", "format": "epoch_ns" },
+        { "name": "component",    "path": "$.attrs.component" },
+        { "name": "module",       "path": "$.attrs.module" },
+        { "name": "level",        "path": "$.attrs.level" },
+        { "name": "detail",       "path": "$.attrs.detail" },
+        { "name": "continuation", "path": "$.attrs.stacktrace" }
+      ]
+    },
+    "reporters": [ { "type": "sqlite", "path": "out/always-on-gentrace.db", "mode": "append" } ]
+  },
+
+  // The terminal is in the archive name: ArchMan_0890_250105030357_ALWAYS ON LOGS.cab -> 0890.
+  "terminal": {
+    "source": "archiveName",
+    "pattern": "^ArchMan_(?<terminal>\\d+)_",
+    "onMissing": { "action": "fail" }
+  },
+
+  // Matched rows per terminal and level, in their own table.
+  "summary": {
+    "groupBy": ["terminal", "attrs.level"],
+    "reporters": [ { "type": "sqlite", "path": "out/always-on-gentrace.db", "table": "summary", "mode": "append" } ]
+  },
+
+  "bridge": { "duplicateAttributes": "first" }
+}

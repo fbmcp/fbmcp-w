@@ -78,6 +78,26 @@ public static class NativeValidator
         {
             issues.Add(ConfigIssue.Error(src, "report", ex.Message));
         }
+
+        if (ReportColumns.SummaryFbmdrConfig(w, loaded.ResolvePath) is { } summary)
+        {
+            try
+            {
+                using var fbmdr = Fbmdr.FbmdrContext.FromConfig(summary);
+                var known = fbmdr.ReporterTypes.ToHashSet(StringComparer.Ordinal);
+                for (int i = 0; i < w.Summary.Reporters.Count; i++)
+                {
+                    string? type = w.Summary.Reporters[i]?["type"]?.ToString();
+                    if (type is not null && !known.Contains(type))
+                        issues.Add(ConfigIssue.Error(src, $"summary.reporters[{i}].type",
+                            $"fbmdr has no reporter '{type}' (known: {string.Join(", ", known.Order(StringComparer.Ordinal))})"));
+                }
+            }
+            catch (Fbmdr.FbmdrException ex)
+            {
+                issues.Add(ConfigIssue.Error(src, "summary", ex.Message));
+            }
+        }
         return issues;
     }
 

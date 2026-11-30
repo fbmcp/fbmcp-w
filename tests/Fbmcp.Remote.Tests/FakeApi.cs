@@ -39,6 +39,9 @@ internal sealed partial class FakeApi : HttpMessageHandler
 
     public List<(string Method, string Path, HttpRequestMessage Request)> Requests { get; } = [];
     public List<AgentRegistration> Registrations { get; } = [];
+
+    /// <summary>The live session of each agent id. A test ends one (the agent went quiet) by removing it.</summary>
+    public Dictionary<string, string> ActiveSessions { get; } = new(StringComparer.Ordinal);
     public Dictionary<string, List<RemoteRunEvent>> Events { get; } = new(StringComparer.Ordinal);
     public SortedDictionary<long, JsonObject> Audit { get; } = [];
 
@@ -180,7 +183,14 @@ internal sealed partial class FakeApi : HttpMessageHandler
         }
         if ((m = RegisterPath().Match(path)).Success)
         {
-            Registrations.Add(JsonSerializer.Deserialize(body!, RemoteJsonContext.Default.AgentRegistration)!);
+            var registration = JsonSerializer.Deserialize(body!, RemoteJsonContext.Default.AgentRegistration)!;
+            // A second active session of one agent id is a second instance with the same id (openapi.yaml).
+            if (ActiveSessions.TryGetValue(registration.AgentId, out string? session) && session != registration.SessionId)
+            {
+                return new HttpResponseMessage(HttpStatusCode.Conflict);
+            }
+            ActiveSessions[registration.AgentId] = registration.SessionId ?? "";
+            Registrations.Add(registration);
             return new HttpResponseMessage(HttpStatusCode.NoContent);
         }
         if ((m = WorkPath().Match(path)).Success)

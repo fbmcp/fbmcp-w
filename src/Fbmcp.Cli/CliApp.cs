@@ -80,6 +80,7 @@ public static class CliApp
             Root.Options.Add(_config);
             Root.Subcommands.Add(Version());
             Root.Subcommands.Add(RunCommand());
+            Root.Subcommands.Add(CycleCommand());
             Root.Subcommands.Add(Validate());
             Root.Subcommands.Add(ConfigCommand());
             Root.Subcommands.Add(WorkflowCommand());
@@ -164,8 +165,10 @@ public static class CliApp
                 Archives = archiveArgs,
                 Revision = revision.Revision,
                 WorkDir = instance.ResolvePath(inst.Runtime.WorkDir),
-                AllowedInputRoots = inst.Runtime.AllowedInputRoots.Select(instance.ResolvePath).ToList(),
+                AllowedInputRoots = CycleService.AllowedRoots(instance),
                 Observer = observer,
+                InstanceId = inst.InstanceId!,
+                BackupDir = instance.ResolvePath(inst.Backup.Dir),
             };
             RunResult result = await Task.Run(() => WorkflowRunner.Run(request, ct), CancellationToken.None).ConfigureAwait(false);
 
@@ -192,9 +195,17 @@ public static class CliApp
             _out.WriteLine($"run {r.RunId}: {StatusName(r.Status)}");
             _out.WriteLine($"  workflow {r.WorkflowId} r{r.Revision} ({Short(r.ConfigHash)})");
             _out.WriteLine($"  {r.Archives.Count} archive(s), {r.Files.Count} file(s), {failed} failed");
+            foreach (ArchiveResult a in r.Archives)
+            {
+                _out.WriteLine($"  terminal {(a.Terminal is null ? "(not found)" : a.Terminal.Length == 0 ? "(none)" : a.Terminal)}: {Path.GetFileName(a.Path)}");
+            }
             if (r.Report is { } rep)
             {
                 _out.WriteLine($"  {rep.RowsOut} row(s) reported, {rep.RowsRejected} rejected");
+            }
+            if (r.Summary.Count > 0)
+            {
+                _out.WriteLine($"  summary: {r.Summary.Count} group(s){(r.SummaryReport is { } s ? $", {s.RowsOut} row(s) reported" : "")}");
             }
             foreach (FileResult f in r.Files.Where(f => !f.Ok))
             {
@@ -210,6 +221,88 @@ public static class CliApp
             }
             _out.WriteLine($"  details: {Path.Combine(r.RunDirectory, WorkflowRunner.RunFileName)}");
         }
+
+        private Command CycleCommand()
+        {
+            var archives = new Option<string[]>("--archive", "-a")
+            {
+                Description = "An archive to process. Repeat for more. Without it, the archives in cycle.inputDir are taken.",
+            };
+            var json = new Option<bool>("--json") { Description = "Print the cycle result as JSON." };
+            var cmd = new Command("cycle", "Run every workflow on the archives, then copy or move them to the backup folder.");
+            cmd.Options.Add(archives);
+            cmd.Options.Add(json);
+            cmd.SetAction(async (pr, ct) =>
+            {
+                LoadedConfig<InstanceConfig>? instance = LoadInstance(pr, []);
+                if (instance?.Resolved is not { } inst) return ExitCodes.InvalidConfig;
+                if (RequireTrail(instance) is not { } trail) return ExitCodes.InvalidConfig;
+                if (!InitNative(instance)) return ExitCodes.Failed;
+                string[] given = pr.GetValue(archives) ?? [];
+                if (given.Length == 0 && string.IsNullOrEmpty(inst.Cycle.InputDir))
+                {
+                    _err.WriteLine("error: pass --archive, or set cycle.inputDir in the instance config");
+                    return ExitCodes.InvalidConfig;
+                }
+                var started = new JsonObject
+                {
+                    ["archives"] = new JsonArray(given.Select(a => (JsonNode?)Path.GetFullPath(a)).ToArray()),
+                    ["inputDir"] = given.Length == 0 ? instance.ResolvePath(inst.Cycle.InputDir!) : null,
+                };
+                return await AuditedAsync(trail, "cycle", started, async () =>
+                {
+                    var store = new WorkflowStore(instance.ResolvePath(inst.WorkflowsDir));
+                    AuditRevisions(store, trail);
+                    CyclePlan plan = CycleService.Prepare(store, Options([]), trail, Environment.UserName, wf => NativeValidator.ValidateWorkflow(wf));
+                    if (plan.HasErrors) return Report([.. plan.Issues]);
+                    IReadOnlyList<string> list = given.Length > 0 ? given : CycleService.ScanInput(instance);
+                    if (list.Count == 0)
+                    {
+                        _out.WriteLine("no archives to process");
+                        return ExitCodes.Ok;
+                    }
+                    using var observer = new AuditObserver(trail);
+                    CycleRequest request = CycleService.Request(instance, plan, list, fromInputDir: given.Length == 0, observer);
+                    CycleResult result = await Task.Run(() => CycleRunner.Run(request, cancellationToken: ct), CancellationToken.None).ConfigureAwait(false);
+                    if (pr.GetValue(json))
+                    {
+                        await _out.WriteLineAsync(JsonSerializer.Serialize(result, CycleJsonContext.Default.CycleResult)).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        PrintCycle(result);
+                    }
+                    return Exit(result.Status);
+                }).ConfigureAwait(false);
+            });
+            return cmd;
+        }
+
+        private void PrintCycle(CycleResult c)
+        {
+            _out.WriteLine($"cycle {c.CycleId} on {c.InstanceId}: {StatusName(c.Status)}");
+            _out.WriteLine($"  {c.Archives.Count} archive(s), {c.Runs.Count} workflow run(s)");
+            foreach (CycleRunSummary r in c.Runs)
+            {
+                _out.WriteLine($"  {r.WorkflowId} r{r.Revision}: {StatusName(r.Status)}, {r.RowsOut} row(s) (run {r.RunId})");
+                if (r.Error is not null) _err.WriteLine($"  error: {r.WorkflowId}: {r.Error}");
+            }
+            foreach (BackupResult b in c.Backups)
+            {
+                if (b.Destination is null) _err.WriteLine($"  not backed up: {b.Archive}: {b.Error}");
+                else _out.WriteLine($"  {b.Status}{(b.AnalysisFailed ? " (failed)" : "")}: {Path.GetFileName(b.Archive)} -> {b.Destination}");
+            }
+            if (c.Error is not null) _err.WriteLine($"  error: {c.Error}");
+            _out.WriteLine($"  details: {Path.Combine(c.CycleDirectory, CycleRunner.CycleFileName)}");
+        }
+
+        private static int Exit(RunStatus s) => s switch
+        {
+            RunStatus.Succeeded => ExitCodes.Ok,
+            RunStatus.PartiallySucceeded => ExitCodes.PartialSuccess,
+            RunStatus.Cancelled => ExitCodes.Cancelled,
+            _ => ExitCodes.Failed,
+        };
 
         private static string StatusName(RunStatus s) => s switch
         {
@@ -395,7 +488,7 @@ public static class CliApp
             }
             if (RequireTrail(instance) is not { } trail) return null;
             var api = new HttpRemoteApi(new Uri(inst.Remote.BaseUrl!), inst.Remote.Auth, _remoteHandler);
-            string agentId = inst.InstanceId ?? Environment.MachineName;
+            string agentId = inst.InstanceId!;
             var store = new WorkflowStore(instance.ResolvePath(inst.WorkflowsDir));
             AuditRevisions(store, trail);
             bool native = InitNative(instance, []);
@@ -439,9 +532,15 @@ public static class CliApp
 
         private Command ServeCommand()
         {
-            var cmd = new Command("serve", "Run as a service: take work from the remote API until stopped (Ctrl+C).");
+            var cmd = new Command("serve", "Run as a service until stopped (Ctrl+C): take work from the remote API, and start cycles every cycle.intervalSec.");
             cmd.SetAction(async (pr, ct) =>
             {
+                LoadedConfig<InstanceConfig>? instance = LoadInstance(pr, []);
+                if (instance?.Resolved is not { } inst) return ExitCodes.InvalidConfig;
+                if (!inst.Remote.Enabled)
+                {
+                    return await ServeCyclesAsync(instance, inst, ct).ConfigureAwait(false);
+                }
                 if (OpenRemote(pr) is not { } remote) return ExitCodes.InvalidConfig;
                 using (remote.Api)
                 {
@@ -456,17 +555,47 @@ public static class CliApp
                         Versions = NativeLibraries.GetVersions(),
                         Options = _agentOptions ?? new AgentOptions(),
                         Log = _err,
+                        Cycles = CycleScheduler.Enabled(remote.Resolved)
+                            ? new CycleScheduler(remote.Instance, _env, remote.Trail, wf => NativeValidator.ValidateWorkflow(wf), _err)
+                            : null,
                     };
                     using var agent = new AgentService(context);
                     return await AuditedAsync(remote.Trail, "serve", new JsonObject { ["agentId"] = agent.AgentId }, async () =>
                     {
                         _err.WriteLine($"serving as {agent.AgentId}; Ctrl+C stops");
-                        await agent.RunAsync(ct).ConfigureAwait(false);
+                        try
+                        {
+                            await agent.RunAsync(ct).ConfigureAwait(false);
+                        }
+                        catch (DuplicateAgentException ex)
+                        {
+                            _err.WriteLine($"error: {ex.Message}");
+                            return ExitCodes.Failed;
+                        }
                         return ExitCodes.Ok;
                     }).ConfigureAwait(false);
                 }
             });
             return cmd;
+        }
+
+        /// <summary>serve without the remote API: only scheduled cycles.</summary>
+        private async Task<int> ServeCyclesAsync(LoadedConfig<InstanceConfig> instance, InstanceConfig inst, CancellationToken ct)
+        {
+            if (!CycleScheduler.Enabled(inst))
+            {
+                _err.WriteLine($"error: {instance.Source}: nothing to serve: remote.enabled is false and cycle.intervalSec / cycle.inputDir are not set");
+                return ExitCodes.InvalidConfig;
+            }
+            if (RequireTrail(instance) is not { } trail) return ExitCodes.InvalidConfig;
+            if (!InitNative(instance)) return ExitCodes.Failed;
+            var scheduler = new CycleScheduler(instance, _env, trail, wf => NativeValidator.ValidateWorkflow(wf), _err);
+            return await AuditedAsync(trail, "serve", new JsonObject { ["agentId"] = inst.InstanceId, ["cycleIntervalSec"] = inst.Cycle.IntervalSec }, async () =>
+            {
+                _err.WriteLine($"serving cycles as {inst.InstanceId} every {inst.Cycle.IntervalSec} s; Ctrl+C stops");
+                await scheduler.RunAsync(null, ct).ConfigureAwait(false);
+                return ExitCodes.Ok;
+            }).ConfigureAwait(false);
         }
 
         private Command WorkflowCommand()
@@ -632,7 +761,19 @@ public static class CliApp
         {
             var errors = instance.Issues.Concat(ConfigValidator.ValidateInstance(instance))
                 .Where(i => i.Severity == IssueSeverity.Error).ToList();
+            if (errors.Count == 0)
+            {
+                foreach (string problem in InstanceFolders.Claim(instance))
+                {
+                    errors.Add(ConfigIssue.Error(instance.Source, "instanceId", problem));
+                }
+            }
             AuditTrail? trail = errors.Count == 0 ? OpenTrail(instance) : null;
+            if (trail is null && errors.Count > 0)
+            {
+                Report(errors);
+                return null;
+            }
             if (trail is null)
             {
                 if (errors.Count == 0)

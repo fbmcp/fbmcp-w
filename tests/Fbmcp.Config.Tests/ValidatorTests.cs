@@ -19,8 +19,18 @@ public sealed class ValidatorTests : IDisposable
         return [.. wf.Issues, .. ConfigValidator.ValidateWorkflow(wf)];
     }
 
+    /// <summary>Validates an instance config; an "instanceId" is added when the JSON has none.</summary>
     private List<ConfigIssue> Instance(string json, params (string, string)[] env)
     {
+        if (!json.Contains("\"instanceId\"", StringComparison.Ordinal))
+        {
+            int brace = json.IndexOf('{', StringComparison.Ordinal);
+            json = json[..(brace + 1)] + " \"instanceId\": \"test-1\", " + json[(brace + 1)..].TrimStart() switch
+            {
+                "}" => "\"schemaVersion\": 1 }",
+                var rest => rest,
+            };
+        }
         string file = _files.Write("fbmcp.json", json);
         var loaded = ConfigLoader.LoadInstance(file, new() { Environment = env.ToDictionary(e => e.Item1, e => e.Item2) });
         return [.. loaded.Issues, .. ConfigValidator.ValidateInstance(loaded)];
@@ -30,8 +40,9 @@ public sealed class ValidatorTests : IDisposable
         Assert.Contains(issues, i => i.Severity == IssueSeverity.Error && i.Path == path
                                      && (text is null || i.Message.Contains(text, StringComparison.Ordinal)));
 
-    private static void HasWarning(IEnumerable<ConfigIssue> issues, string path) =>
-        Assert.Contains(issues, i => i.Severity == IssueSeverity.Warning && i.Path == path);
+    private static void HasWarning(IEnumerable<ConfigIssue> issues, string path, string? text = null) =>
+        Assert.Contains(issues, i => i.Severity == IssueSeverity.Warning && i.Path == path
+                                     && (text is null || i.Message.Contains(text, StringComparison.Ordinal)));
 
     [Fact]
     public void The_example_configs_are_valid()
@@ -131,14 +142,92 @@ public sealed class ValidatorTests : IDisposable
     public void Report_fields_outside_the_bridge_record_are_warnings()
     {
         var issues = Workflow("""
-            { "id": "wf", "report": { "input": { "fields": [ { "name": "level" }, { "name": "r", "path": "$.raw" }, { "name": "ts" } ] },
+            { "id": "wf", "report": { "input": { "fields": [ { "name": "level" }, { "name": "r", "path": "$.raw" }, { "name": "ts" }, { "name": "archive", "path": "$.source.archive" } ] },
               "reporters": [ { "type": "null" } ] } }
             """);
 
         HasWarning(issues, "report.input.fields[0]");
-        HasWarning(issues, "report.input.fields[1]");
+        Assert.DoesNotContain(issues, i => i.Path == "report.input.fields[1]"); // raw is always written now
         Assert.DoesNotContain(issues, i => i.Path == "report.input.fields[2]");
+        HasWarning(issues, "report.input.fields[3]", "standard column");
     }
+
+    [Fact]
+    public void The_instance_needs_a_valid_instance_id()
+    {
+        HasError(Instance("""{ "instanceId": "", "audit": { "allowUnsigned": true } }"""), "instanceId", "required");
+        HasError(Instance("""{ "instanceId": "has space", "audit": { "allowUnsigned": true } }"""), "instanceId");
+        HasError(Instance("""{ "instanceId": "a/b", "audit": { "allowUnsigned": true } }"""), "instanceId");
+        Assert.DoesNotContain(Instance("""{ "instanceId": "lab-mac_01.a", "audit": { "allowUnsigned": true } }"""),
+            i => i.Severity == IssueSeverity.Error);
+    }
+
+    [Fact]
+    public void A_missing_instance_id_is_an_error()
+    {
+        string file = _files.Write("fbmcp.json", """{ "audit": { "allowUnsigned": true } }""");
+        var loaded = ConfigLoader.LoadInstance(file, new());
+        HasError(ConfigValidator.ValidateInstance(loaded), "instanceId", "required");
+    }
+
+    [Fact]
+    public void Cycle_settings_are_checked()
+    {
+        var issues = Instance("""
+            { "audit": { "allowUnsigned": true }, "backup": { "dir": "" },
+              "cycle": { "patterns": [ "a/*.cab" ], "settleSec": -1, "intervalSec": 5 } }
+            """);
+        HasError(issues, "backup.dir");
+        HasError(issues, "cycle.patterns[0]");
+        HasError(issues, "cycle.settleSec");
+        HasError(issues, "cycle.intervalSec");
+
+        HasError(Instance("""{ "audit": { "allowUnsigned": true }, "cycle": { "intervalSec": 60 } }"""), "cycle.inputDir");
+        HasWarning(Instance("""{ "audit": { "allowUnsigned": true }, "cycle": { "inputDir": "./nowhere" } }"""), "cycle.inputDir");
+    }
+
+    [Fact]
+    public void Terminal_settings_are_checked()
+    {
+        HasError(Workflow(WithSection("terminal", """{ "source": "archiveName" }""")), "terminal.pattern", "required");
+        HasError(Workflow(WithSection("terminal", """{ "source": "archiveName", "pattern": "(" }""")), "terminal.pattern", "not a valid regex");
+        HasError(Workflow(WithSection("terminal", """{ "source": "archiveName", "pattern": "^ArchMan_\\d+" }""")), "terminal.pattern", "group");
+        Assert.DoesNotContain(Workflow(WithSection("terminal", """{ "source": "archiveName", "pattern": "^ArchMan_(?<terminal>\\d+)_" }""")),
+            i => i.Path.StartsWith("terminal", StringComparison.Ordinal));
+
+        var file = Workflow(WithSection("terminal", """{ "source": "archiveFile", "pattern": "(\\w+)", "maxFileKb": 0, "archive": { "match": "", "name": "a/b.cab" } }"""));
+        HasError(file, "terminal.file");
+        HasError(file, "terminal.maxFileKb");
+        HasError(file, "terminal.archive.match");
+        HasError(file, "terminal.archive.name");
+
+        HasError(Workflow(WithSection("terminal", """
+            { "source": "archiveFile", "pattern": "(\\w+)", "file": "t.ini", "archive": { "match": "^(?<set>A_\\d+)_", "name": "{other}.cab" } }
+            """)), "terminal.archive.name", "{other}");
+        Assert.DoesNotContain(Workflow(WithSection("terminal", """
+            { "source": "archiveFile", "pattern": "(\\w+)", "file": "t.ini", "archive": { "match": "^(?<set>A_\\d+)_", "name": "{set}_CONFIG.cab" } }
+            """)), i => i.Path.StartsWith("terminal", StringComparison.Ordinal));
+        HasError(Workflow(WithSection("terminal", """{ "onMissing": { "action": "value" } }""")), "terminal.onMissing.value");
+        HasWarning(Workflow(WithSection("terminal", """{ "source": "machineName", "pattern": "x" }""")), "terminal.pattern");
+    }
+
+    [Fact]
+    public void Summary_settings_are_checked()
+    {
+        var issues = Workflow(WithSection("summary", """{ "groupBy": [ "terminal", "host", "attrs.level", "attrs.level", "attrs.matched" ], "reporters": [ { "path": "x" } ] }"""));
+        Assert.DoesNotContain(issues, i => i.Path == "summary.groupBy[0]");
+        HasError(issues, "summary.groupBy[1]");
+        Assert.DoesNotContain(issues, i => i.Path == "summary.groupBy[2]");
+        HasError(issues, "summary.groupBy[3]", "twice");
+        HasError(issues, "summary.groupBy[4]", "clashes");
+        HasError(issues, "summary.reporters[0]");
+        HasError(Workflow(WithSection("summary", """{ "groupBy": [] }""")), "summary.groupBy");
+    }
+
+    private static string WithSection(string key, string value) => $$"""
+        { "id": "wf", "report": { "input": { "fields": [ { "name": "level", "path": "$.attrs.level" } ] }, "reporters": [ { "type": "null" } ] },
+          "{{key}}": {{value}} }
+        """;
 
     [Fact]
     public void The_instance_needs_an_hmac_key_unless_unsigned_is_allowed()

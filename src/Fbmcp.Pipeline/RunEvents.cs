@@ -10,6 +10,7 @@ public static class RunEventTypes
 {
     public const string RunStarted = "run.started";
     public const string ArchiveChecked = "archive.checked";
+    public const string TerminalResolved = "terminal.resolved";
     public const string StageStarted = "stage.started";
     public const string StageFinished = "stage.finished";
     public const string FileFinished = "file.finished";

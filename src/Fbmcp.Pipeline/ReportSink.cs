@@ -16,14 +16,16 @@ internal sealed class ReportSink : IDisposable
     private readonly FbmdrContext _context;
     private readonly ChunkPipe _pipe = new();
     private readonly NdjsonRecordWriter _writer;
+    private readonly SummaryAggregator? _summary;
     private readonly Task<ReportStats> _reader;
     private readonly object _gate = new();
     private bool _completed;
 
-    public ReportSink(string fbmdrConfig, BridgeConfig bridge)
+    public ReportSink(string fbmdrConfig, BridgeConfig bridge, RowContext? row = null, SummaryAggregator? summary = null)
     {
         _context = FbmdrContext.FromConfig(fbmdrConfig);
-        _writer = new NdjsonRecordWriter(bridge);
+        _writer = new NdjsonRecordWriter(bridge, row);
+        _summary = summary;
         _reader = Task.Factory.StartNew(
             () =>
             {
@@ -54,7 +56,14 @@ internal sealed class ReportSink : IDisposable
                 return false;
             }
             bool ok = true;
-            _writer.Write(results, source, _pipe.Writer, () => ok = _pipe.FlushIfFull());
+            long written = _writer.Write(results, source, _pipe.Writer, () => ok = _pipe.FlushIfFull());
+            if (_summary is not null)
+            {
+                for (int i = 0; i < written; i++)
+                {
+                    _summary.Add(results[i], source);
+                }
+            }
             return ok && _pipe.Flush();
         }
     }

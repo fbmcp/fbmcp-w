@@ -4,7 +4,9 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
 using Fbmcp.Config.Loading;
+using System.Text.Json;
 using Fbmcp.Config.Model;
+using Fbmcp.Config.Native;
 using Fbmcp.Config.Store;
 
 namespace Fbmcp.Config.Validation;
@@ -14,12 +16,12 @@ namespace Fbmcp.Config.Validation;
 /// values, consistency between settings, and secrets written in clear text.
 /// <see cref="NativeValidator"/> adds the checks that ask the libraries.
 /// </summary>
-public static class ConfigValidator
+public static partial class ConfigValidator
 {
     /// <summary>The fbmp record keys the bridge writes (docs/plan.md, 2.2).</summary>
     public static IReadOnlySet<string> BridgeKeys { get; } = new HashSet<string>(StringComparer.Ordinal)
     {
-        "ts", "has_time", "raw", "line", "offset", "flags", "source", "attrs",
+        "ts", "has_time", "date", "time", "raw", "line", "offset", "flags", "run", "source", "attrs",
     };
 
     public static IReadOnlyList<ConfigIssue> ValidateInstance(LoadedConfig<InstanceConfig> loaded)
@@ -32,8 +34,12 @@ public static class ConfigValidator
         }
 
         if (c.SchemaVersion != 1) v.Error("schemaVersion", "must be 1");
-        if (c.InstanceId is { } iid && (iid.Length is 0 or > 128 || iid.Any(char.IsWhiteSpace)))
-            v.Error("instanceId", "must be 1-128 characters without spaces");
+        if (string.IsNullOrEmpty(c.InstanceId))
+            v.Error("instanceId", "is required: a unique id for this instance (letters, digits, '.', '_', '-')");
+        else if (!InstanceIdPattern().IsMatch(r.InstanceId ?? ""))
+            v.Error("instanceId", "must be 1-128 letters, digits, '.', '_' or '-'");
+        if (string.IsNullOrWhiteSpace(c.Backup.Dir)) v.Error("backup.dir", "must not be empty");
+        ValidateCycle(v, loaded, c.Cycle, r.Cycle);
         if (c.Runtime.MaxConcurrentRuns < 1) v.Error("runtime.maxConcurrentRuns", "must be at least 1");
         if (string.IsNullOrWhiteSpace(c.Runtime.WorkDir)) v.Error("runtime.workDir", "must not be empty");
 
@@ -92,6 +98,27 @@ public static class ConfigValidator
         return v.Issues;
     }
 
+    /// <summary>Instance ids: they name folders' owners and the agent towards the API.</summary>
+    [System.Text.RegularExpressions.GeneratedRegex("^[A-Za-z0-9._-]{1,128}$")]
+    public static partial System.Text.RegularExpressions.Regex InstanceIdPattern();
+
+    private static void ValidateCycle(Collector v, LoadedConfig<InstanceConfig> loaded, CycleConfig c, CycleConfig r)
+    {
+        if (c.Patterns.Count == 0) v.Error("cycle.patterns", "must list at least one pattern");
+        for (int i = 0; i < c.Patterns.Count; i++)
+        {
+            if (string.IsNullOrWhiteSpace(c.Patterns[i]) || c.Patterns[i].IndexOfAny(['/', '\\']) >= 0)
+                v.Error($"cycle.patterns[{i}]", "must be a file name pattern without folders");
+        }
+        if (c.SettleSec < 0) v.Error("cycle.settleSec", "must not be negative");
+        if (c.IntervalSec < 0) v.Error("cycle.intervalSec", "must not be negative");
+        else if (c.IntervalSec is > 0 and < 10) v.Error("cycle.intervalSec", "must be 0 or at least 10");
+        if (c.IntervalSec > 0 && string.IsNullOrEmpty(c.InputDir))
+            v.Error("cycle.inputDir", "is required when cycle.intervalSec is set");
+        if (r.InputDir is { Length: > 0 } dir && !Directory.Exists(loaded.ResolvePath(dir)))
+            v.Warning("cycle.inputDir", $"folder '{dir}' does not exist");
+    }
+
     public static IReadOnlyList<ConfigIssue> ValidateWorkflow(LoadedConfig<WorkflowConfig> loaded)
     {
         ArgumentNullException.ThrowIfNull(loaded);
@@ -112,6 +139,8 @@ public static class ConfigValidator
         ValidateExtract(v, c.Extract);
         ValidateParse(v, loaded, c.Parse, r.Parse);
         ValidateReport(v, c.Report, c.Bridge);
+        ValidateTerminal(v, c.Terminal);
+        ValidateSummary(v, c.Summary);
         return v.Issues;
     }
 
@@ -287,10 +316,113 @@ public static class ConfigValidator
             if (top.Length > 0 && !BridgeKeys.Contains(top))
                 v.Warning($"report.input.fields[{i}]",
                     $"'{fieldPath}' does not match the bridge's record (ts, has_time, raw, line, offset, flags, source, attrs); parser attributes are under $.attrs");
-            if (top == "raw" && !bridge.IncludeRaw)
-                v.Warning($"report.input.fields[{i}]", "reads $.raw, but bridge.includeRaw is false");
+            if (ReportColumns.Standard.Any(col => col.Name == name))
+                v.Warning($"report.input.fields[{i}]", $"'{name}' is a standard column that every row has; this field is ignored");
+        }
+        if (bridge.IncludeRaw)
+            v.Warning("bridge.includeRaw", "is no longer needed: raw is always reported");
+    }
+
+    private static void ValidateTerminal(Collector v, TerminalConfig t)
+    {
+        bool regex = t.Source is TerminalSource.ArchiveName or TerminalSource.ArchiveFile;
+        if (regex)
+        {
+            if (string.IsNullOrEmpty(t.Pattern)) v.Error("terminal.pattern", $"is required by source '{SourceName(t.Source)}'");
+            else CheckTerminalRegex(v, "terminal.pattern", t.Pattern, needGroup: true);
+        }
+        else if (t.Pattern is not null)
+        {
+            v.Warning("terminal.pattern", $"is ignored with source '{SourceName(t.Source)}'");
+        }
+
+        if (t.Source == TerminalSource.ArchiveFile)
+        {
+            if (string.IsNullOrWhiteSpace(t.File)) v.Error("terminal.file", "is required by source 'archiveFile'");
+            if (t.MaxFileKb < 1) v.Error("terminal.maxFileKb", "must be at least 1");
+            if (t.Archive is { } a)
+            {
+                if (string.IsNullOrEmpty(a.Match)) v.Error("terminal.archive.match", "is required");
+                else CheckTerminalRegex(v, "terminal.archive.match", a.Match, needGroup: false);
+                if (string.IsNullOrWhiteSpace(a.Name)) v.Error("terminal.archive.name", "is required");
+                else if (a.Name.IndexOfAny(['/', '\\']) >= 0) v.Error("terminal.archive.name", "must be a file name, without folders");
+                else if (!string.IsNullOrEmpty(a.Match)) CheckPlaceholders(v, a);
+            }
+        }
+        else
+        {
+            if (t.File is not null) v.Warning("terminal.file", $"is ignored with source '{SourceName(t.Source)}'");
+            if (t.Archive is not null) v.Warning("terminal.archive", $"is ignored with source '{SourceName(t.Source)}'");
+            if (t.Kind is not null) v.Warning("terminal.kind", $"is ignored with source '{SourceName(t.Source)}'");
+        }
+
+        if (t.OnMissing.Action == TerminalMissingAction.Value && string.IsNullOrEmpty(t.OnMissing.Value))
+            v.Error("terminal.onMissing.value", "is required by action 'value'");
+        if (t.OnMissing.Action != TerminalMissingAction.Value && t.OnMissing.Value is not null)
+            v.Warning("terminal.onMissing.value", "is used only by action 'value'");
+    }
+
+    /// <summary>Every {name} in terminal.archive.name must be a named group of terminal.archive.match.</summary>
+    private static void CheckPlaceholders(Collector v, TerminalArchiveConfig a)
+    {
+        string[] groups;
+        try
+        {
+            groups = new System.Text.RegularExpressions.Regex(a.Match).GetGroupNames();
+        }
+        catch (ArgumentException)
+        {
+            return; // Reported by CheckTerminalRegex.
+        }
+        foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(a.Name, @"\{([A-Za-z0-9_]+)\}"))
+        {
+            if (!groups.Contains(m.Groups[1].Value))
+                v.Error("terminal.archive.name", $"uses {{{m.Groups[1].Value}}}, which is not a named group of terminal.archive.match");
         }
     }
+
+    private static void CheckTerminalRegex(Collector v, string path, string pattern, bool needGroup)
+    {
+        try
+        {
+            var re = new System.Text.RegularExpressions.Regex(pattern, System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+            if (needGroup && !re.GetGroupNames().Contains("terminal") && re.GetGroupNumbers().Length < 2)
+                v.Error(path, "needs a group with the terminal: (?<terminal>...) or (...)");
+        }
+        catch (ArgumentException ex)
+        {
+            v.Error(path, $"is not a valid regex: {ex.Message}");
+        }
+    }
+
+    private static void ValidateSummary(Collector v, SummaryConfig s)
+    {
+        if (s.GroupBy.Count == 0) v.Error("summary.groupBy", "must list at least one key");
+        var columns = new HashSet<string>(StringComparer.Ordinal);
+        for (int i = 0; i < s.GroupBy.Count; i++)
+        {
+            string key = s.GroupBy[i];
+            bool attr = key.StartsWith("attrs.", StringComparison.Ordinal) && key.Length > "attrs.".Length;
+            if (!attr && !ReportColumns.GroupKeys.Contains(key))
+            {
+                v.Error($"summary.groupBy[{i}]", $"'{key}' is not a group key (terminal, archive, file, day, attrs.<key>)");
+                continue;
+            }
+            string column = ReportColumns.GroupColumn(key);
+            if (!columns.Add(column))
+                v.Error($"summary.groupBy[{i}]", $"column '{column}' appears twice");
+            else if (ReportColumns.Run.Any(c => c.Name == column) || ReportColumns.SummaryValues.Contains(column))
+                v.Error($"summary.groupBy[{i}]", $"column '{column}' clashes with a summary column; it cannot be a group");
+        }
+        for (int i = 0; i < s.Reporters.Count; i++)
+        {
+            if (s.Reporters[i] is not JsonObject r || r["type"]?.GetValueKind() != System.Text.Json.JsonValueKind.String)
+                v.Error($"summary.reporters[{i}]", "must be an object with a string \"type\"");
+        }
+    }
+
+    private static string SourceName(TerminalSource s) =>
+        JsonNamingPolicy.CamelCase.ConvertName(s.ToString());
 
     private static string TopKey(string jsonPath)
     {

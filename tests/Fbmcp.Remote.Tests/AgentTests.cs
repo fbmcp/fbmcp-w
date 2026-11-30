@@ -58,6 +58,49 @@ public sealed class AgentTests : IDisposable
     };
 
     [Fact]
+    public async Task A_second_instance_with_the_same_id_stops_at_register()
+    {
+        _fx.Api.ActiveSessions["agent-1"] = "another-process";
+        using AgentService agent = Agent();
+
+        var ex = await Assert.ThrowsAsync<DuplicateAgentException>(() => agent.RunAsync(CancellationToken.None));
+
+        Assert.Contains("agent-1", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("agent.duplicate", _fx.AuditTypes());
+        _fx.AssertAuditVerifies();
+    }
+
+    [Fact]
+    public async Task Register_sends_a_session_and_a_restart_of_the_same_session_is_accepted()
+    {
+        using AgentService agent = Agent();
+        using var cts = new CancellationTokenSource();
+        Task run = agent.RunAsync(cts.Token);
+        while (_fx.Api.Registrations.Count == 0) await Task.Delay(10);
+        await cts.CancelAsync();
+        await run;
+
+        AgentRegistration r = _fx.Api.Registrations[0];
+        Assert.Equal("agent-1", r.AgentId);
+        Assert.Equal(agent.SessionId, r.SessionId);
+        Assert.Equal(32, r.SessionId!.Length);
+    }
+
+    [Fact]
+    public async Task Remote_runs_carry_the_instance_and_its_backup_folder()
+    {
+        using AgentService agent = Agent();
+        RunResult? r = await agent.HandleAsync(Item(), CancellationToken.None);
+
+        Assert.Equal("agent-1", r!.InstanceId);
+        Assert.Equal(Path.Combine(_fx.Root, "backup"), r.BackupDir);
+        JsonNode result = _fx.Api.EventsOf(r.RunId)[^1].Data;
+        Assert.Equal("agent-1", result["instanceId"]!.GetValue<string>());
+        Assert.Equal("", result["terminals"]![0]!["terminal"]!.GetValue<string>());
+        Assert.Equal(3, result["summary"]![0]!["matched"]!.GetValue<int>());
+    }
+
+    [Fact]
     public async Task Work_is_claimed_run_and_reported()
     {
         using AgentService agent = Agent();
