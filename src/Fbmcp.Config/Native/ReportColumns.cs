@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Ioannis Brant-Ioannidis
 // SPDX-License-Identifier: MIT
 
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Fbmcp.Config.Model;
 
@@ -37,15 +38,11 @@ public static class ReportColumns
         new("line", "$.line", "int64"),
         new("raw", "$.raw", "string"),
 
-        // The event's details and its hashes (10.3), so fbmcp-c can check row_hash and search similar rows.
+        // The event's details (10.3).
         new("event_ts", "$.ts", "int64"),
         new("event_date", "$.date", "string"),
         new("event_time", "$.time", "string"),
-        new("event_attrs", "$.attrs_json", "string"),
         new("inner_archive", "$.source.inner", "string"),
-        new("row_hash", "$.hash.row", "string"),
-        new("row_simhash", "$.hash.sim", "int64"),
-        new("hash_version", "$.hash.version", "int64"),
     ];
 
     /// <summary>The group keys a summary may use besides <c>attrs.&lt;key&gt;</c>.</summary>
@@ -58,21 +55,26 @@ public static class ReportColumns
     public static string GroupColumn(string key) =>
         key.StartsWith("attrs.", StringComparison.Ordinal) ? key["attrs.".Length..] : key;
 
-    /// <summary>
-    /// The report's fields with the standard columns first. A workflow field with a standard name
-    /// is dropped: the standard one wins (the validator warns about it).
-    /// </summary>
-    public static JsonArray WithStandard(JsonArray? fields)
+    /// <summary>The attribute names a workflow lists in <c>report.attributes</c>, in order; non-strings are skipped.</summary>
+    public static IReadOnlyList<string> Attributes(JsonObject report)
     {
-        var names = Standard.Select(c => c.Name).ToHashSet(StringComparer.Ordinal);
+        ArgumentNullException.ThrowIfNull(report);
+        return report["attributes"] is JsonArray list
+            ? [.. list.OfType<JsonValue>().Where(v => v.GetValueKind() == JsonValueKind.String).Select(v => v.GetValue<string>())]
+            : [];
+    }
+
+    /// <summary>
+    /// The fbmdr fields of a detail row: the standard columns, then one text column per listed
+    /// attribute, named like the attribute.
+    /// </summary>
+    public static JsonArray Fields(IEnumerable<string> attributes)
+    {
+        ArgumentNullException.ThrowIfNull(attributes);
         var result = new JsonArray(Standard.Select(c => (JsonNode?)Field(c.Name, c.Path, c.Type)).ToArray());
-        foreach (JsonNode? f in fields ?? [])
+        foreach (string name in attributes)
         {
-            if (f is JsonObject o && o["name"]?.ToString() is { } name && names.Contains(name))
-            {
-                continue;
-            }
-            result.Add(f?.DeepClone());
+            result.Add((JsonNode)Field(name, $"$.attrs['{name}']", "string"));
         }
         return result;
     }

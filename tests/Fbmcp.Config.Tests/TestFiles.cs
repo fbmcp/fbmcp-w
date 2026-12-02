@@ -55,7 +55,7 @@ internal sealed class TestFiles : IDisposable
           "id": "{{id}}",
           "parse": {{parse}},
           "report": {
-            "input": { "fields": [ { "name": "msg", "path": "$.attrs.msg" } ] },
+            "attributes": [ "msg" ],
             "reporters": [ { "type": "null" } ]
           }{{extra}}
         }

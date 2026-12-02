@@ -50,7 +50,7 @@ public sealed record RowContext
 
 /// <summary>
 /// Writes fbmp records as NDJSON lines for fbmdr (docs/plan.md, 2.2):
-/// <code>{"ts":…,"has_time":…,"date":…,"time":…,"line":…,"offset":…,"raw":…,"run":{…},"source":{…},"attrs":{…},"attrs_json":"…","hash":{"row":…,"sim":…,"version":1}}</code>
+/// <code>{"ts":…,"has_time":…,"date":…,"time":…,"line":…,"offset":…,"raw":…,"run":{…},"source":{…},"attrs":{…}}</code>
 /// <c>flags</c> is added when fbmp set any. <c>date</c> and <c>time</c> are the timestamp's
 /// wall-clock date and time (docs/plan.md, 10.3). Text that is not valid UTF-8 is written with
 /// replacement characters instead of failing the run.
@@ -123,15 +123,14 @@ internal sealed class NdjsonRecordWriter : IDisposable
         {
             return 0;
         }
-        var fileBase = new FileSimHashBase(source.Path, source.Terminal);
         if (count < 256)
         {
-            long seqWritten = WriteSequential(batches, source, in fileBase, output, afterRecord, summary);
+            long seqWritten = WriteSequential(batches, source, output, afterRecord, summary);
             GC.KeepAlive(results);
             return seqWritten;
         }
 
-        // Encode, hash, and aggregate summaries in parallel waves so all cores saturate RowHash/SimHash/JSON
+        // Encode, hash, and aggregate summaries in parallel waves so all cores saturate JSON encoding
         // while keeping peak memory bounded and feeding fbmdr continuously in exact record order.
         const int chunkSize = 1024;
         var chunks = new List<(int BatchIdx, int RowStart, int RowEnd)>((count + chunkSize - 1) / chunkSize);
@@ -189,7 +188,7 @@ internal sealed class NdjsonRecordWriter : IDisposable
                     w.Reset(buf);
                     for (int i = start; i < end; i++)
                     {
-                        WriteRecord(w, in batch, i, source, in fileBase, state, localSummary);
+                        WriteRecord(w, in batch, i, source, state, localSummary);
                         w.Flush();
                         buf.Write("\n"u8);
                         w.Reset(buf);
@@ -231,7 +230,7 @@ internal sealed class NdjsonRecordWriter : IDisposable
     }
 
     private long WriteSequential(
-        IReadOnlyList<FbmpBatchView> batches, FileSource source, in FileSimHashBase fileBase, IBufferWriter<byte> output,
+        IReadOnlyList<FbmpBatchView> batches, FileSource source, IBufferWriter<byte> output,
         Func<bool> afterRecord, SummaryAggregator? summary)
     {
         long written = 0;
@@ -247,7 +246,7 @@ internal sealed class NdjsonRecordWriter : IDisposable
                 int count = batch.Count;
                 for (int i = 0; i < count; i++)
                 {
-                    WriteRecord(w, in batch, i, source, in fileBase, state, localSummary);
+                    WriteRecord(w, in batch, i, source, state, localSummary);
                     w.Flush();
                     output.Write("\n"u8);
                     w.Reset(output);
@@ -270,11 +269,11 @@ internal sealed class NdjsonRecordWriter : IDisposable
     }
 
     private void WriteRecord(
-        Utf8JsonWriter w, in FbmpBatchView batch, int rowIndex, FileSource source, in FileSimHashBase fileBase,
+        Utf8JsonWriter w, in FbmpBatchView batch, int rowIndex, FileSource source,
         WorkerState state, SummaryAggregator.LocalAccumulator? localSummary)
     {
         // Read attributes directly from columnar spans, deduplicate in managed code, and sort by ordinal
-        // key order so the same sorted list drives attrs, attrs_json, canonical row_hash, SimHash, and SummaryAggregator.
+        // key order so the same sorted list drives attrs and SummaryAggregator.
         List<RowAttr> attrList = state.AttrList;
         attrList.Clear();
         int attrBegin = batch.AttrBegin(rowIndex);
@@ -414,18 +413,7 @@ internal sealed class NdjsonRecordWriter : IDisposable
 
         w.WritePropertyName("attrs"u8);
         w.WriteRawValue(attrsJson, skipInputValidation: true);
-        w.WriteString("attrs_json"u8, attrsJson);
 
-        Span<byte> rowHashHex = stackalloc byte[64];
-        long simHash = RowHashes.ComputeBoth(
-            attrsJson, sortedAttrs, in fileBase, date, source.Path, source.InnerArchive,
-            checked((long)lineNumber), raw, source.Terminal, time, ts,
-            state.HashScratch, state.HashWriter, rowHashHex, state.RawSimCache);
-        w.WriteStartObject("hash"u8);
-        w.WriteString("row"u8, (ReadOnlySpan<byte>)rowHashHex);
-        w.WriteNumber("sim"u8, simHash);
-        w.WriteNumber("version"u8, RowHashes.Version);
-        w.WriteEndObject();
         w.WriteEndObject();
 
         localSummary?.Add(source, hasTime, timestampNs, date, sortedAttrs);
@@ -463,11 +451,8 @@ internal sealed class NdjsonRecordWriter : IDisposable
     private sealed class WorkerState : IDisposable
     {
         public readonly ArrayBufferWriter<byte> Attrs = new(1024);
-        public readonly ArrayBufferWriter<byte> HashScratch = new(2048);
         public readonly Utf8JsonWriter RecordWriter;
         public readonly Utf8JsonWriter AttrsWriter;
-        public readonly Utf8JsonWriter HashWriter;
-        public readonly Dictionary<string, int[]> RawSimCache = new(64, StringComparer.Ordinal);
         public readonly List<RowAttr> AttrList = new(16);
         private readonly List<(byte[] Utf8, string Text)> _keyCache = new(16);
         private long _lastDayNumber = -1;
@@ -477,7 +462,6 @@ internal sealed class NdjsonRecordWriter : IDisposable
         {
             RecordWriter = new Utf8JsonWriter(Attrs, Options);
             AttrsWriter = new Utf8JsonWriter(Attrs, Options);
-            HashWriter = new Utf8JsonWriter(HashScratch, RowHashes.Canonical);
         }
 
         public string DecodeKey(ReadOnlySpan<byte> utf8)
@@ -517,7 +501,6 @@ internal sealed class NdjsonRecordWriter : IDisposable
         {
             RecordWriter.Dispose();
             AttrsWriter.Dispose();
-            HashWriter.Dispose();
         }
     }
 }

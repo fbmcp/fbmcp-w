@@ -46,7 +46,7 @@ fbmcp-w targets **macOS ARM64 and Windows x64** (decided in Q8). Linux is out of
 - Plugins: plugin files and plugin folders.
 
 **fbmdr**
-- The whole JSON config: `runtime`, `input` (`format`, `records`, `fields`), `reporters` (every reporter type and its keys).
+- The whole JSON config: `runtime`, `input` (`format`, `records`, `fields`), `reporters` (every reporter type and its keys). fbmcp-w sets `input` itself (10.3).
 - Plugins: `plugin`, `runtime.plugin_dirs`.
 
 ---
@@ -88,7 +88,7 @@ fbmdr then maps it with `$.attrs.level` and reads `ts` with `"type": "timestamp"
 
 Rules:
 - fbmp attributes are a list, so a key can repeat. `bridge.duplicateAttributes` picks `first` (default), `last` or `array` (decided in Q11).
-- The fbmdr `input.fields` list must match the keys the fbmp parser writes. fbmcp-w can generate a default list for the `pattern` and `csv` parsers, because their keys are known up front. For `jsonl` and `logfmt` the user must write it.
+- `report.attributes` lists the attribute keys to report. fbmdr needs its columns before it reads a row, and a parser only finds its keys while reading, so the workflow names them. fbmcp-w turns the list into fbmdr's `input.fields`; a workflow does not set `input` itself.
 
 **Report paths.** Relative paths in the `report` section (`path`, `dead_letter_path`, `ca_file`, `plugin`, `runtime.plugin_dirs`) are relative to the workflow file's folder, like `parse.plugins`. fbmcp-w makes them absolute and creates missing output folders, because fbmdr resolves paths against the process's current folder and does not create folders.
 
@@ -235,22 +235,14 @@ One fbmcp-w instance runs **several named workflows** (decided in Q9). So the co
     "plugins": []
   },
 
-  "report": {                   // → fbmdr, its own schema, passed through
+  "report": {                   // → fbmdr, its own schema, passed through (except attributes)
+    "attributes": [ "level", "msg" ],   // one text column each, named like the attribute
     "runtime": { "threads": 0, "on_row_error": "skip" },
-    "input": {
-      "fields": [
-        { "name": "ts",    "type": "timestamp", "format": "epoch_ns" },
-        { "name": "level", "path": "$.attrs.level" },
-        { "name": "msg",   "path": "$.attrs.msg" },
-        { "name": "file",  "path": "$.source.path" }
-      ]
-    },
     "reporters": [ { "type": "sqlite", "path": "out/report.db", "mode": "append" } ]
   },
 
   "bridge": {
-    "duplicateAttributes": "first",   // first | last | array
-    "includeRaw": false
+    "duplicateAttributes": "first"    // first | last | array
   }
 }
 ```
@@ -485,7 +477,7 @@ Read-only commands (`config show`, `config schema`, `workflow list`, `workflow h
 | Q13 | .NET version | .NET 10 LTS. |
 | Q14 | Instance identity | `instanceId` is required and unique; marker files guard local folders, `sessionId` on register guards the API (section 10.1). |
 | Q15 | Terminal | Per workflow: machine name, regex on the archive name, or regex on a file in the same or another archive; `onMissing` per workflow (10.2). |
-| Q16 | Report columns | Fixed standard columns on every row, including the event details and the row hashes for fbmcp-c; `ts`, `date`, `time` and attributes under their own names only when configured (10.3). |
+| Q16 | Report columns | Fixed standard columns on every row, including the event details for fbmcp-c; `ts`, `date`, `time` and attributes under their own names only when configured (10.3). |
 | Q17 | Filters | One filter per workflow. Several workflows may analyze the same archives with different filters. |
 | Q18 | Aggregation | Configurable `groupBy`, default `terminal` and `day`, reported separately with its own reporters (10.4). |
 | Q19 | Cycle | All workflows in `workflowsDir`, on an input folder (scheduled) or on archives passed in (10.5). |
@@ -572,7 +564,7 @@ A workflow says how to find the terminal of each archive. The terminal is resolv
 
 ### 10.3 Report columns
 
-Every detail row starts with these standard columns, whatever the workflow's fbmdr `input.fields` say. fbmcp-w adds them to the fbmdr config; a workflow field with the same name is dropped with a warning.
+Every detail row has these standard columns, then one text column per attribute in `report.attributes`, in that order and named like the attribute. Every reporter gets the same columns. An attribute cannot use a standard column's name (a validation error). A listed attribute a record does not have is null.
 
 | Column | Value |
 |---|---|
@@ -585,17 +577,9 @@ Every detail row starts with these standard columns, whatever the workflow's fbm
 | `archive`, `file`, `line` | Where the record is |
 | `raw` | The record as written |
 | `event_ts`, `event_date`, `event_time` | `ts` (epoch ns, null without a time), `date` and `time` |
-| `event_attrs` | Every parsed attribute, as JSON text (after `bridge.duplicateAttributes`) |
 | `inner_archive` | The nested archive the file came from, or empty |
-| `row_hash`, `row_simhash`, `hash_version` | The row's hashes (below), version 1 |
 
-The bridge's record carries them as `$.run.*`, `$.source.terminal`, `$.source.archive`, `$.source.inner`, `$.source.path`, `$.line`, `$.raw`, `$.ts`, `$.date`, `$.time`, `$.attrs_json` and `$.hash.*`. `raw` is always written now; `bridge.includeRaw` is ignored. `date` (`YYYY-MM-DD`) and `time` (`HH:MM:SS.fff`) are of `ts`, in the log's own wall-clock time. The parsed attributes as separate columns, and `ts`, `date`, `time` under those plain names, are reported only when the workflow names them.
-
-**Row hashes.** fbmcp-c stores every row and checks its `row_hash`; both use them to find the same and similar events. The rules are fbmcp-c's (its docs/plan.md, 1.3); fbmcp-w implements them on its own in `src/Fbmcp.Pipeline/RowHashes.cs`, and both repos test against the same vectors (`tests/Fbmcp.Pipeline.Tests/TestData/row-hash-vectors.json`, a copy of fbmcp-c's).
-
-- `row_hash`: SHA-256 (lowercase hex) of the canonical JSON of `{attrs, date, file, inner, line, raw, terminal, time, ts}`: keys sorted by ordinal order at every level, no whitespace, relaxed escaping. The run columns and the archive name are left out, so the same event has the same hash in every run, workflow and archive copy.
-- `row_simhash`: a 64-bit SimHash of the masked words and word pairs of `raw` (weight 1), the attributes (2), the terminal (2) and the file name (1), with XxHash64. Rows of one log statement differ in a few bits.
-- A rule change raises `hash_version`, in both repos at once.
+The bridge's record carries them as `$.run.*`, `$.source.terminal`, `$.source.archive`, `$.source.inner`, `$.source.path`, `$.line`, `$.raw`, `$.ts`, `$.date` and `$.time`, and the attributes as `$.attrs['<key>']` (after `bridge.duplicateAttributes`; with `array`, a repeated key's column holds the JSON array as text). `raw` is always written. `date` (`YYYY-MM-DD`) and `time` (`HH:MM:SS.fff`) are of `ts`, in the log's own wall-clock time.
 
 ### 10.4 Summary
 

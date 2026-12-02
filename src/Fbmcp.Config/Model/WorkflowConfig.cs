@@ -35,7 +35,7 @@ public sealed record WorkflowConfig
     [Description("fbmp: how to parse the extracted files.")]
     public ParseConfig Parse { get; set; } = new();
 
-    [Description("fbmdr: its own config schema, passed through. input.format is always ndjson.")]
+    [Description("fbmdr: its own config schema, passed through, plus attributes: the parsed attributes to report, one text column each. fbmcp-w sets input.")]
     public JsonObject Report { get; set; } = [];
 
     [Description("How fbmp records become fbmdr NDJSON lines.")]
@@ -222,9 +222,6 @@ public sealed record ParseOptionsConfig
 public sealed record BridgeConfig
 {
     public DuplicateAttributes DuplicateAttributes { get; set; } = DuplicateAttributes.First;
-
-    [Description("Ignored: the record as written (\"raw\") is always reported now. Kept so older files stay valid.")]
-    public bool IncludeRaw { get; set; }
 }
 
 public sealed record TerminalConfig

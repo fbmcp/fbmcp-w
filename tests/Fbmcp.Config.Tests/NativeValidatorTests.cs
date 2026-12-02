@@ -44,13 +44,13 @@ public sealed class NativeValidatorTests : IDisposable
     [Fact]
     public void An_unknown_reporter_type_is_an_error() =>
         Assert.Contains(Native("""
-            { "id": "wf", "report": { "input": { "fields": [ { "name": "ts" } ] }, "reporters": [ { "type": "carrier_pigeon" } ] } }
+            { "id": "wf", "report": { "reporters": [ { "type": "carrier_pigeon" } ] } }
             """), i => i.Severity == IssueSeverity.Error && i.Path.StartsWith("report", StringComparison.Ordinal));
 
     [Fact]
     public void A_report_config_fbmdr_rejects_is_an_error() =>
         Assert.Contains(Native("""
-            { "id": "wf", "report": { "input": { "fields": [ { "name": "ts", "type": "not_a_type" } ] }, "reporters": [ { "type": "null" } ] } }
+            { "id": "wf", "report": { "runtime": { "on_row_error": "sometimes" }, "reporters": [ { "type": "null" } ] } }
             """), i => i.Severity == IssueSeverity.Error && i.Path == "report");
 
     [Fact]

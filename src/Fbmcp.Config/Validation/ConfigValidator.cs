@@ -3,6 +3,7 @@
 
 using System.Globalization;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Fbmcp.Config.Loading;
 using System.Text.Json;
 using Fbmcp.Config.Model;
@@ -18,12 +19,6 @@ namespace Fbmcp.Config.Validation;
 /// </summary>
 public static partial class ConfigValidator
 {
-    /// <summary>The fbmp record keys the bridge writes (docs/plan.md, 2.2).</summary>
-    public static IReadOnlySet<string> BridgeKeys { get; } = new HashSet<string>(StringComparer.Ordinal)
-    {
-        "ts", "has_time", "date", "time", "raw", "line", "offset", "flags", "run", "source", "attrs",
-    };
-
     public static IReadOnlyList<ConfigIssue> ValidateInstance(LoadedConfig<InstanceConfig> loaded)
     {
         ArgumentNullException.ThrowIfNull(loaded);
@@ -138,7 +133,7 @@ public static partial class ConfigValidator
 
         ValidateExtract(v, c.Extract);
         ValidateParse(v, loaded, c.Parse, r.Parse);
-        ValidateReport(v, c.Report, c.Bridge);
+        ValidateReport(v, c.Report);
         ValidateTerminal(v, c.Terminal);
         ValidateSummary(v, c.Summary);
         return v.Issues;
@@ -278,7 +273,7 @@ public static partial class ConfigValidator
         }
     }
 
-    private static void ValidateReport(Collector v, JsonObject report, BridgeConfig bridge)
+    private static void ValidateReport(Collector v, JsonObject report)
     {
         if (report["reporters"] is not JsonArray reporters || reporters.Count == 0)
         {
@@ -293,37 +288,43 @@ public static partial class ConfigValidator
             }
         }
 
-        if (report["input"] is not JsonObject input)
+        if (report["input"] is JsonObject input)
         {
-            v.Error("report.input", "is required");
+            if (input["format"] is { } format && format.ToString() != "ndjson")
+                v.Error("report.input.format", "must be left out or \"ndjson\": the bridge always sends NDJSON");
+            if (input["fields"] is not null)
+                v.Error("report.input.fields", "is set by fbmcp-w: list the attributes to report in report.attributes");
+        }
+
+        if (report["attributes"] is null)
+        {
             return;
         }
-        if (input["format"] is { } format && format.ToString() != "ndjson")
-            v.Error("report.input.format", "must be left out or \"ndjson\": the bridge always sends NDJSON");
-        if (input["fields"] is not JsonArray fields || fields.Count == 0)
+        if (report["attributes"] is not JsonArray attributes)
         {
-            v.Error("report.input.fields", "must list at least one field");
+            v.Error("report.attributes", "must be an array of attribute names");
             return;
         }
-        for (int i = 0; i < fields.Count; i++)
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        for (int i = 0; i < attributes.Count; i++)
         {
-            if (fields[i] is not JsonObject field || field["name"]?.GetValueKind() != System.Text.Json.JsonValueKind.String)
+            if (attributes[i] is not JsonValue value || value.GetValueKind() != JsonValueKind.String)
             {
-                v.Error($"report.input.fields[{i}]", "must be an object with a string \"name\"");
+                v.Error($"report.attributes[{i}]", "must be a string");
                 continue;
             }
-            string name = field["name"]!.ToString();
-            string fieldPath = field["path"]?.ToString() ?? "$." + name;
-            string top = TopKey(fieldPath);
-            if (top.Length > 0 && !BridgeKeys.Contains(top))
-                v.Warning($"report.input.fields[{i}]",
-                    $"'{fieldPath}' does not match the bridge's record (ts, has_time, raw, line, offset, flags, source, attrs); parser attributes are under $.attrs");
-            if (ReportColumns.Standard.Any(col => col.Name == name))
-                v.Warning($"report.input.fields[{i}]", $"'{name}' is a standard column that every row has; this field is ignored");
+            string name = value.GetValue<string>();
+            if (!AttributeName().IsMatch(name))
+                v.Error($"report.attributes[{i}]", $"'{name}' must be 1-128 letters, digits, '_', '.' or '-'");
+            else if (ReportColumns.Standard.Any(col => col.Name == name))
+                v.Error($"report.attributes[{i}]", $"'{name}' is a standard column of every row; an attribute cannot use its name");
+            else if (!seen.Add(name))
+                v.Error($"report.attributes[{i}]", $"'{name}' is listed twice");
         }
-        if (bridge.IncludeRaw)
-            v.Warning("bridge.includeRaw", "is no longer needed: raw is always reported");
     }
+
+    [GeneratedRegex("^[A-Za-z0-9_.-]{1,128}$")]
+    private static partial Regex AttributeName();
 
     private static void ValidateTerminal(Collector v, TerminalConfig t)
     {
@@ -425,17 +426,6 @@ public static partial class ConfigValidator
 
     private static string SourceName(TerminalSource s) =>
         JsonNamingPolicy.CamelCase.ConvertName(s.ToString());
-
-    private static string TopKey(string jsonPath)
-    {
-        if (!jsonPath.StartsWith("$.", StringComparison.Ordinal))
-        {
-            return "";
-        }
-        string rest = jsonPath[2..];
-        int end = rest.IndexOfAny(['.', '[']);
-        return end < 0 ? rest : rest[..end];
-    }
 
     private static void CheckNativePath(Collector v, LoadedConfig<InstanceConfig> loaded, string path, string? value)
     {

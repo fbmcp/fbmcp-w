@@ -67,7 +67,7 @@ internal sealed class Fixture : IDisposable
         string extract = """{ "match": { "extensions": [".log"], "recursive": true } }""",
         string parse = $$"""{ "parser": "pattern", "settings": { "pattern": "{{Pattern}}" } }""",
         string? reporters = null,
-        string fields = """[ { "name": "file", "path": "$.source.path" }, { "name": "line" }, { "name": "level", "path": "$.attrs.level" }, { "name": "msg", "path": "$.attrs.msg" } ]""",
+        string attributes = """[ "level", "msg" ]""",
         string extra = "",
         IReadOnlyList<string>? sets = null,
         string id = "wf")
@@ -78,12 +78,12 @@ internal sealed class Fixture : IDisposable
               "id": "{{id}}",
               "extract": {{extract}},
               "parse": {{parse}},
-              "report": { "input": { "fields": {{fields}} }, "reporters": {{reporters}} }{{extra}}
+              "report": { "attributes": {{attributes}}, "reporters": {{reporters}} }{{extra}}
             }
             """;
         string file = Path.Combine(Root, "workflows", id + ".json");
         File.WriteAllText(file, json);
-        _fields = [.. System.Text.Json.Nodes.JsonNode.Parse(fields)!.AsArray().Select(f => f!["name"]!.GetValue<string>())];
+        _fields = ["file", "line", .. System.Text.Json.Nodes.JsonNode.Parse(attributes)!.AsArray().Select(a => a!.GetValue<string>())];
         LoadedConfig<WorkflowConfig> loaded = ConfigLoader.LoadWorkflow(file, new LoadOptions { Sets = sets ?? [] });
         Assert.False(loaded.HasErrors, string.Join("; ", loaded.Issues));
         return loaded;
@@ -104,8 +104,8 @@ internal sealed class Fixture : IDisposable
 
     /// <summary>
     /// The CSV rows without the header, sorted, so strategies with different orders compare equal.
-    /// Only the workflow's own fields are kept, in their order: the standard columns hold run ids
-    /// and hashes that differ from run to run (see <see cref="CsvTable"/> for all columns).
+    /// Only file, line and the workflow's attributes are kept, in their order: the other standard columns
+    /// hold run ids and hashes that differ from run to run (see <see cref="CsvTable"/> for all columns).
     /// </summary>
     public List<string> CsvRows() =>
         [.. CsvTable().Select(r => string.Join(',', _fields.Select(f => r[f]))).Order(StringComparer.Ordinal)];

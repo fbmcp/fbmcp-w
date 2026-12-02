@@ -127,31 +127,33 @@ public sealed class ValidatorTests : IDisposable
         HasWarning(Workflow(TestFiles.MinimalWorkflow(extra: $$""", "extract": {{extract}}""")), path);
 
     [Fact]
-    public void The_report_needs_reporters_and_fields()
-    {
-        var issues = Workflow("""{ "id": "wf", "report": { "input": { "fields": [] } } }""");
-        HasError(issues, "report.reporters");
-        HasError(issues, "report.input.fields");
-    }
+    public void The_report_needs_reporters() =>
+        HasError(Workflow("""{ "id": "wf", "report": { "attributes": [ "level" ] } }"""), "report.reporters");
 
     [Fact]
     public void The_report_input_format_must_be_ndjson() =>
         HasError(Workflow("""
-            { "id": "wf", "report": { "input": { "format": "json", "fields": [ { "name": "ts" } ] }, "reporters": [ { "type": "null" } ] } }
+            { "id": "wf", "report": { "input": { "format": "json" }, "reporters": [ { "type": "null" } ] } }
             """), "report.input.format");
 
     [Fact]
-    public void Report_fields_outside_the_bridge_record_are_warnings()
+    public void Report_fields_are_set_by_fbmcp_w() =>
+        HasError(Workflow("""
+            { "id": "wf", "report": { "input": { "fields": [ { "name": "level" } ] }, "reporters": [ { "type": "null" } ] } }
+            """), "report.input.fields");
+
+    [Fact]
+    public void Attributes_must_be_unique_names_that_are_not_standard_columns()
     {
         var issues = Workflow("""
-            { "id": "wf", "report": { "input": { "fields": [ { "name": "level" }, { "name": "r", "path": "$.raw" }, { "name": "ts" }, { "name": "archive", "path": "$.source.archive" } ] },
-              "reporters": [ { "type": "null" } ] } }
+            { "id": "wf", "report": { "attributes": [ "level", "file", "a b", "level", 3 ], "reporters": [ { "type": "null" } ] } }
             """);
 
-        HasWarning(issues, "report.input.fields[0]");
-        Assert.DoesNotContain(issues, i => i.Path == "report.input.fields[1]"); // raw is always written now
-        Assert.DoesNotContain(issues, i => i.Path == "report.input.fields[2]");
-        HasWarning(issues, "report.input.fields[3]", "standard column");
+        Assert.DoesNotContain(issues, i => i.Path == "report.attributes[0]");
+        HasError(issues, "report.attributes[1]");
+        HasError(issues, "report.attributes[2]");
+        HasError(issues, "report.attributes[3]");
+        HasError(issues, "report.attributes[4]");
     }
 
     [Fact]
@@ -227,7 +229,7 @@ public sealed class ValidatorTests : IDisposable
     }
 
     private static string WithSection(string key, string value) => $$"""
-        { "id": "wf", "report": { "input": { "fields": [ { "name": "level", "path": "$.attrs.level" } ] }, "reporters": [ { "type": "null" } ] },
+        { "id": "wf", "report": { "attributes": [ "level" ], "reporters": [ { "type": "null" } ] },
           "{{key}}": {{value}} }
         """;
 

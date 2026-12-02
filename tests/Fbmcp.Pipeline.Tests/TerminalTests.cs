@@ -8,7 +8,7 @@ namespace Fbmcp.Pipeline.Tests;
 /// <summary>The terminal of each archive (docs/plan.md, 10.2), on the rows and in the result.</summary>
 public sealed class TerminalTests : IDisposable
 {
-    private const string Fields = """[ { "name": "msg", "path": "$.attrs.msg" } ]""";
+    private const string Attributes = """[ "msg" ]""";
 
     private readonly Fixture _fx = new();
 
@@ -19,7 +19,7 @@ public sealed class TerminalTests : IDisposable
 
     private RunResult Run(string terminal, params string[] archives)
     {
-        var wf = _fx.Workflow(fields: Fields, extra: $$""", "terminal": {{terminal}}""");
+        var wf = _fx.Workflow(attributes: Attributes, extra: $$""", "terminal": {{terminal}}""");
         return _fx.Run(wf, archives);
     }
 
@@ -63,7 +63,7 @@ public sealed class TerminalTests : IDisposable
     [Fact]
     public void Without_a_terminal_setting_the_column_is_empty()
     {
-        RunResult r = _fx.Run(_fx.Workflow(fields: Fields), [LogZip("a.zip")]);
+        RunResult r = _fx.Run(_fx.Workflow(attributes: Attributes), [LogZip("a.zip")]);
 
         Assert.True(r.Status == RunStatus.Succeeded, r.Error);
         Assert.Equal("", r.Archives[0].Terminal);
@@ -176,7 +176,7 @@ public sealed class TerminalTests : IDisposable
     {
         string logs = LogZip("ArchMan_1_2_LOGS.zip");
         _fx.Zip("ArchMan_1_2_CONFIG.zip", ("terminal.ini", "Id=X\n", false));
-        var wf = _fx.Workflow(fields: Fields, extra: """
+        var wf = _fx.Workflow(attributes: Attributes, extra: """
             , "terminal": { "source": "archiveFile", "file": "terminal.ini", "pattern": "Id=(\\w+)",
                 "archive": { "match": "^(?<set>ArchMan_\\d+_\\d+)_", "name": "{set}_CONFIG.zip" },
                 "onMissing": { "action": "empty" } }

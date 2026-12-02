@@ -19,14 +19,14 @@ public sealed class CycleTests : IDisposable
     private CycleWorkflow Errors() => new(_fx.Workflow(
         id: "errors",
         parse: $$"""{ "parser": "pattern", "settings": { "pattern": "{{Fixture.Pattern}}" }, "filter": { "attribute": "level", "equals": "ERROR" } }""",
-        fields: """[ { "name": "level", "path": "$.attrs.level" } ]""",
+        attributes: """[ "level" ]""",
         reporters: """[ { "type": "csv", "path": "out/errors.csv" } ]""",
         extra: """, "terminal": { "source": "archiveName", "pattern": "^T(\\d+)_" }"""), 1);
 
     private CycleWorkflow Warnings() => new(_fx.Workflow(
         id: "warnings",
         parse: $$"""{ "parser": "pattern", "settings": { "pattern": "{{Fixture.Pattern}}" }, "filter": { "attribute": "level", "equals": "WARN" } }""",
-        fields: """[ { "name": "level", "path": "$.attrs.level" } ]""",
+        attributes: """[ "level" ]""",
         reporters: """[ { "type": "csv", "path": "out/warnings.csv" } ]""",
         extra: """, "terminal": { "source": "archiveName", "pattern": "^T(\\d+)_" }"""), 3);
 

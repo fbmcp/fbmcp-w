@@ -25,13 +25,7 @@
 
   "report": {
     "runtime": { "on_row_error": "skip" },
-    "input": {
-      "fields": [
-        { "name": "ts",    "type": "timestamp", "format": "epoch_ns" },
-        { "name": "level", "path": "$.attrs.level" },
-        { "name": "msg",   "path": "$.attrs.msg" }
-      ]
-    },
+    "attributes": [ "level", "msg" ],
     "reporters": [ { "type": "sqlite", "path": "out/report.db", "mode": "append" } ]
   },
 

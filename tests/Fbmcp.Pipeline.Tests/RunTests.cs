@@ -102,7 +102,7 @@ public sealed class RunTests : IDisposable
     {
         string path = Fixture.FbmeTestData(cab);
         RunResult r = _fx.Run(_fx.Workflow("""{ "kind": "cab", "match": { "recursive": true } }""", parse: """{ "parser": "lines" }""",
-            fields: """[ { "name": "file", "path": "$.source.path" }, { "name": "line" } ]"""), [path]);
+            attributes: "[]"), [path]);
 
         Assert.True(r.Status == RunStatus.Succeeded, r.Error + string.Join("; ", r.Files.Select(f => f.Error)));
         Assert.NotEmpty(r.Files);
@@ -114,7 +114,7 @@ public sealed class RunTests : IDisposable
     public void Locations_strategy_cannot_read_cab_files_in_place()
     {
         RunResult r = _fx.Run(_fx.Workflow("""{ "kind": "cab", "match": { "recursive": true }, "strategy": "locations" }""",
-            parse: """{ "parser": "lines" }""", fields: """[ { "name": "line" } ]"""), [Fixture.FbmeTestData("cab/mszip.cab")]);
+            parse: """{ "parser": "lines" }""", attributes: "[]"), [Fixture.FbmeTestData("cab/mszip.cab")]);
 
         Assert.Equal(RunStatus.Failed, r.Status);
         Assert.All(r.Files, f => Assert.Contains("cannot be read in place", f.Error, StringComparison.Ordinal));
@@ -127,13 +127,13 @@ public sealed class RunTests : IDisposable
         string zip = _fx.ZipBytes("nested.zip", ("drivers/inner.cab", cab, false), ("other.txt", "x"u8.ToArray(), false));
 
         RunResult r = _fx.Run(_fx.Workflow("""{ "kind": "zipWithCab", "match": { "recursive": true } }""", parse: """{ "parser": "lines" }""",
-            fields: """[ { "name": "inner", "path": "$.source.inner" }, { "name": "file", "path": "$.source.path" }, { "name": "line" } ]"""), [zip]);
+            attributes: "[]"), [zip]);
 
         Assert.True(r.Status == RunStatus.Succeeded, r.Error + string.Join("; ", r.Files.Select(f => f.Error)));
         Assert.NotEmpty(r.Files);
         Assert.All(r.Files, f => Assert.Equal("drivers/inner.cab", f.InnerArchive));
         Assert.Equal(LinesByOracle(Fixture.FbmeTestData("cab/mszip.cab"), FbmeArchiveKind.Cab), r.Report!.RowsOut);
-        Assert.All(_fx.CsvRows(), row => Assert.StartsWith("drivers/inner.cab,", row, StringComparison.Ordinal));
+        Assert.All(_fx.CsvTable(), row => Assert.Equal("drivers/inner.cab", row["inner_archive"]));
     }
 
     [Fact]
@@ -190,7 +190,7 @@ public sealed class RunTests : IDisposable
         string zip = _fx.Zip("colon.zip", entries);
         var wf = _fx.Workflow(
             parse: $$"""{ "parser": "colon", "plugins": [ {{JsonSerializer.Serialize(plugin)}} ] }""",
-            fields: """[ { "name": "file", "path": "$.source.path" } ]""",
+            attributes: "[]",
             reporters: """[ { "type": "null" } ]""");
 
         RunResult[] results = await Task.WhenAll(Enumerable.Range(0, 6).Select(_ => Task.Run(() => _fx.Run(wf, [zip]))));

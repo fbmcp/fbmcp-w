@@ -73,7 +73,7 @@ internal sealed class RemoteFixture : IDisposable
               "extract": { "match": { "extensions": [".log"], "recursive": true } },
               "parse": { "parser": "{{parser}}" },
               "report": {
-                "input": { "fields": [ { "name": "file", "path": "$.source.path" }, { "name": "msg", "path": "$.attrs.msg" } ] },
+                "attributes": [ "msg" ],
                 "reporters": [ { "type": "csv", "path": "out/report.csv" } ]
               }
             }

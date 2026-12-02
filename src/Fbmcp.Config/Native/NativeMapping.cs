@@ -217,7 +217,8 @@ public static class NativeMapping
 
     /// <summary>
     /// The fbmdr config text: the report section with <c>input.format</c> set to ndjson and, with
-    /// <paramref name="standardColumns"/>, the standard columns first (<see cref="ReportColumns"/>). With
+    /// <paramref name="standardColumns"/>, the standard columns and one column per listed attribute
+    /// (<see cref="ReportColumns"/>). With
     /// <paramref name="resolvePath"/>, relative reporter paths and <c>runtime.plugin_dirs</c> are made
     /// absolute, so a run does not depend on the process's current folder. "-" (stdout) is kept.
     /// </summary>
@@ -268,8 +269,9 @@ public static class NativeMapping
         input["format"] = "ndjson";
         if (standardColumns)
         {
-            input["fields"] = ReportColumns.WithStandard(input["fields"] as JsonArray);
+            input["fields"] = ReportColumns.Fields(ReportColumns.Attributes(copy));
         }
+        copy.Remove("attributes");
         return copy.ToJsonString();
     }
 

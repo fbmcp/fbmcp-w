@@ -23,10 +23,6 @@
     <Using Include="Xunit" />
   </ItemGroup>
 
-  <!-- The row hash vectors, kept identical to fbmcp-c's tests/TestData/row-hash-vectors.json. -->
-  <ItemGroup>
-    <None Include="TestData/**" CopyToOutputDirectory="PreserveNewest" />
-  </ItemGroup>
 
   <!-- fbmp's example parser plugin from scripts/build-native.sh, for plugin tests only. -->
   <ItemGroup>

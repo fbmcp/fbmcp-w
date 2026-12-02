@@ -6,8 +6,8 @@
 //   <Z><Q>time</Q><R>component</R><O>module</O><T>level</T> ...details... <J>pid</J><K>tid</K><L>n</L></Z>
 // The details change from record to record (<F>, <Y>, <E>, <P> ...), and some
 // messages run over several lines. The pattern parser matches the first line
-// only, so the pattern stops after <T>: "detail" is the rest of the first line,
-// and "continuation" holds the following lines of a multi-line record.
+// only, so the pattern stops after <T>: "detail" is the rest of the record,
+// including any continuation lines of a multi-line record.
 // Header lines (<HEADER> ...) do not match and are dropped.
 //
 // Every row also gets the standard columns (instance, cycle_id, backup_dir, workflow,
@@ -41,16 +41,7 @@
 
   "report": {
     "runtime": { "on_row_error": "skip" },
-    "input": {
-      "fields": [
-        { "name": "ts",           "type": "timestamp", "format": "epoch_ns" },
-        { "name": "component",    "path": "$.attrs.component" },
-        { "name": "module",       "path": "$.attrs.module" },
-        { "name": "level",        "path": "$.attrs.level" },
-        { "name": "detail",       "path": "$.attrs.detail" },
-        { "name": "continuation", "path": "$.attrs.stacktrace" }
-      ]
-    },
+    "attributes": [ "component", "module", "level", "detail" ],
     "reporters": [ { "type": "sqlite", "path": "out/always-on-gentrace.db", "mode": "append" } ]
   },
 

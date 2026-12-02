@@ -604,7 +604,7 @@
     },
     "report": {
       "type": "object",
-      "description": "fbmdr: its own config schema, passed through. input.format is always ndjson."
+      "description": "fbmdr: its own config schema, passed through, plus attributes: the parsed attributes to report, one text column each. fbmcp-w sets input."
     },
     "bridge": {
       "type": "object",
@@ -615,10 +615,6 @@
             "last",
             "array"
           ]
-        },
-        "includeRaw": {
-          "type": "boolean",
-          "description": "Ignored: the record as written (\"raw\") is always reported now. Kept so older files stay valid."
         }
       },
       "additionalProperties": false,

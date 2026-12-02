@@ -35,7 +35,7 @@ public sealed class ReportColumnTests : IDisposable
     public void Every_row_starts_with_the_standard_columns()
     {
         string zip = _fx.Zip("T12_a.zip", ("logs/app.log", Fixture.LogLines(3), false));
-        var wf = _fx.Workflow(fields: """[ { "name": "file", "path": "$.attrs.msg" }, { "name": "level", "path": "$.attrs.level" } ]""", extra: Terminal);
+        var wf = _fx.Workflow(attributes: """[ "level" ]""", extra: Terminal);
 
         RunResult r = Run(wf, [zip]);
 
@@ -53,7 +53,7 @@ public sealed class ReportColumnTests : IDisposable
         Assert.Equal(r.RunId, row["run_id"]);
         Assert.Equal("12", row["terminal"]);
         Assert.Equal(zip, row["archive"]);
-        Assert.Equal("logs/app.log", row["file"]); // The standard column wins over the workflow's own "file".
+        Assert.Equal("logs/app.log", row["file"]);
         Assert.Equal("1", row["line"]);
         Assert.StartsWith("2026-11-29T10:00:00Z [ERROR]", row["raw"], StringComparison.Ordinal);
 
@@ -63,23 +63,16 @@ public sealed class ReportColumnTests : IDisposable
     }
 
     [Fact]
-    public void Date_time_and_ts_are_reported_only_when_configured()
+    public void Only_the_listed_attributes_become_columns()
     {
         string zip = _fx.Zip("a.zip", ("logs/app.log", Fixture.LogLines(1), false));
-        var plain = _fx.Workflow(fields: """[ { "name": "level", "path": "$.attrs.level" } ]""");
-        Run(plain, [zip]);
-        Dictionary<string, string> row = _fx.CsvTable()[0];
-        Assert.False(row.ContainsKey("ts"));
-        Assert.False(row.ContainsKey("date"));
-        Assert.False(row.ContainsKey("time"));
+        Run(_fx.Workflow(attributes: """[ "level" ]"""), [zip]);
 
-        File.Delete(_fx.Csv);
-        var timed = _fx.Workflow(fields: """[ { "name": "date" }, { "name": "time" }, { "name": "ts", "type": "timestamp", "format": "epoch_ns" } ]""");
-        Run(timed, [zip]);
-        row = _fx.CsvTable()[0];
-        Assert.Equal("2026-11-29", row["date"]);
-        Assert.Equal("10:00:00.000", row["time"]);
-        Assert.StartsWith("2026-11-29", row["ts"], StringComparison.Ordinal);
+        string header = File.ReadLines(_fx.Csv).First();
+        Assert.Equal(string.Join(',', ReportColumns.Standard.Select(c => c.Name)) + ",level", header);
+        Dictionary<string, string> row = _fx.CsvTable()[0];
+        Assert.Equal("ERROR", row["level"]);
+        Assert.Equal("2026-11-29", row["event_date"]);
     }
 
     [Fact]
@@ -90,7 +83,7 @@ public sealed class ReportColumnTests : IDisposable
         string c = _fx.Zip("T3_c.zip", ("logs/app.log", "2026-11-29T10:00:00Z [INFO] t0 app: fine\n", false));
         var wf = _fx.Workflow(
             parse: $$"""{ "parser": "pattern", "settings": { "pattern": "{{Fixture.Pattern}}" }, "filter": { "attribute": "level", "equals": "ERROR" } }""",
-            fields: """[ { "name": "level", "path": "$.attrs.level" } ]""",
+            attributes: """[ "level" ]""",
             extra: Terminal + """, "summary": { "reporters": [ { "type": "csv", "path": "out/summary.csv" } ] }""");
 
         RunResult r = Run(wf, [a, b, c]);
@@ -123,7 +116,7 @@ public sealed class ReportColumnTests : IDisposable
     public void The_summary_can_group_by_attributes_and_day()
     {
         string zip = _fx.Zip("a.zip", ("logs/app.log", Fixture.LogLines(30), false));
-        var wf = _fx.Workflow(fields: """[ { "name": "level", "path": "$.attrs.level" } ]""",
+        var wf = _fx.Workflow(attributes: """[ "level" ]""",
             extra: """, "summary": { "groupBy": [ "attrs.level", "day" ] }""");
 
         RunResult r = Run(wf, [zip]);
@@ -141,7 +134,7 @@ public sealed class ReportColumnTests : IDisposable
         string b = _fx.Zip("T2_b.zip", ("logs/app.log", "2026-11-29T10:00:00Z [INFO] t0 app: fine\n", false));
         var wf = _fx.Workflow(
             parse: $$"""{ "parser": "pattern", "settings": { "pattern": "{{Fixture.Pattern}}" }, "filter": { "attribute": "level", "equals": "ERROR" } }""",
-            fields: """[ { "name": "level", "path": "$.attrs.level" } ]""",
+            attributes: """[ "level" ]""",
             extra: Terminal);
 
         RunResult r = Run(wf, [a, b]);
@@ -159,7 +152,7 @@ public sealed class ReportColumnTests : IDisposable
             ("logs/b.log", "2026-11-29T10:00:00Z [INFO] t0 app: fine\n", false));
         var wf = _fx.Workflow(
             parse: $$"""{ "parser": "pattern", "settings": { "pattern": "{{Fixture.Pattern}}" }, "filter": { "attribute": "level", "equals": "ERROR" } }""",
-            fields: """[ { "name": "level", "path": "$.attrs.level" } ]""",
+            attributes: """[ "level" ]""",
             extra: """, "summary": { "groupBy": [ "file", "day" ] }""");
 
         RunResult r = Run(wf, [zip]);
@@ -176,7 +169,7 @@ public sealed class ReportColumnTests : IDisposable
             ("logs/b.log", "2026-11-29T10:00:00Z [INFO] t0 app: fine\n", false));
         var wf = _fx.Workflow(
             parse: $$"""{ "parser": "pattern", "settings": { "pattern": "{{Fixture.Pattern}}" }, "filter": { "attribute": "level", "equals": "ERROR" } }""",
-            fields: """[ { "name": "level", "path": "$.attrs.level" } ]""",
+            attributes: """[ "level" ]""",
             extra: """, "summary": { "groupBy": [ "archive", "file" ] }""");
 
         RunResult r = Run(wf, [zip]);
@@ -188,7 +181,7 @@ public sealed class ReportColumnTests : IDisposable
     public void The_summary_is_in_run_json()
     {
         string zip = _fx.Zip("T5_a.zip", ("logs/app.log", Fixture.LogLines(3), false));
-        RunResult r = Run(_fx.Workflow(fields: """[ { "name": "level", "path": "$.attrs.level" } ]""", extra: Terminal), [zip]);
+        RunResult r = Run(_fx.Workflow(attributes: """[ "level" ]""", extra: Terminal), [zip]);
 
         using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(r.RunDirectory, WorkflowRunner.RunFileName)));
         var result = doc.RootElement.GetProperty("result");
@@ -202,7 +195,7 @@ public sealed class ReportColumnTests : IDisposable
     public void A_run_waits_for_another_writer_of_the_same_output()
     {
         string zip = _fx.Zip("a.zip", ("logs/app.log", Fixture.LogLines(3), false));
-        var wf = _fx.Workflow(fields: """[ { "name": "level", "path": "$.attrs.level" } ]""");
+        var wf = _fx.Workflow(attributes: """[ "level" ]""");
         Directory.CreateDirectory(Path.GetDirectoryName(_fx.Csv)!);
         OutputLocks.Timeout = TimeSpan.FromMilliseconds(200);
 
@@ -217,14 +210,12 @@ public sealed class ReportColumnTests : IDisposable
     }
 
     [Fact]
-    public void Standard_columns_come_first_and_replace_fields_of_the_same_name()
+    public void Standard_columns_come_first_then_one_text_column_per_attribute()
     {
-        var fields = (System.Text.Json.Nodes.JsonArray)System.Text.Json.Nodes.JsonNode.Parse(
-            """[ { "name": "level" }, { "name": "raw", "path": "$.attrs.x" } ]""")!;
+        var result = ReportColumns.Fields(["level", "a.b"]);
 
-        var result = ReportColumns.WithStandard(fields);
-
-        Assert.Equal([.. ReportColumns.Standard.Select(c => c.Name), "level"], result.Select(f => f!["name"]!.GetValue<string>()));
-        Assert.Equal("$.raw", result.Single(f => f!["name"]!.GetValue<string>() == "raw")!["path"]!.GetValue<string>());
+        Assert.Equal([.. ReportColumns.Standard.Select(c => c.Name), "level", "a.b"], result.Select(f => f!["name"]!.GetValue<string>()));
+        Assert.Equal("$.attrs['a.b']", result.Single(f => f!["name"]!.GetValue<string>() == "a.b")!["path"]!.GetValue<string>());
+        Assert.Equal("string", result.Single(f => f!["name"]!.GetValue<string>() == "level")!["type"]!.GetValue<string>());
     }
 }
