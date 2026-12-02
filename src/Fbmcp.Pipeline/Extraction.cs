@@ -284,7 +284,8 @@ internal sealed class Extraction
             {
                 return FbmeCallbackAction.SkipRestOfFile;
             }
-            state.Sha.AppendData(c.Data);
+            // Hashing every decoded byte cost 6.7 µs per stored row; only audit.hashFiles asks for it.
+            if (_workflow.Audit.HashFiles) state.Sha.AppendData(c.Data);
             FbmpAction action = state.Stream.Feed(c.Data, c.Offset, c.Last);
 
             // fbmp may stop reading early (max records, sorted input past the range): the file is done then too.
@@ -293,7 +294,7 @@ internal sealed class Extraction
                 state.Reported = true;
                 FbmeFileRecord record = c.GetRecord();
                 FbmpResults results = state.Stream.Finish();
-                string? sha = c.Last ? Convert.ToHexStringLower(state.Sha.GetHashAndReset()) : null;
+                string? sha = c.Last && _workflow.Audit.HashFiles ? Convert.ToHexStringLower(state.Sha.GetHashAndReset()) : null;
                 if (!reportQueue.TryEnqueue(record, results, sha))
                 {
                     state.Reported = false;

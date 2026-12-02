@@ -149,6 +149,10 @@ public static class NativeLibraries
 
     private static nint Resolve(string name, Assembly assembly, DllImportSearchPath? searchPath)
     {
+        if (name == Zstd.Library)
+        {
+            return Zstd.Load(assembly, searchPath);
+        }
         if (name is not (FbmeName or FbmpName))
         {
             return 0;

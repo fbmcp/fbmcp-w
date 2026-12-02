@@ -71,10 +71,14 @@ public sealed class RunTests : IDisposable
 
         foreach (string strategy in new[] { "callback", "folder" })
         {
-            RunResult r = _fx.Run(_fx.Workflow($$"""{ "match": { "extensions": [".log"], "recursive": true }, "strategy": "{{strategy}}" }"""), [zip]);
+            RunResult r = _fx.Run(_fx.Workflow($$"""{ "match": { "extensions": [".log"], "recursive": true }, "strategy": "{{strategy}}" }""",
+                extra: """, "audit": { "hashFiles": true }"""), [zip]);
             Assert.Equal(expected, Assert.Single(r.Files).Sha256);
             Assert.False(Directory.Exists(Path.Combine(r.RunDirectory, "extracted")), "extracted files must be deleted (Q12)");
         }
+        // Decoded bytes are hashed only when audit asks: it cost 6.7 µs per stored row (docs/plan.md 1.4).
+        RunResult plain = _fx.Run(_fx.Workflow("""{ "match": { "extensions": [".log"], "recursive": true }, "strategy": "callback" }"""), [zip]);
+        Assert.Null(Assert.Single(plain.Files).Sha256);
     }
 
     [Fact]

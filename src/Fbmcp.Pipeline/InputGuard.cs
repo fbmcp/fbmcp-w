@@ -55,6 +55,20 @@ public static class InputGuard
         return Convert.ToHexStringLower(SHA256.HashData(fs));
     }
 
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<(string Path, long Size, DateTime Written), Lazy<string>> ArchiveHashes = new();
+
+    /// <summary>
+    /// <see cref="Sha256"/> of an archive, once per version of the file: the runs of a cycle read the same archives,
+    /// and hashing each one per run repeated the same work (docs/plan.md 1.4). A changed size or time hashes again.
+    /// </summary>
+    public static string ArchiveSha256(string path)
+    {
+        var info = new FileInfo(path);
+        var key = (path, info.Length, info.LastWriteTimeUtc);
+        if (ArchiveHashes.Count > 4096) ArchiveHashes.Clear();
+        return ArchiveHashes.GetOrAdd(key, k => new Lazy<string>(() => Sha256(k.Path))).Value;
+    }
+
     private static StringComparison PathComparison =>
         OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 

@@ -1,41 +1,73 @@
 // Copyright (c) 2026 Ioannis Brant-Ioannidis
 // SPDX-License-Identifier: MIT
 
+using System.Diagnostics;
 using Fbmcp.Config.Model;
 using Fbmcp.Native.Fbmp;
+using Fbmcp.Pipeline.Segments;
 using Fbmdr;
 
 namespace Fbmcp.Pipeline;
 
 /// <summary>
-/// The report stage: one fbmdr context fed with NDJSON while extraction and parsing run.
-/// fbmdr reads on its own thread; <see cref="Write"/> may be called from any thread.
+/// The report stage. Rows bound for fbmcp-c are encoded as segments straight from fbmp's batches and sent by
+/// <see cref="SegmentSender"/> (docs/plan.md 2.3); rows for any other destination still go to an fbmdr context as
+/// NDJSON, which reads on its own thread. <see cref="Write"/> may be called from any thread.
 /// </summary>
 internal sealed class ReportSink : IDisposable
 {
-    private readonly FbmdrContext _context;
-    private readonly ChunkPipe _pipe = new();
-    private readonly NdjsonRecordWriter _writer;
+    private readonly FbmdrContext? _context;
+    private readonly ChunkPipe? _pipe;
+    private readonly NdjsonRecordWriter? _writer;
+    private readonly Task<ReportStats>? _reader;
+    private readonly SegmentEncoder? _encoder;
+    private readonly SegmentSender? _sender;
     private readonly SummaryAggregator? _summary;
-    private readonly Task<ReportStats> _reader;
+    private readonly SummaryAggregator.LocalAccumulator? _local;
+    private readonly SummaryRows? _summaryRows;
     private readonly object _gate = new();
+    private readonly Stopwatch _clock = Stopwatch.StartNew();
+    private long _bytesIn;
     private bool _completed;
 
-    public ReportSink(string fbmdrConfig, BridgeConfig bridge, RowContext? row = null, SummaryAggregator? summary = null)
+    /// <param name="fbmdrConfig">The fbmdr config of the other destinations, or null when there are none.</param>
+    /// <param name="segments">fbmcp-c's segment endpoint, or null when no row goes to fbmcp-c.</param>
+    /// <param name="attributes">The attributes a row keeps (<c>report.attributes</c>).</param>
+    public ReportSink(
+        string? fbmdrConfig, BridgeConfig bridge, RowContext? row = null, SummaryAggregator? summary = null,
+        SegmentTarget? segments = null, IReadOnlyList<string>? attributes = null)
     {
+        _summary = summary;
+        if (segments is not null)
+        {
+            _encoder = new SegmentEncoder(attributes ?? [], bridge.DuplicateAttributes);
+            _sender = new SegmentSender(segments, row ?? new RowContext());
+            _encoder.OnSegment = _sender.Add;
+            if (summary is not null)
+            {
+                _local = summary.CreateLocal();
+                _summaryRows = new SummaryRows(summary);
+            }
+        }
+        if (fbmdrConfig is null)
+        {
+            return;
+        }
+        _pipe = new ChunkPipe();
         _context = FbmdrContext.FromConfig(fbmdrConfig);
         _writer = new NdjsonRecordWriter(bridge, row);
-        _summary = summary;
+        FbmdrContext context = _context;
+        ChunkPipe pipe = _pipe;
         _reader = Task.Factory.StartNew(
             () =>
             {
                 try
                 {
-                    return _context.ReportStream(_pipe.Reader);
+                    return context.ReportStream(pipe.Reader);
                 }
                 finally
                 {
-                    _pipe.StopReader();
+                    pipe.StopReader();
                 }
             },
             CancellationToken.None,
@@ -43,40 +75,60 @@ internal sealed class ReportSink : IDisposable
             TaskScheduler.Default);
     }
 
-    /// <summary>False once fbmdr stopped reading (it failed or was cancelled): stop producing.</summary>
-    public bool Accepting => !_pipe.ReaderStopped;
+    /// <summary>False once a destination stopped (it failed or was cancelled): stop producing.</summary>
+    public bool Accepting => (_pipe is null || !_pipe.ReaderStopped) && (_sender is null || _sender.Accepting);
 
-    /// <summary>Writes a file's records. Returns false if fbmdr stopped reading.</summary>
+    /// <summary>Writes a file's records. Returns false if a destination stopped.</summary>
     public bool Write(FbmpResults results, FileSource source)
     {
-        lock (_gate)
+        int batchCount = results.BatchCount;
+        var batches = new FbmpBatchView[batchCount];
+        for (int b = 0; b < batchCount; b++)
         {
-            if (_completed || _pipe.ReaderStopped)
-            {
-                return false;
-            }
-            bool ok = true;
-            _writer.Write(results, source, _pipe.Writer, () => ok = _pipe.FlushIfFull(), _summary);
-            return ok && _pipe.Flush();
+            batches[b] = results.GetBatch(b);
         }
+        return Write(results, batches, source);
     }
 
-    /// <summary>Writes a subset of columnar batches belonging to one file. Returns false if fbmdr stopped reading.</summary>
+    /// <summary>Writes a subset of columnar batches belonging to one file. Returns false if a destination stopped.</summary>
     public bool Write(FbmpResults results, IReadOnlyList<FbmpBatchView> batches, FileSource source)
     {
         lock (_gate)
         {
-            if (_completed || _pipe.ReaderStopped)
+            if (_completed || !Accepting)
             {
                 return false;
             }
             bool ok = true;
-            _writer.Write(results, batches, source, _pipe.Writer, () => ok = _pipe.FlushIfFull(), _summary);
-            return ok && _pipe.Flush();
+            if (_encoder is not null)
+            {
+                for (int b = 0; b < batches.Count; b++)
+                {
+                    FbmpBatchView batch = batches[b];
+                    int n = batch.Count;
+                    for (int i = 0; i < n; i++)
+                    {
+                        _encoder.Add(in batch, i, source);
+                        _bytesIn += batch.Raw(i).Length;
+                        _summaryRows?.Add(_local!, in batch, i, source);
+                    }
+                }
+                // A segment never spans two files.
+                _encoder.Finish();
+                ok = _sender!.Accepting;
+            }
+            if (_writer is not null && _pipe is not null)
+            {
+                // Rows are counted once: by the segment path when there is one.
+                _writer.Write(results, batches, source, _pipe.Writer, () => ok &= _pipe.FlushIfFull(), _encoder is null ? _summary : null);
+                ok &= _pipe.Flush();
+            }
+            GC.KeepAlive(results);
+            return ok;
         }
     }
 
-    /// <summary>Ends the input and waits for fbmdr. Throws <see cref="FbmdrException"/> if the report failed.</summary>
+    /// <summary>Ends the input and waits for every destination. Throws if one failed.</summary>
     public ReportStats Complete()
     {
         lock (_gate)
@@ -84,14 +136,30 @@ internal sealed class ReportSink : IDisposable
             if (!_completed)
             {
                 _completed = true;
-                _pipe.CompleteWriting();
+                _encoder?.Finish();
+                _pipe?.CompleteWriting();
+                if (_local is not null) _summary!.Merge(_local);
             }
         }
-        return _reader.GetAwaiter().GetResult();
+        ReportStats? fbmdr = _reader?.GetAwaiter().GetResult();
+        if (_sender is null)
+        {
+            return fbmdr!;
+        }
+        ReporterStats segments = _sender.Complete();
+        var reporters = new List<Fbmdr.ReporterResult>(fbmdr?.Reporters ?? []) { new("fbmcp-c segments", segments) };
+        ulong rows = segments.RowsWritten + (fbmdr?.RowsOut ?? 0);
+        return new ReportStats(
+            (ulong)_bytesIn + (fbmdr?.BytesIn ?? 0), (ulong)_sender.Rows, rows, fbmdr?.RowsRejected ?? 0,
+            segments.Requests + (fbmdr?.Batches ?? 0), _clock.Elapsed, fbmdr?.PeakMemory ?? 0, reporters);
     }
 
-    /// <summary>Asks fbmdr to stop. <see cref="Complete"/> then throws with status Cancelled.</summary>
-    public void Cancel() => _context.Cancel();
+    /// <summary>Asks every destination to stop. <see cref="Complete"/> then throws.</summary>
+    public void Cancel()
+    {
+        _context?.Cancel();
+        _sender?.Cancel();
+    }
 
     public void Dispose()
     {
@@ -100,20 +168,67 @@ internal sealed class ReportSink : IDisposable
             if (!_completed)
             {
                 _completed = true;
-                _context.Cancel();
-                _pipe.CompleteWriting();
+                _context?.Cancel();
+                _sender?.Cancel();
+                _pipe?.CompleteWriting();
             }
         }
         try
         {
-            _reader.GetAwaiter().GetResult();
+            _reader?.GetAwaiter().GetResult();
         }
         catch (FbmdrException)
         {
             // Already reported by Complete, or the run is being torn down.
         }
-        _writer.Dispose();
-        _context.Dispose();
-        _pipe.Dispose();
+        _sender?.Dispose();
+        _writer?.Dispose();
+        _context?.Dispose();
+        _pipe?.Dispose();
+    }
+
+    /// <summary>Feeds the summary from fbmp's batches: the day of each time, and the attribute values a group key names.</summary>
+    private sealed class SummaryRows(SummaryAggregator summary)
+    {
+        private readonly (string Name, byte[] Key)[] _attrs = [.. summary.AttrKeys.Order(StringComparer.Ordinal)
+            .Select(k => (k, System.Text.Encoding.UTF8.GetBytes(k)))];
+        private readonly RowAttr[] _values = new RowAttr[summary.AttrKeys.Count];
+        private long _day = long.MinValue;
+        private string _date = "";
+
+        public void Add(SummaryAggregator.LocalAccumulator local, in FbmpBatchView batch, int i, FileSource source)
+        {
+            bool hasTime = batch.HasTime(i);
+            long ts = batch.TimestampNs(i);
+            string? date = null;
+            if (hasTime && summary.NeedsDay)
+            {
+                long day = SegmentEncoder.FloorDiv(ts, 86_400_000_000_000L);
+                if (day != _day && NdjsonRecordWriter.ToDateTime(ts) is { } t)
+                {
+                    _day = day;
+                    _date = t.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+                }
+                date = _date;
+            }
+            if (_attrs.Length > 0)
+            {
+                int begin = batch.AttrBegin(i), n = batch.AttrCount(i);
+                for (int a = 0; a < _attrs.Length; a++)
+                {
+                    string value = "";
+                    for (int k = 0; k < n; k++)
+                    {
+                        if (batch.AttrKey(begin + k).SequenceEqual(_attrs[a].Key))
+                        {
+                            value = System.Text.Encoding.UTF8.GetString(batch.AttrValue(begin + k));
+                            break;
+                        }
+                    }
+                    _values[a] = new RowAttr { Key = _attrs[a].Name, Value = value, FirstValue = value };
+                }
+            }
+            local.Add(source, hasTime, ts, date, _values);
+        }
     }
 }

@@ -84,7 +84,7 @@ public static class WorkflowRunner
             var hashes = new Dictionary<string, string>(StringComparer.Ordinal);
             foreach (string path in paths)
             {
-                hashes[path] = InputGuard.Sha256(path);
+                hashes[path] = InputGuard.ArchiveSha256(path);
                 events.Emit(RunEventTypes.ArchiveChecked, new JsonObject
                 {
                     ["path"] = path,
@@ -101,9 +101,10 @@ public static class WorkflowRunner
                     plugins.Add(FbmpPluginRegistry.Acquire(request.Workflow.ResolvePath(plugin)));
                 }
 
-                using var fbme = new FbmeContext(NativeMapping.ToFbmeContextOptions(workflow.Extract.Context));
+                // Shared by every run of the process and sized from one CPU budget (docs/plan.md 2.6); never disposed here.
+                FbmeContext fbme = SharedContexts.ForFbme(NativeMapping.ToFbmeContextOptions(workflow.Extract.Context));
                 using var cancel = new FbmeCancelToken();
-                using var fbmp = new FbmpContext(NativeMapping.ToFbmpContextOptions(workflow.Parse.Context));
+                FbmpContext fbmp = SharedContexts.ForFbmp(NativeMapping.ToFbmpContextOptions(workflow.Parse.Context));
                 using FbmpFilter? filter = NativeMapping.CompileFilter(workflow.Parse.Filter);
                 using var session = new FbmpSession(fbmp, workflow.Parse.Parser, workflow.Parse.Settings, filter,
                     NativeMapping.ToFbmpSessionOptions(workflow.Parse.Options));
@@ -125,12 +126,15 @@ public static class WorkflowRunner
                 var toRead = paths.Where(p => terminalOf[p] is not null).ToList();
 
                 string fbmdrConfig = NativeMapping.ToFbmdrConfig(workflow.Report, request.Workflow.ResolvePath);
+                // Rows for fbmcp-c travel as segments; fbmdr keeps the other destinations (docs/plan.md 2.3).
+                (Segments.SegmentTarget? segmentTarget, string? otherReporters) = Segments.SegmentRoute.Split(fbmdrConfig);
                 string? summaryConfig = ReportColumns.SummaryFbmdrConfig(workflow, request.Workflow.ResolvePath);
-                CreateOutputFolders(fbmdrConfig);
+                if (otherReporters is not null) CreateOutputFolders(otherReporters);
                 if (summaryConfig is not null) CreateOutputFolders(summaryConfig);
-                using OutputLocks locks = OutputLocks.Acquire([fbmdrConfig, summaryConfig]);
+                using OutputLocks locks = OutputLocks.Acquire([otherReporters, summaryConfig]);
                 var aggregator = new SummaryAggregator(workflow.Summary.GroupBy);
-                using var sink = new ReportSink(fbmdrConfig, workflow.Bridge, row, aggregator);
+                using var sink = new ReportSink(otherReporters, workflow.Bridge, row, aggregator, segmentTarget,
+                    ReportColumns.Attributes(workflow.Report));
                 using CancellationTokenRegistration onCancel = cancellationToken.Register(() =>
                 {
                     cancel.Cancel();

@@ -65,6 +65,12 @@ internal sealed class SummaryAggregator
         }
     }
 
+    /// <summary>The attribute names the group keys use (<c>attrs.&lt;name&gt;</c>).</summary>
+    public IReadOnlyList<string> AttrKeys => [.. _attrKeyNames.Where((n, i) => _keyKinds[i] == KeyKind.Attr && n.Length > 0).Distinct()];
+
+    /// <summary>True when a group key is the day, so the day of each time is needed.</summary>
+    public bool NeedsDay => _keyKinds.Contains(KeyKind.Day);
+
     /// <summary>Creates a per-chunk accumulator to be filled in parallel and merged via <see cref="Merge"/>.</summary>
     public LocalAccumulator CreateLocal() => new(this);
 
