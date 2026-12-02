@@ -44,8 +44,11 @@ public sealed record FbmeRequest
     /// <summary>Callback output: one thread, in archive order.</summary>
     public bool CallbackSerial { get; init; }
 
-    /// <summary>Callback output: pieces of about <see cref="ChunkSize"/> instead of whole files.</summary>
-    public bool CallbackChunked { get; init; }
+    /// <summary>
+    /// Callback output: pieces of about <see cref="ChunkSize"/> (the default, as in fbme), or whole files when false.
+    /// Whole files are limited to fbme's memory budget divided by its threads.
+    /// </summary>
+    public bool CallbackChunked { get; init; } = true;
 
     /// <summary>0 means 1 MB.</summary>
     public ulong ChunkSize { get; init; }

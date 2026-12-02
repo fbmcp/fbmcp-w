@@ -174,12 +174,29 @@ public sealed class AgentService : IDisposable
                     await Task.Delay(_ctx.Options.IdleDelay, token).ConfigureAwait(false);
                     continue;
                 }
+                // Claim before polling again: until it is claimed, the API offers the same item to this agent
+                // again, and a second claim by the same agent is taken as a retry, so it would run twice.
+                Claim? claim;
+                try
+                {
+                    claim = await ClaimAsync(item, token).ConfigureAwait(false);
+                }
+                catch
+                {
+                    _slots.Release();
+                    throw;
+                }
+                if (claim is null)
+                {
+                    _slots.Release();
+                    continue;
+                }
                 running.RemoveAll(t => t.IsCompleted);
                 running.Add(Task.Run(async () =>
                 {
                     try
                     {
-                        await HandleAsync(item, token).ConfigureAwait(false);
+                        await RunClaimedAsync(claim, token).ConfigureAwait(false);
                     }
                     finally
                     {
@@ -220,6 +237,17 @@ public sealed class AgentService : IDisposable
     public async Task<RunResult?> HandleAsync(WorkItem item, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(item);
+        return await ClaimAsync(item, ct).ConfigureAwait(false) is { } claim
+            ? await RunClaimedAsync(claim, ct).ConfigureAwait(false)
+            : null;
+    }
+
+    /// <summary>A work item this agent holds the lease for, with the run id it will run under.</summary>
+    private sealed record Claim(WorkItem Item, Lease Lease, string RunId, string Actor);
+
+    /// <summary>Claims one work item. Null if it is not to run here (done before, or claimed elsewhere).</summary>
+    private async Task<Claim?> ClaimAsync(WorkItem item, CancellationToken ct)
+    {
         string actor = "remote:" + (string.IsNullOrEmpty(item.RequestedBy) ? "api" : item.RequestedBy);
         try
         {
@@ -254,7 +282,26 @@ public sealed class AgentService : IDisposable
                 ["requestId"] = item.RequestId,
                 ["leaseSeconds"] = lease.LeaseSeconds,
             }, runId, actor);
+            return new Claim(item, lease, runId, actor);
+        }
+        catch (AuditException ex)
+        {
+            Fatal(ex);
+            return null;
+        }
+        catch (RemoteApiException ex)
+        {
+            Log($"work {item.WorkId}: {ex.Message}");
+            return null;
+        }
+    }
 
+    /// <summary>Runs a claimed work item under its lease and reports the result.</summary>
+    private async Task<RunResult?> RunClaimedAsync(Claim claim, CancellationToken ct)
+    {
+        (WorkItem item, Lease lease, string runId, string actor) = claim;
+        try
+        {
             using var events = new RemoteEventsObserver(_ctx.Api, runId, AgentId, item.WorkId, flushInterval: _ctx.Options.EventFlushInterval);
             using var runCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             using var renewStop = new CancellationTokenSource();

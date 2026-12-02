@@ -49,6 +49,57 @@ internal struct FbmpContextOptionsNative
     public int Threads;
     public ulong MemoryBudget;
     public int MaxCpuPercent;
+    public int MemoryBudgetPercent;
+    public ulong MaxMemoryBudget;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct FbmpInputDescNative
+{
+    public int Kind;
+    public byte* Path;
+    public ulong* Offsets;
+    public ulong* Lengths;
+    public nuint RangeCount;
+    public ulong Offset;
+    public ulong Length;
+    public int Codec;
+    public ulong UncompressedSize;
+    public uint Crc32;
+    public ulong SourceId;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct FbmpSpanNative
+{
+    public uint Offset;
+    public uint Length;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct FbmpAttrSpanNative
+{
+    public FbmpSpanNative Key;
+    public FbmpSpanNative Value;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct FbmpBatchViewNative
+{
+    public nuint Count;
+    public uint InputIndex;
+    public long* TimestampsNs;
+    public ushort* TimeFlags;
+    public byte* RecordFlags;
+    public FbmpSpanNative* Raw;
+    public ulong* ByteOffsets;
+    public ulong* LineNumbers;
+    public uint* AttrBegin;
+    public uint* AttrCount;
+    public FbmpAttrSpanNative* Attributes;
+    public nuint AttributeTotal;
+    public byte* Base;
+    public byte* Heap;
 }
 
 internal static unsafe partial class FbmpNative
@@ -102,6 +153,8 @@ internal static unsafe partial class FbmpNative
     [LibraryImport(Lib)]
     internal static partial nint fbmp_session_parse_compressed(
         nint s, byte* archivePath, ulong offset, ulong length, int codec, ulong uncompressedSize, uint crc32, ulong sourceId);
+    [LibraryImport(Lib)]
+    internal static partial nint fbmp_session_parse_inputs(nint s, FbmpInputDescNative* inputs, nuint count);
 
     [LibraryImport(Lib)] internal static partial nint fbmp_stream_open(nint s, byte* name, ulong sourceId);
     [LibraryImport(Lib)] internal static partial int fbmp_stream_feed(nint st, void* data, nuint size, ulong offset, int last);
@@ -113,6 +166,8 @@ internal static unsafe partial class FbmpNative
     [LibraryImport(Lib)] internal static partial int fbmp_results_get(nint r, nuint index, FbmpRecordNative* record);
     [LibraryImport(Lib)]
     internal static partial int fbmp_results_attribute(nint r, nuint index, nuint attribute, FbmpStrNative* key, FbmpStrNative* value);
+    [LibraryImport(Lib)] internal static partial nuint fbmp_results_batch_count(nint r);
+    [LibraryImport(Lib)] internal static partial int fbmp_results_batch(nint r, nuint batchIndex, FbmpBatchViewNative* outView);
     [LibraryImport(Lib)] internal static partial nuint fbmp_results_input_count(nint r);
     [LibraryImport(Lib)] internal static partial int fbmp_results_input_status(nint r, nuint input);
     [LibraryImport(Lib)] internal static partial ulong fbmp_results_input_matched(nint r, nuint input);

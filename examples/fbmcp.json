@@ -5,7 +5,7 @@
   "schemaVersion": 1,
   "instanceId": "example-01",       // unique per instance; reported on every row
   "runtime": {
-    "maxConcurrentRuns": 1,
+    "maxConcurrentRuns": 4,
     "workDir": "./work",
     "allowedInputRoots": []
   },

@@ -31,15 +31,15 @@ fbmcp-w targets **macOS ARM64 and Windows x64** (decided in Q8). Linux is out of
 ### Configuration surface fbmcp-w must expose
 
 **fbme**
-- Context: `threads`, `max_open_archives`, `max_active_archives`, `max_inner_archives`, `memory_budget`, `max_cpu_percent`.
+- Context: `threads`, `max_open_archives`, `max_active_archives`, `max_inner_archives`, `memory_budget`, `max_cpu_percent`, `memory_budget_percent`, `max_memory_budget`.
 - Request, input: `archives`, `kind` or `format`/`inner_format`, size hints.
 - Request, selection: `folder`, `extensions`, `globs`, `path_globs`, `recursive`, `case_sensitive`.
 - Request, nested archives: `inner_detect`, `inner_folder`, `inner_zip_mode`.
-- Request, output: `output` mode (locations / callback / folder), `callback_serial`, `callback_chunked`, `chunk_size`, `skip_crc_check`, `io_mode`.
+- Request, output: `output` mode (locations / callback / folder), `callback_serial`, `callback_whole_file` (config `extract.callback.chunked`, default true), `chunk_size`, `skip_crc_check`, `io_mode`.
 - Request, folder output: `output_dir`, `folder_layout`, `overwrite`, `skip_timestamps`, `skip_attributes`, `durable`.
 
 **fbmp**
-- Context: `threads`, `memory_budget`, `max_cpu_percent`.
+- Context: `threads`, `memory_budget`, `max_cpu_percent`, `memory_budget_percent`, `max_memory_budget`.
 - Session: `parser_name` and its settings (`pattern`, `multiline`, `time_keys`, `delimiter`, `quote`, `header`, `columns`, `quoted_newlines`, `year`, ...).
 - Options: `copy_strings`, `line_numbers`, `multiline`, `keep_malformed`, `assume_sorted`, `default_year`, `max_records`, `encoding`.
 - Filter: `all`, `none`, `time_range`, `text` (contains / equals / prefix / exists), `attribute`, `regex`, `and`, `or`, `not`.
@@ -179,7 +179,7 @@ One fbmcp-w instance runs **several named workflows** (decided in Q9). So the co
   "schemaVersion": 1,
   "instanceId": "lab-mac-01",        // agent id towards the remote API
   "runtime": {
-    "maxConcurrentRuns": 1,
+    "maxConcurrentRuns": 4,
     "workDir": "./work",
     "allowedInputRoots": []          // empty = no limit (local); required in remote mode
   },
@@ -487,7 +487,7 @@ Read-only commands (`config show`, `config schema`, `workflow list`, `workflow h
 | Q15 | Terminal | Per workflow: machine name, regex on the archive name, or regex on a file in the same or another archive; `onMissing` per workflow (10.2). |
 | Q16 | Report columns | Fixed standard columns on every row, including the event details and the row hashes for fbmcp-c; `ts`, `date`, `time` and attributes under their own names only when configured (10.3). |
 | Q17 | Filters | One filter per workflow. Several workflows may analyze the same archives with different filters. |
-| Q18 | Aggregation | Configurable `groupBy`, default `terminal`, reported separately with its own reporters (10.4). |
+| Q18 | Aggregation | Configurable `groupBy`, default `terminal` and `day`, reported separately with its own reporters (10.4). |
 | Q19 | Cycle | All workflows in `workflowsDir`, on an input folder (scheduled) or on archives passed in (10.5). |
 | Q20 | Backup | Per instance, `copy` or `move`, laid out per date and cycle; failed archives go to `failed/`. |
 | Q21 | Several workflows on the same archives | Separate runs inside one cycle; shared extraction later. |
@@ -603,13 +603,14 @@ The matched rows and their aggregation are reported separately. A workflow's `su
 
 ```jsonc
 "summary": {
-  "groupBy": ["terminal"],             // default; also archive, file, day, attrs.<key>
+  "groupBy": ["terminal", "day"],      // default; also archive, file, attrs.<key>
   "reporters": [ { "type": "sqlite", "path": "out/summary.db", "table": "summary", "mode": "append" } ]
 }
 ```
 
 - One summary row per group: the run columns (`instance` to `run_id`), the group columns, `matched`, `first_ts`, `last_ts`.
-- When `groupBy` uses only `terminal`, `archive` and `file`, groups without matches get a row with `matched` 0, so "nothing found" differs from "not checked".
+- `day` is in the default so the portal can draw matches over time from the summaries alone, without reading the detail rows.
+- When `groupBy` uses only `terminal`, `archive`, `file` and `day`, groups without matches get a row with `matched` 0, so "nothing found" differs from "not checked". The day is only known from a matched record, so such a row has an empty `day`. It is left out when the same terminal, archive or file has a day with matches.
 - The summary is also in the run result (`run.json`, the remote `run.result`). Without reporters it is only there.
 - Each workflow has one filter (Q17). The workflow id, revision and hash on every row tie it to its filter, extract settings and terminal method.
 

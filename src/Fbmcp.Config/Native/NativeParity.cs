@@ -33,6 +33,8 @@ public static class NativeParity
                 ["max_inner_archives"] = Entry.Config("extract.context.maxInnerArchives"),
                 ["memory_budget"] = Entry.Config("extract.context.memoryBudgetMb"),
                 ["max_cpu_percent"] = Entry.Config("extract.context.maxCpuPercent"),
+                ["memory_budget_percent"] = Entry.Config("extract.context.memoryBudgetPercent"),
+                ["max_memory_budget"] = Entry.Config("extract.context.maxMemoryBudgetMb"),
             },
             ["fbme_request"] = new Dictionary<string, Entry>(StringComparer.Ordinal)
             {
@@ -56,7 +58,7 @@ public static class NativeParity
                 ["callback"] = Entry.Internal("the pipeline's bridge to fbmp"),
                 ["callback_user"] = Entry.Internal("the pipeline's bridge to fbmp"),
                 ["callback_serial"] = Entry.Config("extract.callback.serial"),
-                ["callback_chunked"] = Entry.Config("extract.callback.chunked"),
+                ["callback_whole_file"] = Entry.Config("extract.callback.chunked"),
                 ["chunk_size"] = Entry.Config("extract.callback.chunkSizeKb"),
                 ["skip_crc_check"] = Entry.Config("extract.callback.skipCrcCheck"),
                 ["io_mode"] = Entry.Config("extract.ioMode"),
@@ -78,6 +80,8 @@ public static class NativeParity
                 ["threads"] = Entry.Config("parse.context.threads"),
                 ["memory_budget"] = Entry.Config("parse.context.memoryBudgetMb"),
                 ["max_cpu_percent"] = Entry.Config("parse.context.maxCpuPercent"),
+                ["memory_budget_percent"] = Entry.Config("parse.context.memoryBudgetPercent"),
+                ["max_memory_budget"] = Entry.Config("parse.context.maxMemoryBudgetMb"),
             },
             ["fbmp_options"] = new Dictionary<string, Entry>(StringComparer.Ordinal)
             {

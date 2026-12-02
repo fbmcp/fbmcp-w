@@ -25,6 +25,10 @@ public class AbiTests
         { "fbmp_record", typeof(FbmpRecordNative) },
         { "fbmp_options", typeof(FbmpOptionsNative) },
         { "fbmp_context_options", typeof(FbmpContextOptionsNative) },
+        { "fbmp_input_desc", typeof(FbmpInputDescNative) },
+        { "fbmp_span", typeof(FbmpSpanNative) },
+        { "fbmp_attr_span", typeof(FbmpAttrSpanNative) },
+        { "fbmp_batch_view", typeof(FbmpBatchViewNative) },
     };
 
     private static readonly JsonElement Abi = LoadAbi();

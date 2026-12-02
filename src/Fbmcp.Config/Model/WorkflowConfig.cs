@@ -88,7 +88,15 @@ public sealed record ExtractContextConfig
     public int MaxOpenArchives { get; set; }
     public int MaxActiveArchives { get; set; }
     public int MaxInnerArchives { get; set; }
+
+    [Description("0 means memoryBudgetPercent of RAM, at most maxMemoryBudgetMb. A whole file (callback.chunked false) may be at most this divided by threads.")]
     public ulong MemoryBudgetMb { get; set; }
+
+    [Description("Used when memoryBudgetMb is 0: the share of RAM for the budget, 1-100. 0 means 75.")]
+    public int MemoryBudgetPercent { get; set; }
+
+    [Description("Used when memoryBudgetMb is 0: the upper bound of the budget. 0 means 16 GB.")]
+    public ulong MaxMemoryBudgetMb { get; set; }
 
     [Description("1-100; 0 means no limit.")]
     public int MaxCpuPercent { get; set; }
@@ -126,8 +134,8 @@ public sealed record CallbackConfig
     [Description("One thread, in archive order.")]
     public bool Serial { get; set; }
 
-    [Description("Hand files over in pieces of chunkSizeKb instead of whole.")]
-    public bool Chunked { get; set; }
+    [Description("Hand files over in pieces of chunkSizeKb (default). false: whole files, at most fbme's memory budget divided by its threads each.")]
+    public bool Chunked { get; set; } = true;
 
     [Description("0 means 1024 (1 MB).")]
     public ulong ChunkSizeKb { get; set; }
@@ -181,8 +189,14 @@ public sealed record ParseContextConfig
     [Description("0 means the number of performance cores.")]
     public int Threads { get; set; }
 
-    [Description("0 means 25% of RAM, at most 16 GB.")]
+    [Description("0 means memoryBudgetPercent of RAM, at most maxMemoryBudgetMb.")]
     public ulong MemoryBudgetMb { get; set; }
+
+    [Description("Used when memoryBudgetMb is 0: the share of RAM for the budget, 1-100. 0 means 75.")]
+    public int MemoryBudgetPercent { get; set; }
+
+    [Description("Used when memoryBudgetMb is 0: the upper bound of the budget. 0 means 16 GB.")]
+    public ulong MaxMemoryBudgetMb { get; set; }
 
     [Description("1-100; 0 means 100.")]
     public int MaxCpuPercent { get; set; }
@@ -257,8 +271,8 @@ public sealed record TerminalMissingConfig
 
 public sealed record SummaryConfig
 {
-    [Description("The group columns: terminal, archive, file, day, or attrs.<key> for a parsed attribute.")]
-    public IReadOnlyList<string> GroupBy { get; set; } = ["terminal"];
+    [Description("The group columns: terminal, archive, file, day, or attrs.<key> for a parsed attribute. Default: terminal, day.")]
+    public IReadOnlyList<string> GroupBy { get; set; } = ["terminal", "day"];
 
     [Description("fbmdr reporters for the summary rows, in fbmdr's own schema. Empty: the summary is only in the run result.")]
     public JsonArray Reporters { get; set; } = [];

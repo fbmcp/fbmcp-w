@@ -31,6 +31,14 @@ internal sealed partial class FakeApi : HttpMessageHandler
 
     public int LeaseSeconds { get; set; } = 30;
 
+    /// <summary>
+    /// Like fbmcp-c: an offered item is offered again until it is claimed, and the same agent may claim it again.
+    /// </summary>
+    public bool ReofferUntilClaimed { get; set; }
+
+    /// <summary>How many claims each work id got.</summary>
+    public Dictionary<string, int> ClaimCounts { get; } = new(StringComparer.Ordinal);
+
     /// <summary>When set, every call fails as if the network were down.</summary>
     public bool Down { get; set; }
 
@@ -195,9 +203,11 @@ internal sealed partial class FakeApi : HttpMessageHandler
         }
         if ((m = WorkPath().Match(path)).Success)
         {
-            WorkItem? next = _offered.FirstOrDefault();
+            WorkItem? next = ReofferUntilClaimed
+                ? _offered.FirstOrDefault(w => !_claims.ContainsKey(w.WorkId))
+                : _offered.FirstOrDefault();
             if (next is null) return new HttpResponseMessage(HttpStatusCode.NoContent);
-            _offered.RemoveAt(0);
+            if (!ReofferUntilClaimed) _offered.RemoveAt(0);
             return Json(next, RemoteJsonContext.Default.WorkItem);
         }
         if ((m = ClaimPath().Match(path)).Success)
@@ -207,6 +217,7 @@ internal sealed partial class FakeApi : HttpMessageHandler
             if (_claims.TryGetValue(workId, out var holder) && holder.Agent != claim.AgentId) return new HttpResponseMessage(HttpStatusCode.Conflict);
             string leaseId = Guid.NewGuid().ToString("N");
             _claims[workId] = (claim.AgentId, leaseId);
+            ClaimCounts[workId] = ClaimCounts.GetValueOrDefault(workId) + 1;
             return Json(new Lease { LeaseId = leaseId, LeaseSeconds = LeaseSeconds }, RemoteJsonContext.Default.Lease);
         }
         if ((m = LeasePath().Match(path)).Success)

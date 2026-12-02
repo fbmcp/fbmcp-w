@@ -2,10 +2,12 @@
 // SPDX-License-Identifier: MIT
 
 using System.Buffers;
+using System.Collections.Concurrent;
+using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
-using System.Text.Unicode;
 using Fbmcp.Config.Model;
 using Fbmcp.Native.Fbmp;
 
@@ -53,16 +55,19 @@ public sealed record RowContext
 /// wall-clock date and time (docs/plan.md, 10.3). Text that is not valid UTF-8 is written with
 /// replacement characters instead of failing the run.
 /// </summary>
-internal sealed class NdjsonRecordWriter
+internal sealed class NdjsonRecordWriter : IDisposable
 {
     private static readonly JsonWriterOptions Options = new()
     {
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-        SkipValidation = false,
+        SkipValidation = true,
     };
 
     private readonly BridgeConfig _bridge;
     private readonly byte[] _run;
+    private readonly ConcurrentBag<WorkerState> _workerPool = new();
+    private readonly WorkerState _seqState = new();
+    private ArrayBufferWriter<byte>[]? _waveBuffers;
 
     public NdjsonRecordWriter(BridgeConfig bridge, RowContext? row = null)
     {
@@ -70,50 +75,304 @@ internal sealed class NdjsonRecordWriter
         _run = (row ?? new RowContext()).ToJson();
     }
 
-    /// <summary>Writes every record of <paramref name="results"/>. Calls <paramref name="afterRecord"/> after each line; it returns false to stop.</summary>
-    public long Write(FbmpResults results, FileSource source, IBufferWriter<byte> output, Func<bool> afterRecord)
+    public void Dispose()
+    {
+        _seqState.Dispose();
+        while (_workerPool.TryTake(out WorkerState? s))
+        {
+            s.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// Writes every record of <paramref name="results"/>. Calls <paramref name="afterRecord"/> after each line
+    /// or slice; it returns false to stop. When <paramref name="summary"/> is provided, counts are accumulated
+    /// during the parallel wave and merged in record order.
+    /// </summary>
+    public long Write(
+        FbmpResults results, FileSource source, IBufferWriter<byte> output, Func<bool> afterRecord,
+        SummaryAggregator? summary = null)
+    {
+        int batchCount = results.BatchCount;
+        if (batchCount == 0)
+        {
+            return 0;
+        }
+        var batches = new FbmpBatchView[batchCount];
+        for (int b = 0; b < batchCount; b++)
+        {
+            batches[b] = results.GetBatch(b);
+        }
+        return Write(results, batches, source, output, afterRecord, summary);
+    }
+
+    /// <summary>
+    /// Writes every record in <paramref name="batches"/> (views belonging to <paramref name="results"/>).
+    /// Zero per-row and zero per-attribute P/Invoke calls.
+    /// </summary>
+    public long Write(
+        FbmpResults results, IReadOnlyList<FbmpBatchView> batches, FileSource source,
+        IBufferWriter<byte> output, Func<bool> afterRecord, SummaryAggregator? summary = null)
+    {
+        int count = 0;
+        for (int b = 0; b < batches.Count; b++)
+        {
+            count += batches[b].Count;
+        }
+        if (count == 0)
+        {
+            return 0;
+        }
+        var fileBase = new FileSimHashBase(source.Path, source.Terminal);
+        if (count < 256)
+        {
+            long seqWritten = WriteSequential(batches, source, in fileBase, output, afterRecord, summary);
+            GC.KeepAlive(results);
+            return seqWritten;
+        }
+
+        // Encode, hash, and aggregate summaries in parallel waves so all cores saturate RowHash/SimHash/JSON
+        // while keeping peak memory bounded and feeding fbmdr continuously in exact record order.
+        const int chunkSize = 1024;
+        var chunks = new List<(int BatchIdx, int RowStart, int RowEnd)>((count + chunkSize - 1) / chunkSize);
+        for (int b = 0; b < batches.Count; b++)
+        {
+            int bc = batches[b].Count;
+            for (int s = 0; s < bc; s += chunkSize)
+            {
+                chunks.Add((b, s, Math.Min(s + chunkSize, bc)));
+            }
+        }
+
+        int workers = Math.Max(1, Environment.ProcessorCount);
+        long written = 0;
+
+        if (_waveBuffers is null || _waveBuffers.Length < workers)
+        {
+            _waveBuffers = new ArrayBufferWriter<byte>[workers];
+            for (int i = 0; i < workers; i++)
+            {
+                _waveBuffers[i] = new ArrayBufferWriter<byte>(chunkSize * 512);
+            }
+        }
+        ArrayBufferWriter<byte>[] waveBuffers = _waveBuffers;
+        SummaryAggregator.LocalAccumulator[]? chunkSummaries = null;
+        if (summary is not null)
+        {
+            int slots = Math.Min(workers, chunks.Count);
+            chunkSummaries = new SummaryAggregator.LocalAccumulator[slots];
+            for (int i = 0; i < slots; i++)
+            {
+                chunkSummaries[i] = summary.CreateLocal();
+            }
+        }
+
+        for (int waveStart = 0; waveStart < chunks.Count; waveStart += workers)
+        {
+            int numChunks = Math.Min(workers, chunks.Count - waveStart);
+
+            Parallel.For(
+                0,
+                numChunks,
+                new ParallelOptions { MaxDegreeOfParallelism = workers },
+                () => _workerPool.TryTake(out WorkerState? s) ? s : new WorkerState(),
+                (c, _, state) =>
+                {
+                    (int batchIdx, int start, int end) = chunks[waveStart + c];
+                    FbmpBatchView batch = batches[batchIdx];
+                    ArrayBufferWriter<byte> buf = waveBuffers[c];
+                    buf.ResetWrittenCount();
+                    SummaryAggregator.LocalAccumulator? localSummary = chunkSummaries is not null ? chunkSummaries[c] : null;
+                    localSummary?.Clear();
+
+                    Utf8JsonWriter w = state.RecordWriter;
+                    w.Reset(buf);
+                    for (int i = start; i < end; i++)
+                    {
+                        WriteRecord(w, in batch, i, source, in fileBase, state, localSummary);
+                        w.Flush();
+                        buf.Write("\n"u8);
+                        w.Reset(buf);
+                    }
+                    return state;
+                },
+                state => _workerPool.Add(state));
+
+            for (int c = 0; c < numChunks; c++)
+            {
+                ArrayBufferWriter<byte> buf = waveBuffers[c];
+                ReadOnlySpan<byte> span = buf.WrittenSpan;
+                int sliceStart = 0;
+                while (sliceStart < span.Length)
+                {
+                    int take = Math.Min(65536, span.Length - sliceStart);
+                    output.Write(span.Slice(sliceStart, take));
+                    sliceStart += take;
+                    if (!afterRecord())
+                    {
+                        GC.KeepAlive(results);
+                        return written;
+                    }
+                }
+                if (chunkSummaries is not null)
+                {
+                    summary!.Merge(chunkSummaries[c]);
+                }
+                (_, int start, int end) = chunks[waveStart + c];
+                written += end - start;
+                if (buf.Capacity > (8 << 20))
+                {
+                    waveBuffers[c] = new ArrayBufferWriter<byte>(chunkSize * 512);
+                }
+            }
+        }
+        GC.KeepAlive(results);
+        return written;
+    }
+
+    private long WriteSequential(
+        IReadOnlyList<FbmpBatchView> batches, FileSource source, in FileSimHashBase fileBase, IBufferWriter<byte> output,
+        Func<bool> afterRecord, SummaryAggregator? summary)
     {
         long written = 0;
-        using var w = new Utf8JsonWriter(output, Options);
-        var attrs = new ArrayBufferWriter<byte>(1024);
-        using var attrsWriter = new Utf8JsonWriter(attrs, Options);
-        int count = results.Count;
-        for (int i = 0; i < count; i++)
+        WorkerState state = _seqState;
+        Utf8JsonWriter w = state.RecordWriter;
+        w.Reset(output);
+        SummaryAggregator.LocalAccumulator? localSummary = summary?.CreateLocal();
+        try
         {
-            WriteRecord(w, results[i], source, attrs, attrsWriter);
-            w.Flush();
-            output.Write("\n"u8);
-            w.Reset(output);
-            written++;
-            if (!afterRecord())
+            for (int b = 0; b < batches.Count; b++)
             {
-                break;
+                FbmpBatchView batch = batches[b];
+                int count = batch.Count;
+                for (int i = 0; i < count; i++)
+                {
+                    WriteRecord(w, in batch, i, source, in fileBase, state, localSummary);
+                    w.Flush();
+                    output.Write("\n"u8);
+                    w.Reset(output);
+                    written++;
+                    if (!afterRecord())
+                    {
+                        return written;
+                    }
+                }
+            }
+        }
+        finally
+        {
+            if (localSummary is not null)
+            {
+                summary!.Merge(localSummary);
             }
         }
         return written;
     }
 
-    private void WriteRecord(Utf8JsonWriter w, FbmpRecord r, FileSource source, ArrayBufferWriter<byte> attrs, Utf8JsonWriter attrsWriter)
+    private void WriteRecord(
+        Utf8JsonWriter w, in FbmpBatchView batch, int rowIndex, FileSource source, in FileSimHashBase fileBase,
+        WorkerState state, SummaryAggregator.LocalAccumulator? localSummary)
     {
-        // The attributes first, into a scratch buffer: they are written twice (as an object and as JSON
-        // text for the event_attrs column) and hashed (docs/plan.md, 10.3).
+        // Read attributes directly from columnar spans, deduplicate in managed code, and sort by ordinal
+        // key order so the same sorted list drives attrs, attrs_json, canonical row_hash, SimHash, and SummaryAggregator.
+        List<RowAttr> attrList = state.AttrList;
+        attrList.Clear();
+        int attrBegin = batch.AttrBegin(rowIndex);
+        int n = batch.AttrCount(rowIndex);
+        DuplicateAttributes dupMode = _bridge.DuplicateAttributes;
+        for (int a = 0; a < n; a++)
+        {
+            int attrIdx = attrBegin + a;
+            ReadOnlySpan<byte> attrKey = batch.AttrKey(attrIdx);
+            ReadOnlySpan<byte> attrVal = batch.AttrValue(attrIdx);
+            string key = state.DecodeKey(attrKey);
+            int existing = -1;
+            Span<RowAttr> curSpan = CollectionsMarshal.AsSpan(attrList);
+            for (int k = 0; k < curSpan.Length; k++)
+            {
+                if (string.Equals(curSpan[k].Key, key, StringComparison.Ordinal))
+                {
+                    existing = k;
+                    break;
+                }
+            }
+            if (existing < 0)
+            {
+                string val = Encoding.UTF8.GetString(attrVal);
+                attrList.Add(new RowAttr { Key = key, Value = val, FirstValue = val, Values = null });
+            }
+            else
+            {
+                switch (dupMode)
+                {
+                    case DuplicateAttributes.First:
+                        break;
+                    case DuplicateAttributes.Last:
+                        curSpan[existing].Value = Encoding.UTF8.GetString(attrVal);
+                        break;
+                    default:
+                        ref RowAttr entry = ref curSpan[existing];
+                        string val = Encoding.UTF8.GetString(attrVal);
+                        if (entry.Values is null)
+                        {
+                            entry.Values = [entry.Value, val];
+                        }
+                        else
+                        {
+                            entry.Values.Add(val);
+                        }
+                        break;
+                }
+            }
+        }
+
+        Span<RowAttr> sortedAttrs = CollectionsMarshal.AsSpan(attrList);
+        if (sortedAttrs.Length > 1)
+        {
+            SortAttrs(sortedAttrs);
+        }
+
+        ArrayBufferWriter<byte> attrs = state.Attrs;
+        Utf8JsonWriter attrsWriter = state.AttrsWriter;
         attrs.ResetWrittenCount();
         attrsWriter.Reset(attrs);
         attrsWriter.WriteStartObject();
-        WriteAttributes(attrsWriter, r);
+        for (int i = 0; i < sortedAttrs.Length; i++)
+        {
+            ref readonly RowAttr e = ref sortedAttrs[i];
+            attrsWriter.WritePropertyName(e.Key);
+            if (e.Values is { } list)
+            {
+                attrsWriter.WriteStartArray();
+                for (int j = 0; j < list.Count; j++)
+                {
+                    attrsWriter.WriteStringValue(list[j]);
+                }
+                attrsWriter.WriteEndArray();
+            }
+            else
+            {
+                attrsWriter.WriteStringValue(e.Value);
+            }
+        }
         attrsWriter.WriteEndObject();
         attrsWriter.Flush();
         ReadOnlySpan<byte> attrsJson = attrs.WrittenSpan;
 
-        long? ts = r.HasTime ? r.TimestampNs : null;
+        bool hasTime = batch.HasTime(rowIndex);
+        long timestampNs = batch.TimestampNs(rowIndex);
+        long? ts = hasTime ? timestampNs : null;
         string? date = null, time = null;
-        if (r.HasTime && ToDateTime(r.TimestampNs) is { } t)
+        if (hasTime && ToDateTime(timestampNs) is { } t)
         {
-            date = t.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
-            time = t.ToString("HH:mm:ss.fff", System.Globalization.CultureInfo.InvariantCulture);
+            date = state.FormatDate(t);
+            time = t.ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture);
         }
         // As WriteValue writes it: invalid UTF-8 becomes replacement characters.
-        string raw = Encoding.UTF8.GetString(r.Raw);
+        string raw = Encoding.UTF8.GetString(batch.Raw(rowIndex));
+        ulong lineNumber = batch.LineNumber(rowIndex);
+        ulong byteOffset = batch.ByteOffset(rowIndex);
+        byte flags = batch.Flags(rowIndex);
 
         w.WriteStartObject();
         if (ts is { } tsValue)
@@ -124,7 +383,7 @@ internal sealed class NdjsonRecordWriter
         {
             w.WriteNull("ts"u8);
         }
-        w.WriteBoolean("has_time"u8, r.HasTime);
+        w.WriteBoolean("has_time"u8, hasTime);
         if (date is not null)
         {
             w.WriteString("date"u8, date);
@@ -135,11 +394,11 @@ internal sealed class NdjsonRecordWriter
             w.WriteNull("date"u8);
             w.WriteNull("time"u8);
         }
-        w.WriteNumber("line"u8, r.LineNumber);
-        w.WriteNumber("offset"u8, r.ByteOffset);
-        if (r.Flags != 0)
+        w.WriteNumber("line"u8, lineNumber);
+        w.WriteNumber("offset"u8, byteOffset);
+        if (flags != 0)
         {
-            w.WriteNumber("flags"u8, r.Flags);
+            w.WriteNumber("flags"u8, flags);
         }
         w.WriteString("raw"u8, raw);
 
@@ -157,76 +416,39 @@ internal sealed class NdjsonRecordWriter
         w.WriteRawValue(attrsJson, skipInputValidation: true);
         w.WriteString("attrs_json"u8, attrsJson);
 
+        Span<byte> rowHashHex = stackalloc byte[64];
+        long simHash = RowHashes.ComputeBoth(
+            attrsJson, sortedAttrs, in fileBase, date, source.Path, source.InnerArchive,
+            checked((long)lineNumber), raw, source.Terminal, time, ts,
+            state.HashScratch, state.HashWriter, rowHashHex, state.RawSimCache);
         w.WriteStartObject("hash"u8);
-        w.WriteString("row"u8, RowHashes.RowHash(attrsJson, date, source.Path, source.InnerArchive, checked((long)r.LineNumber), raw, source.Terminal, time, ts));
-        w.WriteNumber("sim"u8, RowHashes.SimHash(attrsJson, source.Path, raw, source.Terminal));
+        w.WriteString("row"u8, (ReadOnlySpan<byte>)rowHashHex);
+        w.WriteNumber("sim"u8, simHash);
         w.WriteNumber("version"u8, RowHashes.Version);
         w.WriteEndObject();
         w.WriteEndObject();
+
+        localSummary?.Add(source, hasTime, timestampNs, date, sortedAttrs);
     }
 
-    private void WriteAttributes(Utf8JsonWriter w, FbmpRecord r)
+    private static void SortAttrs(Span<RowAttr> span)
     {
-        int n = r.AttributeCount;
-        for (int a = 0; a < n; a++)
+        if (span.Length <= 32)
         {
-            FbmpKeyValue attr = r.GetAttribute(a);
-            switch (_bridge.DuplicateAttributes)
+            for (int i = 1; i < span.Length; i++)
             {
-                case DuplicateAttributes.First:
-                    if (!KeyBefore(r, attr.Key, a))
-                    {
-                        WriteText(w, attr.Key, attr.Value);
-                    }
-                    break;
-                case DuplicateAttributes.Last:
-                    if (!KeyAfter(r, attr.Key, a))
-                    {
-                        WriteText(w, attr.Key, attr.Value);
-                    }
-                    break;
-                default:
-                    if (KeyBefore(r, attr.Key, a))
-                    {
-                        break;
-                    }
-                    if (!KeyAfter(r, attr.Key, a))
-                    {
-                        WriteText(w, attr.Key, attr.Value);
-                        break;
-                    }
-                    WritePropertyName(w, attr.Key);
-                    w.WriteStartArray();
-                    for (int b = a; b < n; b++)
-                    {
-                        FbmpKeyValue other = r.GetAttribute(b);
-                        if (other.Key.SequenceEqual(attr.Key))
-                        {
-                            WriteValue(w, other.Value);
-                        }
-                    }
-                    w.WriteEndArray();
-                    break;
+                RowAttr cur = span[i];
+                int j = i - 1;
+                while (j >= 0 && string.CompareOrdinal(span[j].Key, cur.Key) > 0)
+                {
+                    span[j + 1] = span[j];
+                    j--;
+                }
+                span[j + 1] = cur;
             }
+            return;
         }
-    }
-
-    private static bool KeyBefore(FbmpRecord r, ReadOnlySpan<byte> key, int a)
-    {
-        for (int b = 0; b < a; b++)
-        {
-            if (r.GetAttribute(b).Key.SequenceEqual(key)) return true;
-        }
-        return false;
-    }
-
-    private static bool KeyAfter(FbmpRecord r, ReadOnlySpan<byte> key, int a)
-    {
-        for (int b = a + 1; b < r.AttributeCount; b++)
-        {
-            if (r.GetAttribute(b).Key.SequenceEqual(key)) return true;
-        }
-        return false;
+        span.Sort(static (a, b) => string.CompareOrdinal(a.Key, b.Key));
     }
 
     /// <summary>fbmp's timestamp as a date and time, or null when it is out of range.</summary>
@@ -238,21 +460,64 @@ internal sealed class NdjsonRecordWriter
         return ticks < min || ticks > max ? null : DateTime.UnixEpoch.AddTicks(ticks);
     }
 
-    private static void WriteText(Utf8JsonWriter w, ReadOnlySpan<byte> key, ReadOnlySpan<byte> value)
+    private sealed class WorkerState : IDisposable
     {
-        WritePropertyName(w, key);
-        WriteValue(w, value);
-    }
+        public readonly ArrayBufferWriter<byte> Attrs = new(1024);
+        public readonly ArrayBufferWriter<byte> HashScratch = new(2048);
+        public readonly Utf8JsonWriter RecordWriter;
+        public readonly Utf8JsonWriter AttrsWriter;
+        public readonly Utf8JsonWriter HashWriter;
+        public readonly Dictionary<string, int[]> RawSimCache = new(64, StringComparer.Ordinal);
+        public readonly List<RowAttr> AttrList = new(16);
+        private readonly List<(byte[] Utf8, string Text)> _keyCache = new(16);
+        private long _lastDayNumber = -1;
+        private string _lastDate = "";
 
-    private static void WritePropertyName(Utf8JsonWriter w, ReadOnlySpan<byte> key)
-    {
-        if (Utf8.IsValid(key)) w.WritePropertyName(key);
-        else w.WritePropertyName(Encoding.UTF8.GetString(key));
-    }
+        public WorkerState()
+        {
+            RecordWriter = new Utf8JsonWriter(Attrs, Options);
+            AttrsWriter = new Utf8JsonWriter(Attrs, Options);
+            HashWriter = new Utf8JsonWriter(HashScratch, RowHashes.Canonical);
+        }
 
-    private static void WriteValue(Utf8JsonWriter w, ReadOnlySpan<byte> value)
-    {
-        if (Utf8.IsValid(value)) w.WriteStringValue(value);
-        else w.WriteStringValue(Encoding.UTF8.GetString(value));
+        public string DecodeKey(ReadOnlySpan<byte> utf8)
+        {
+            if (utf8.Length <= 64)
+            {
+                for (int i = 0; i < _keyCache.Count; i++)
+                {
+                    if (utf8.SequenceEqual(_keyCache[i].Utf8))
+                    {
+                        return _keyCache[i].Text;
+                    }
+                }
+                string s = Encoding.UTF8.GetString(utf8);
+                if (_keyCache.Count < 64)
+                {
+                    _keyCache.Add((utf8.ToArray(), s));
+                }
+                return s;
+            }
+            return Encoding.UTF8.GetString(utf8);
+        }
+
+        public string FormatDate(DateTime t)
+        {
+            long day = t.Ticks / TimeSpan.TicksPerDay;
+            if (day == _lastDayNumber)
+            {
+                return _lastDate;
+            }
+            _lastDayNumber = day;
+            _lastDate = t.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            return _lastDate;
+        }
+
+        public void Dispose()
+        {
+            RecordWriter.Dispose();
+            AttrsWriter.Dispose();
+            HashWriter.Dispose();
+        }
     }
 }

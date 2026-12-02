@@ -34,6 +34,8 @@ int main(void) {
   F(fbme_context_options, max_inner_archives)
   F(fbme_context_options, memory_budget)
   F(fbme_context_options, max_cpu_percent)
+  F(fbme_context_options, memory_budget_percent)
+  F(fbme_context_options, max_memory_budget)
   END()
 
   BEGIN(fbme_request)
@@ -46,7 +48,7 @@ int main(void) {
   F(fbme_request, path_glob_count) F(fbme_request, recursive)
   F(fbme_request, case_sensitive) F(fbme_request, output)
   F(fbme_request, callback) F(fbme_request, callback_user)
-  F(fbme_request, callback_serial) F(fbme_request, callback_chunked)
+  F(fbme_request, callback_serial) F(fbme_request, callback_whole_file)
   F(fbme_request, chunk_size) F(fbme_request, skip_crc_check)
   F(fbme_request, io_mode) F(fbme_request, cancel) F(fbme_request, output_dir)
   F(fbme_request, folder_layout) F(fbme_request, overwrite)
@@ -104,6 +106,35 @@ int main(void) {
   BEGIN(fbmp_context_options)
   F(fbmp_context_options, threads) F(fbmp_context_options, memory_budget)
   F(fbmp_context_options, max_cpu_percent)
+  F(fbmp_context_options, memory_budget_percent)
+  F(fbmp_context_options, max_memory_budget)
+  END()
+
+  BEGIN(fbmp_input_desc)
+  F(fbmp_input_desc, kind) F(fbmp_input_desc, path)
+  F(fbmp_input_desc, offsets) F(fbmp_input_desc, lengths)
+  F(fbmp_input_desc, range_count) F(fbmp_input_desc, offset)
+  F(fbmp_input_desc, length) F(fbmp_input_desc, codec)
+  F(fbmp_input_desc, uncompressed_size) F(fbmp_input_desc, crc32)
+  F(fbmp_input_desc, source_id)
+  END()
+
+  BEGIN(fbmp_span)
+  F(fbmp_span, offset) F(fbmp_span, length)
+  END()
+
+  BEGIN(fbmp_attr_span)
+  F(fbmp_attr_span, key) F(fbmp_attr_span, value)
+  END()
+
+  BEGIN(fbmp_batch_view)
+  F(fbmp_batch_view, count) F(fbmp_batch_view, input_index)
+  F(fbmp_batch_view, timestamps_ns) F(fbmp_batch_view, time_flags)
+  F(fbmp_batch_view, record_flags) F(fbmp_batch_view, raw)
+  F(fbmp_batch_view, byte_offsets) F(fbmp_batch_view, line_numbers)
+  F(fbmp_batch_view, attr_begin) F(fbmp_batch_view, attr_count)
+  F(fbmp_batch_view, attributes) F(fbmp_batch_view, attribute_total)
+  F(fbmp_batch_view, base) F(fbmp_batch_view, heap)
   END()
 
   printf("\n}\n");

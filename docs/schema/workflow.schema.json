@@ -47,7 +47,16 @@
               "type": "integer"
             },
             "memoryBudgetMb": {
-              "type": "integer"
+              "type": "integer",
+              "description": "0 means memoryBudgetPercent of RAM, at most maxMemoryBudgetMb. A whole file (callback.chunked false) may be at most this divided by threads."
+            },
+            "memoryBudgetPercent": {
+              "type": "integer",
+              "description": "Used when memoryBudgetMb is 0: the share of RAM for the budget, 1-100. 0 means 75."
+            },
+            "maxMemoryBudgetMb": {
+              "type": "integer",
+              "description": "Used when memoryBudgetMb is 0: the upper bound of the budget. 0 means 16 GB."
             },
             "maxCpuPercent": {
               "type": "integer",
@@ -162,7 +171,7 @@
             },
             "chunked": {
               "type": "boolean",
-              "description": "Hand files over in pieces of chunkSizeKb instead of whole."
+              "description": "Hand files over in pieces of chunkSizeKb (default). false: whole files, at most fbme's memory budget divided by its threads each."
             },
             "chunkSizeKb": {
               "type": "integer",
@@ -245,7 +254,15 @@
             },
             "memoryBudgetMb": {
               "type": "integer",
-              "description": "0 means 25% of RAM, at most 16 GB."
+              "description": "0 means memoryBudgetPercent of RAM, at most maxMemoryBudgetMb."
+            },
+            "memoryBudgetPercent": {
+              "type": "integer",
+              "description": "Used when memoryBudgetMb is 0: the share of RAM for the budget, 1-100. 0 means 75."
+            },
+            "maxMemoryBudgetMb": {
+              "type": "integer",
+              "description": "Used when memoryBudgetMb is 0: the upper bound of the budget. 0 means 16 GB."
             },
             "maxCpuPercent": {
               "type": "integer",
@@ -707,7 +724,7 @@
           "items": {
             "type": "string"
           },
-          "description": "The group columns: terminal, archive, file, day, or attrs.<key> for a parsed attribute."
+          "description": "The group columns: terminal, archive, file, day, or attrs.<key> for a parsed attribute. Default: terminal, day."
         },
         "reporters": {
           "type": "array",

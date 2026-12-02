@@ -28,7 +28,7 @@
 
   <!-- Native libraries from scripts/build-native.sh, copied to runtimes/<rid>/native/. -->
   <ItemGroup>
-    <None Include="$(MSBuildThisFileDirectory)../../native/**/*.dylib;$(MSBuildThisFileDirectory)../../native/**/*.dll;$(MSBuildThisFileDirectory)../../native/**/abi.json"
+    <None Include="$(MSBuildThisFileDirectory)../../native/**/*.dylib;$(MSBuildThisFileDirectory)../../native/**/*.so;$(MSBuildThisFileDirectory)../../native/**/*.dll;$(MSBuildThisFileDirectory)../../native/**/abi.json"
           Exclude="$(MSBuildThisFileDirectory)../../native/build/**;$(MSBuildThisFileDirectory)../../native/**/test-plugins/**"
           Link="runtimes/%(RecursiveDir)native/%(Filename)%(Extension)"
           CopyToOutputDirectory="PreserveNewest"

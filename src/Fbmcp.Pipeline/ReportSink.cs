@@ -56,14 +56,22 @@ internal sealed class ReportSink : IDisposable
                 return false;
             }
             bool ok = true;
-            long written = _writer.Write(results, source, _pipe.Writer, () => ok = _pipe.FlushIfFull());
-            if (_summary is not null)
+            _writer.Write(results, source, _pipe.Writer, () => ok = _pipe.FlushIfFull(), _summary);
+            return ok && _pipe.Flush();
+        }
+    }
+
+    /// <summary>Writes a subset of columnar batches belonging to one file. Returns false if fbmdr stopped reading.</summary>
+    public bool Write(FbmpResults results, IReadOnlyList<FbmpBatchView> batches, FileSource source)
+    {
+        lock (_gate)
+        {
+            if (_completed || _pipe.ReaderStopped)
             {
-                for (int i = 0; i < written; i++)
-                {
-                    _summary.Add(results[i], source);
-                }
+                return false;
             }
+            bool ok = true;
+            _writer.Write(results, batches, source, _pipe.Writer, () => ok = _pipe.FlushIfFull(), _summary);
             return ok && _pipe.Flush();
         }
     }
@@ -104,6 +112,7 @@ internal sealed class ReportSink : IDisposable
         {
             // Already reported by Complete, or the run is being torn down.
         }
+        _writer.Dispose();
         _context.Dispose();
         _pipe.Dispose();
     }

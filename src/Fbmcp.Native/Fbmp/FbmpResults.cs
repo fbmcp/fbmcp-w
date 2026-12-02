@@ -3,6 +3,7 @@
 
 using System.Buffers;
 using System.Collections;
+using System.Runtime.CompilerServices;
 
 namespace Fbmcp.Native.Fbmp;
 
@@ -31,6 +32,25 @@ public sealed unsafe class FbmpResults : IDisposable, IEnumerable<FbmpRecord>
     public FbmpStatus Status => (FbmpStatus)FbmpNative.fbmp_results_status(Raw);
 
     public int Count => checked((int)FbmpNative.fbmp_results_count(Raw));
+
+    /// <summary>Number of columnar batches holding these results.</summary>
+    public int BatchCount => checked((int)FbmpNative.fbmp_results_batch_count(Raw));
+
+    /// <summary>Zero-copy columnar view of batch <paramref name="batchIndex"/>. Valid until these results are disposed.</summary>
+    public FbmpBatchView GetBatch(int batchIndex)
+    {
+        if ((uint)batchIndex >= (uint)BatchCount)
+        {
+            throw new ArgumentOutOfRangeException(nameof(batchIndex));
+        }
+        FbmpBatchViewNative native;
+        int status = FbmpNative.fbmp_results_batch(Raw, (nuint)batchIndex, &native);
+        if (status != 0)
+        {
+            throw new FbmpException((FbmpStatus)status, "fbmp_results_batch failed");
+        }
+        return new FbmpBatchView(native);
+    }
 
     public FbmpRecord this[int index]
     {
@@ -190,5 +210,70 @@ public readonly unsafe struct FbmpRecord
             }
         }
         return "";
+    }
+}
+
+/// <summary>
+/// Zero-copy columnar view of one native record batch. Valid only while its owning <see cref="FbmpResults"/>
+/// is alive and not disposed.
+/// </summary>
+public readonly unsafe struct FbmpBatchView
+{
+    private const uint OwnedBit = 0x8000_0000u;
+
+    private readonly FbmpBatchViewNative _native;
+
+    internal FbmpBatchView(FbmpBatchViewNative native) => _native = native;
+
+    public int Count => checked((int)_native.Count);
+    public uint InputIndex => _native.InputIndex;
+    public int AttributeTotal => checked((int)_native.AttributeTotal);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public long TimestampNs(int i) => _native.TimestampsNs[i];
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public ushort TimeFlags(int i) => _native.TimeFlags[i];
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public bool HasTime(int i) => (_native.TimeFlags[i] & 1) != 0;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public byte Flags(int i) => _native.RecordFlags[i];
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public ulong ByteOffset(int i) => _native.ByteOffsets[i];
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public ulong LineNumber(int i) => _native.LineNumbers[i];
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public ReadOnlySpan<byte> Raw(int i) => ResolveSpan(_native.Raw[i]);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public int AttrBegin(int i) => (int)_native.AttrBegin[i];
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public int AttrCount(int i) => (int)_native.AttrCount[i];
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public ReadOnlySpan<byte> AttrKey(int attrIdx) => ResolveSpan(_native.Attributes[attrIdx].Key);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public ReadOnlySpan<byte> AttrValue(int attrIdx) => ResolveSpan(_native.Attributes[attrIdx].Value);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private ReadOnlySpan<byte> ResolveSpan(FbmpSpanNative span)
+    {
+        if (span.Length == 0)
+        {
+            return default;
+        }
+        byte* buf = (span.Offset & OwnedBit) != 0 ? _native.Heap : _native.Base;
+        if (buf is null)
+        {
+            return default;
+        }
+        return new ReadOnlySpan<byte>(buf + (span.Offset & ~OwnedBit), checked((int)span.Length));
     }
 }

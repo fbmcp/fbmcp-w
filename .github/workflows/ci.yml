@@ -79,6 +79,76 @@ jobs:
             fbmcp-w/artifacts/*.tar.gz
             fbmcp-w/artifacts/*.sha256
 
+  linux:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            rid: linux-x64
+          - os: ubuntu-24.04-arm
+            rid: linux-arm64
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: fbmcp-w
+      - uses: actions/checkout@v4
+        with:
+          repository: fbmcp/fbme
+          path: fbme
+          token: ${{ secrets.FBMCP_REPOS_TOKEN || github.token }}
+      - uses: actions/checkout@v4
+        with:
+          repository: fbmcp/fbmp
+          path: fbmp
+          token: ${{ secrets.FBMCP_REPOS_TOKEN || github.token }}
+      - uses: actions/checkout@v4
+        with:
+          repository: fbmcp/fbmdr
+          path: fbmdr
+          token: ${{ secrets.FBMCP_REPOS_TOKEN || github.token }}
+
+      - name: Install native build dependencies
+        run: >-
+          sudo apt-get update &&
+          sudo apt-get install -y cmake ninja-build clang patchelf zlib1g-dev libpcre2-dev libcurl4-openssl-dev
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: fbmcp-w/global.json
+
+      - name: Build the native libraries
+        working-directory: fbmcp-w
+        run: scripts/build-native.sh
+
+      - name: Build
+        working-directory: fbmcp-w
+        run: dotnet build -c Release
+
+      - name: Test
+        working-directory: fbmcp-w
+        run: dotnet test -c Release --no-build --logger "trx;LogFileName=results.trx"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-results-${{ matrix.rid }}
+          path: fbmcp-w/tests/**/TestResults/*.trx
+
+      - name: Package
+        working-directory: fbmcp-w
+        env:
+          FBMCP_SKIP_TESTS: "1"
+        run: scripts/package.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-${{ matrix.rid }}
+          path: |
+            fbmcp-w/artifacts/*.tar.gz
+            fbmcp-w/artifacts/*.sha256
+
   windows:
     runs-on: windows-2022
     continue-on-error: true

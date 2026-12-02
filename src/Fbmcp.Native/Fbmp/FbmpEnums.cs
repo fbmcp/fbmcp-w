@@ -53,3 +53,11 @@ public enum FbmpCodec
     Stored = 0,
     Deflate = 1,
 }
+
+/// <summary>The kind of input in a multi-input parse. Same values as <c>fbmp_input_kind</c>.</summary>
+public enum FbmpInputKind
+{
+    File = 0,
+    Ranges = 1,
+    Compressed = 2,
+}

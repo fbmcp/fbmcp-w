@@ -9,11 +9,17 @@ public sealed record FbmpContextOptions
     /// <summary>0 means the number of performance cores.</summary>
     public int Threads { get; init; }
 
-    /// <summary>0 means 25% of RAM, at most 16 GB.</summary>
+    /// <summary>0 means MemoryBudgetPercent of RAM, at most MaxMemoryBudget.</summary>
     public ulong MemoryBudget { get; init; }
 
     /// <summary>1-100; 0 means 100.</summary>
     public int MaxCpuPercent { get; init; }
+
+    /// <summary>When MemoryBudget is 0: share of RAM, 1-100; 0 means 75.</summary>
+    public int MemoryBudgetPercent { get; init; }
+
+    /// <summary>When MemoryBudget is 0: upper bound of the budget; 0 means 16 GB.</summary>
+    public ulong MaxMemoryBudget { get; init; }
 }
 
 /// <summary>An fbmp context: its threads and memory budget. Sessions are made from it.</summary>
@@ -30,6 +36,8 @@ public sealed unsafe class FbmpContext : IDisposable
             native.Threads = options.Threads;
             native.MemoryBudget = options.MemoryBudget;
             native.MaxCpuPercent = options.MaxCpuPercent;
+            native.MemoryBudgetPercent = options.MemoryBudgetPercent;
+            native.MaxMemoryBudget = options.MaxMemoryBudget;
         }
         nint ctx = FbmpNative.fbmp_context_create_with(&native);
         if (ctx == 0)

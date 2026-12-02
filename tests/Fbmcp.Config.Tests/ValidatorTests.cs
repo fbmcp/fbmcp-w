@@ -104,12 +104,14 @@ public sealed class ValidatorTests : IDisposable
     [InlineData("""{ "parser": "csv", "settings": { "quote": "" } }""", "parse.settings.quote")]
     [InlineData("""{ "parser": "syslog", "settings": { "year": "last" } }""", "parse.settings.year")]
     [InlineData("""{ "parser": "lines", "context": { "maxCpuPercent": 101 } }""", "parse.context.maxCpuPercent")]
+    [InlineData("""{ "parser": "lines", "context": { "memoryBudgetPercent": 101 } }""", "parse.context.memoryBudgetPercent")]
     [InlineData("""{ "parser": "lines", "plugins": [ "no/such/plugin.dylib" ] }""", "parse.plugins[0]")]
     public void Bad_parse_settings_are_errors(string parse, string path) =>
         HasError(Workflow(TestFiles.MinimalWorkflow(parse: parse)), path);
 
     [Theory]
     [InlineData("""{ "format": "rar" }""", "extract.format")]
+    [InlineData("""{ "context": { "memoryBudgetPercent": -1 } }""", "extract.context.memoryBudgetPercent")]
     [InlineData("""{ "innerFormat": "zip" }""", "extract.innerFormat")]
     [InlineData("""{ "context": { "threads": -1 } }""", "extract.context.threads")]
     public void Bad_extract_settings_are_errors(string extract, string path) =>
@@ -120,7 +122,7 @@ public sealed class ValidatorTests : IDisposable
     [InlineData("""{ "strategy": "locations", "callback": { "serial": true } }""", "extract.callback")]
     [InlineData("""{ "folderOutput": { "durable": true } }""", "extract.folderOutput")]
     [InlineData("""{ "match": { "extensions": [ "log" ] } }""", "extract.match.extensions[0]")]
-    [InlineData("""{ "callback": { "chunkSizeKb": 64 } }""", "extract.callback.chunkSizeKb")]
+    [InlineData("""{ "callback": { "chunked": false, "chunkSizeKb": 64 } }""", "extract.callback.chunkSizeKb")]
     public void Settings_that_have_no_effect_are_warnings(string extract, string path) =>
         HasWarning(Workflow(TestFiles.MinimalWorkflow(extra: $$""", "extract": {{extract}}""")), path);
 

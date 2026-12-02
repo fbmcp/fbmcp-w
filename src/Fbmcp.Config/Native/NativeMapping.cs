@@ -40,6 +40,8 @@ public static class NativeMapping
             MaxInnerArchives = c.MaxInnerArchives,
             MemoryBudget = checked(c.MemoryBudgetMb * Mb),
             MaxCpuPercent = c.MaxCpuPercent,
+            MemoryBudgetPercent = c.MemoryBudgetPercent,
+            MaxMemoryBudget = checked(c.MaxMemoryBudgetMb * Mb),
         };
     }
 
@@ -131,6 +133,8 @@ public static class NativeMapping
             Threads = c.Threads,
             MemoryBudget = checked(c.MemoryBudgetMb * Mb),
             MaxCpuPercent = c.MaxCpuPercent,
+            MemoryBudgetPercent = c.MemoryBudgetPercent,
+            MaxMemoryBudget = checked(c.MaxMemoryBudgetMb * Mb),
         };
     }
 
@@ -246,6 +250,15 @@ public static class NativeMapping
                     }
                 }
             }
+        }
+        if (copy["runtime"] is not JsonObject runtime)
+        {
+            runtime = new JsonObject();
+            copy["runtime"] = runtime;
+        }
+        if (runtime["chunk_kb"] is null)
+        {
+            runtime["chunk_kb"] = 2048;
         }
         if (copy["input"] is not JsonObject input)
         {

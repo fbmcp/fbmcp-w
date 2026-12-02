@@ -149,6 +149,25 @@ public sealed class AgentTests : IDisposable
     }
 
     [Fact]
+    public async Task With_free_slots_an_item_offered_again_before_its_claim_runs_once()
+    {
+        _fx.Api.ReofferUntilClaimed = true;
+        _fx.Api.Offer(Item("work-1"));
+        _fx.Api.Offer(Item("work-2"));
+
+        using AgentService agent = Agent();
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        Task run = agent.RunAsync(cts.Token);
+        while (_fx.Api.Results().Count < 2 && !cts.IsCancellationRequested) await Task.Delay(20);
+        await Task.Delay(200); // Room for a duplicate run to show up.
+        await cts.CancelAsync();
+        await run;
+
+        Assert.Equal(new Dictionary<string, int> { ["work-1"] = 1, ["work-2"] = 1 }, _fx.Api.ClaimCounts);
+        Assert.Equal(2, Directory.GetDirectories(Path.Combine(_fx.Root, "work", "runs")).Length);
+    }
+
+    [Fact]
     public async Task Work_claimed_by_another_agent_is_skipped()
     {
         _fx.Api.ClaimedElsewhere("work-1");

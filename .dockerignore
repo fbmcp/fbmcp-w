@@ -1,0 +1,7 @@
+.git
+.github
+.idea
+artifacts
+native
+**/bin
+**/obj

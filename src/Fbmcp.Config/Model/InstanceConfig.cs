@@ -70,7 +70,7 @@ public sealed record CycleConfig
 public sealed record RuntimeConfig
 {
     [Description("How many runs may execute at the same time.")]
-    public int MaxConcurrentRuns { get; set; } = 1;
+    public int MaxConcurrentRuns { get; set; } = 4;
 
     [Description("Where runs keep their temporary files.")]
     public string WorkDir { get; set; } = "./work";

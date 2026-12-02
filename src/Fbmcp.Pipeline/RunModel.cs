@@ -139,6 +139,12 @@ public sealed record FileResult
     /// <summary>fbme's status for the file.</summary>
     public string ExtractStatus { get; init; } = "";
 
+    /// <summary>
+    /// fbme's detail for a failed status: for <c>LimitExceeded</c> which limit was hit, for <c>Unsupported</c> the
+    /// method. Without it a <c>LimitExceeded</c> cannot be fixed, as each limit has its own setting.
+    /// </summary>
+    public long? ExtractStatusDetail { get; init; }
+
     /// <summary>fbmp's status for the file, when it was parsed.</summary>
     public string? ParseStatus { get; init; }
 

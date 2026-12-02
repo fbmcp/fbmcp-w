@@ -83,7 +83,7 @@ public sealed class ReportColumnTests : IDisposable
     }
 
     [Fact]
-    public void The_summary_counts_matches_per_terminal_and_lists_terminals_without_matches()
+    public void The_summary_counts_matches_per_terminal_and_day_and_lists_terminals_without_matches()
     {
         string a = _fx.Zip("T1_a.zip", ("logs/app.log", Fixture.LogLines(30), false)); // 10 ERROR
         string b = _fx.Zip("T2_b.zip", ("logs/app.log", Fixture.LogLines(30), false)); // 10 ERROR
@@ -97,7 +97,9 @@ public sealed class ReportColumnTests : IDisposable
 
         Assert.True(r.Status == RunStatus.Succeeded, r.Error);
         Assert.Equal(20UL, r.Report!.RowsOut);
-        Assert.Equal(["1:10", "2:10", "3:0"], r.Summary.Select(s => $"{s.Group["terminal"]}:{s.Matched}"));
+        // The default groupBy is terminal and day; a terminal without matches has an empty day.
+        Assert.Equal(["1/2026-11-29:10", "2/2026-11-29:10", "3/:0"],
+            r.Summary.Select(s => $"{s.Group["terminal"]}/{s.Group["day"]}:{s.Matched}"));
         Assert.Null(r.Summary.Single(s => s.Group["terminal"] == "3").FirstTs);
         Assert.Equal(new DateTimeOffset(2026, 11, 29, 10, 0, 0, TimeSpan.Zero).ToUnixTimeMilliseconds() * 1_000_000, r.Summary[0].FirstTs);
         Assert.Equal(new DateTimeOffset(2026, 11, 29, 10, 0, 27, TimeSpan.Zero).ToUnixTimeMilliseconds() * 1_000_000, r.Summary[0].LastTs);
@@ -113,7 +115,7 @@ public sealed class ReportColumnTests : IDisposable
         Assert.StartsWith("2026-11-29", t1["first_ts"], StringComparison.Ordinal);
         Assert.Equal("0", summary.Single(s => s["terminal"] == "3")["matched"]);
         Assert.Equal(
-            ["instance", "cycle_id", "backup_dir", "workflow", "workflow_revision", "config_hash", "run_id", "terminal", "matched", "first_ts", "last_ts"],
+            ["instance", "cycle_id", "backup_dir", "workflow", "workflow_revision", "config_hash", "run_id", "terminal", "day", "matched", "first_ts", "last_ts"],
             File.ReadLines(Path.Combine(_fx.Root, "workflows", "out", "summary.csv")).First().Split(','));
     }
 
@@ -129,6 +131,41 @@ public sealed class ReportColumnTests : IDisposable
         Assert.Null(r.SummaryReport); // No summary reporters: the summary is only in the result.
         Assert.Equal(["ERROR/2026-11-29:10", "INFO/2026-11-29:16", "WARN/2026-11-29:4"],
             r.Summary.Select(s => $"{s.Group["level"]}/{s.Group["day"]}:{s.Matched}"));
+    }
+
+    [Fact]
+    public void Grouping_by_day_drops_the_empty_row_of_a_terminal_with_matches()
+    {
+        string a = _fx.Zip("T1_a.zip", ("logs/app.log",
+            "2026-11-29T23:59:59Z [ERROR] t0 app: one\n2026-11-30T00:00:01Z [ERROR] t0 app: two\n2026-11-30T00:00:02Z [ERROR] t0 app: three\n", false));
+        string b = _fx.Zip("T2_b.zip", ("logs/app.log", "2026-11-29T10:00:00Z [INFO] t0 app: fine\n", false));
+        var wf = _fx.Workflow(
+            parse: $$"""{ "parser": "pattern", "settings": { "pattern": "{{Fixture.Pattern}}" }, "filter": { "attribute": "level", "equals": "ERROR" } }""",
+            fields: """[ { "name": "level", "path": "$.attrs.level" } ]""",
+            extra: Terminal);
+
+        RunResult r = Run(wf, [a, b]);
+
+        Assert.True(r.Status == RunStatus.Succeeded, r.Error);
+        Assert.Equal(["1/2026-11-29:1", "1/2026-11-30:2", "2/:0"],
+            r.Summary.Select(s => $"{s.Group["terminal"]}/{s.Group["day"]}:{s.Matched}"));
+    }
+
+    [Fact]
+    public void Grouping_by_file_and_day_lists_files_without_matches()
+    {
+        string zip = _fx.Zip("a.zip",
+            ("logs/a.log", Fixture.LogLines(3), false),
+            ("logs/b.log", "2026-11-29T10:00:00Z [INFO] t0 app: fine\n", false));
+        var wf = _fx.Workflow(
+            parse: $$"""{ "parser": "pattern", "settings": { "pattern": "{{Fixture.Pattern}}" }, "filter": { "attribute": "level", "equals": "ERROR" } }""",
+            fields: """[ { "name": "level", "path": "$.attrs.level" } ]""",
+            extra: """, "summary": { "groupBy": [ "file", "day" ] }""");
+
+        RunResult r = Run(wf, [zip]);
+
+        Assert.Equal(["logs/a.log/2026-11-29:1", "logs/b.log/:0"],
+            r.Summary.Select(s => $"{s.Group["file"]}/{s.Group["day"]}:{s.Matched}"));
     }
 
     [Fact]

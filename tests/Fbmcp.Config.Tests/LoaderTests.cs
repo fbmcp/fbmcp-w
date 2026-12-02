@@ -35,6 +35,7 @@ public sealed class LoaderTests : IDisposable
             Assert.Equal("(defaults)", defaults.Source);
             Assert.False(defaults.HasErrors);
             Assert.Equal("./workflows", defaults.Config!.WorkflowsDir);
+            Assert.Equal(4, defaults.Config.Runtime.MaxConcurrentRuns);
         }
         finally
         {

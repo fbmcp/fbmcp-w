@@ -195,4 +195,107 @@ public sealed class FbmpTests : IDisposable
         Assert.Equal(20UL, r.Inputs[0].Matched);
         Assert.Equal(inf.UncompressedSize, r.Inputs[0].Bytes);
     }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void GetBatch_matches_record_by_record_api(bool copyStrings)
+    {
+        using var session = new FbmpSession(
+            _ctx, "pattern",
+            new Dictionary<string, string> { ["pattern"] = Pattern },
+            options: new FbmpSessionOptions { CopyStrings = copyStrings });
+        using FbmpResults r = session.ParseMemory("app.log", Encoding.UTF8.GetBytes(Log));
+
+        Assert.Equal(FbmpStatus.Ok, r.Status);
+        Assert.True(r.BatchCount >= 1);
+
+        int globalIdx = 0;
+        for (int b = 0; b < r.BatchCount; b++)
+        {
+            FbmpBatchView batch = r.GetBatch(b);
+            Assert.Equal(0u, batch.InputIndex);
+            for (int i = 0; i < batch.Count; i++)
+            {
+                FbmpRecord rec = r[globalIdx++];
+                Assert.Equal(rec.TimestampNs, batch.TimestampNs(i));
+                Assert.Equal(rec.TimeFlags, batch.TimeFlags(i));
+                Assert.Equal(rec.HasTime, batch.HasTime(i));
+                Assert.Equal(rec.Flags, batch.Flags(i));
+                Assert.Equal(rec.ByteOffset, batch.ByteOffset(i));
+                Assert.Equal(rec.LineNumber, batch.LineNumber(i));
+                Assert.Equal(rec.RawString, Encoding.UTF8.GetString(batch.Raw(i)));
+                Assert.Equal(rec.AttributeCount, batch.AttrCount(i));
+
+                int attrBegin = batch.AttrBegin(i);
+                for (int a = 0; a < rec.AttributeCount; a++)
+                {
+                    FbmpKeyValue kv = rec.GetAttribute(a);
+                    Assert.Equal(kv.KeyString, Encoding.UTF8.GetString(batch.AttrKey(attrBegin + a)));
+                    Assert.Equal(kv.ValueString, Encoding.UTF8.GetString(batch.AttrValue(attrBegin + a)));
+                }
+            }
+        }
+        Assert.Equal(r.Count, globalIdx);
+        Assert.Throws<ArgumentOutOfRangeException>(() => r.GetBatch(-1));
+        Assert.Throws<ArgumentOutOfRangeException>(() => r.GetBatch(r.BatchCount));
+    }
+
+    [Fact]
+    public void ParseInputs_handles_mixed_file_ranges_and_compressed()
+    {
+        using TempDir dir = TestPaths.NewTempDir();
+        string plainFile = Path.Combine(dir.Path, "plain.log");
+        File.WriteAllText(plainFile, "Signature=plain-one\nSignature=plain-two\n");
+
+        string archive = TestPaths.Zip("python_stored.zip");
+        using var fbme = new FbmeContext();
+        using FbmeManifest m = fbme.Extract(new FbmeRequest
+        {
+            Archives = [archive],
+            Folder = "drivers/x64",
+            Extensions = [".inf"],
+        });
+        FbmeFileRecord inf = Assert.Single(m.Files);
+
+        var inputs = new List<FbmpInputDesc>
+        {
+            FbmpInputDesc.File(plainFile, sourceId: 10),
+            FbmpInputDesc.FromRanges(archive, inf.Ranges.Select(x => (x.Offset, x.Length)).ToList(), sourceId: 20),
+            FbmpInputDesc.Compressed(
+                archive, inf.Ranges[0].Offset, inf.Ranges[0].Length,
+                FbmpCodec.Stored, inf.UncompressedSize, inf.Crc32, sourceId: 30),
+        };
+
+        using var filter = FbmpFilter.Text(FbmpTextOp.Prefix, "Signature=");
+        using var session = new FbmpSession(_ctx, "lines", filter: filter);
+        using FbmpResults r = session.ParseInputs(inputs);
+
+        Assert.Equal(FbmpStatus.Ok, r.Status);
+        Assert.Equal(3, r.Inputs.Count);
+        Assert.Equal(2UL, r.Inputs[0].Matched);
+        Assert.Equal(20UL, r.Inputs[1].Matched);
+        Assert.Equal(20UL, r.Inputs[2].Matched);
+        Assert.Equal(42, r.Count);
+
+        var countsByInput = new int[3];
+        for (int b = 0; b < r.BatchCount; b++)
+        {
+            FbmpBatchView batch = r.GetBatch(b);
+            countsByInput[batch.InputIndex] += batch.Count;
+        }
+        Assert.Equal([2, 20, 20], countsByInput);
+    }
+
+    [Fact]
+    public void ParseInputs_empty_list_returns_empty_results()
+    {
+        using var session = new FbmpSession(_ctx, "lines");
+        using FbmpResults r = session.ParseInputs([]);
+
+        Assert.Equal(FbmpStatus.Ok, r.Status);
+        Assert.Equal(0, r.Count);
+        Assert.Equal(0, r.BatchCount);
+        Assert.Empty(r.Inputs);
+    }
 }

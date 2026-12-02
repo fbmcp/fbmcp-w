@@ -17,6 +17,8 @@ internal struct FbmeContextOptionsNative
     public int MaxInnerArchives;
     public ulong MemoryBudget;
     public int MaxCpuPercent;
+    public int MemoryBudgetPercent;
+    public ulong MaxMemoryBudget;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -43,7 +45,7 @@ internal unsafe struct FbmeRequestNative
     public nint Callback;
     public nint CallbackUser;
     public int CallbackSerial;
-    public int CallbackChunked;
+    public int CallbackWholeFile;
     public ulong ChunkSize;
     public int SkipCrcCheck;
     public int IoMode;

@@ -4,6 +4,7 @@
 using System.Collections.Concurrent;
 using System.IO.Compression;
 using System.Security.Cryptography;
+using System.Threading.Channels;
 using Fbmcp.Config.Model;
 using Fbmcp.Config.Native;
 using Fbmcp.Native.Fbme;
@@ -80,19 +81,83 @@ internal sealed class Extraction
 
     private List<FbmeFileRecord> InPlace(IReadOnlyList<string> archives, bool fallBackToCallback)
     {
+        const int maxBatchFiles = 64;
+        const ulong maxBatchBytes = 64UL << 20;
+
         FbmeRequest request = NativeMapping.ToFbmeRequest(Extract, archives, FbmeOutputMode.Locations);
         using FbmeManifest m = _fbme.Extract(request, cancel: _cancel);
         var decodeLater = new HashSet<FileKey>();
+
+        var pendingFiles = new List<(FbmeFileRecord Record, FileRoute Route)>(maxBatchFiles);
+        var pendingInputs = new List<FbmpInputDesc>(maxBatchFiles);
+        ulong pendingBytes = 0;
+        string? pendingArchive = null;
+
+        void FlushBatch()
+        {
+            if (pendingFiles.Count == 0)
+            {
+                return;
+            }
+            if (Stopping)
+            {
+                foreach ((FbmeFileRecord pf, _) in pendingFiles)
+                {
+                    _onFile(Failed(pf, FileRoute.None, "not parsed: the run stopped"));
+                }
+                pendingFiles.Clear();
+                pendingInputs.Clear();
+                pendingBytes = 0;
+                pendingArchive = null;
+                return;
+            }
+
+            using FbmpResults results = _session.ParseInputs(pendingInputs);
+            int batchCount = results.BatchCount;
+            var batchesByInput = new List<FbmpBatchView>?[pendingFiles.Count];
+            for (int b = 0; b < batchCount; b++)
+            {
+                FbmpBatchView view = results.GetBatch(b);
+                int idx = (int)view.InputIndex;
+                if ((uint)idx < (uint)batchesByInput.Length)
+                {
+                    (batchesByInput[idx] ??= []).Add(view);
+                }
+            }
+
+            IReadOnlyList<FbmpInputStats> inputStats = results.Inputs;
+            FbmpStatus overallStatus = results.Status;
+            for (int i = 0; i < pendingFiles.Count; i++)
+            {
+                (FbmeFileRecord pf, FileRoute route) = pendingFiles[i];
+                if (Stopping)
+                {
+                    _onFile(Failed(pf, FileRoute.None, "not parsed: the run stopped"));
+                    continue;
+                }
+                string? sha = _workflow.Audit.HashFiles ? HashInPlace(pf, route) : null;
+                FbmpInputStats? input = i < inputStats.Count ? inputStats[i] : null;
+                IReadOnlyList<FbmpBatchView> fileBatches = (IReadOnlyList<FbmpBatchView>?)batchesByInput[i] ?? [];
+                ReportInput(pf, route, results, overallStatus, fileBatches, input, sha);
+            }
+
+            pendingFiles.Clear();
+            pendingInputs.Clear();
+            pendingBytes = 0;
+            pendingArchive = null;
+        }
 
         foreach (FbmeFileRecord f in m.Files)
         {
             if (Stopping)
             {
+                FlushBatch();
                 _onFile(Failed(f, FileRoute.None, "not parsed: the run stopped"));
                 continue;
             }
             if (!f.Ok)
             {
+                FlushBatch();
                 _onFile(Failed(f, FileRoute.None, null));
                 continue;
             }
@@ -105,21 +170,48 @@ internal sealed class Extraction
                 }
                 else
                 {
+                    FlushBatch();
                     _onFile(Failed(f, FileRoute.None,
                         $"{f.Method} data in a {f.LocationKind} location cannot be read in place; use strategy auto or callback"));
                 }
                 continue;
             }
 
+            // Flush at archive boundaries or when the bounded batch limit is reached so memory stays
+            // bounded while fbmp reuses MappingCache and parallelizes small inner files across P-cores.
+            if (pendingFiles.Count > 0 &&
+                (pendingArchive != f.SourceFile ||
+                 pendingFiles.Count >= maxBatchFiles ||
+                 pendingBytes + f.UncompressedSize > maxBatchBytes))
+            {
+                FlushBatch();
+                if (Stopping)
+                {
+                    _onFile(Failed(f, FileRoute.None, "not parsed: the run stopped"));
+                    continue;
+                }
+            }
+
             ulong id = NextId();
-            using FbmpResults results = route == FileRoute.Ranges
-                ? _session.ParseRanges(f.SourceFile, f.Ranges.Select(r => (r.Offset, r.Length)).ToList(), id)
-                : _session.ParseCompressed(f.SourceFile, f.Ranges[0].Offset, f.Ranges[0].Length,
+            FbmpInputDesc desc = route == FileRoute.Ranges
+                ? FbmpInputDesc.FromRanges(f.SourceFile, f.Ranges.Select(r => (r.Offset, r.Length)).ToList(), id)
+                : FbmpInputDesc.Compressed(
+                    f.SourceFile, f.Ranges[0].Offset, f.Ranges[0].Length,
                     f.LocationKind == FbmeLocationKind.PhysicalRaw ? FbmpCodec.Stored : FbmpCodec.Deflate,
                     f.UncompressedSize, Extract.Callback.SkipCrcCheck ? 0 : f.Crc32, id);
-            string? sha = _workflow.Audit.HashFiles ? HashInPlace(f, route) : null;
-            Report(f, route, results, sha);
+
+            pendingFiles.Add((f, route));
+            pendingInputs.Add(desc);
+            pendingBytes += f.UncompressedSize;
+            pendingArchive = f.SourceFile;
+
+            if (pendingFiles.Count >= maxBatchFiles || pendingBytes >= maxBatchBytes)
+            {
+                FlushBatch();
+            }
         }
+
+        FlushBatch();
 
         List<FbmeFileRecord> archiveRecords = m.Records.Where(r => r.Type == FbmeRecordType.Archive).ToList();
         if (decodeLater.Count > 0 && !Stopping)
@@ -136,7 +228,12 @@ internal sealed class Extraction
         var streams = new ConcurrentDictionary<FileKey, StreamState>();
         try
         {
-            using FbmeManifest m = _fbme.Extract(request, (in FbmeChunk c) => OnChunk(in c, only, streams), _cancel);
+            using var reportQueue = new CallbackReportQueue(this, _ct);
+            using FbmeManifest m = _fbme.Extract(request, (in FbmeChunk c) => OnChunk(in c, only, streams, reportQueue), _cancel);
+
+            // Drain all queued reports before checking missing files or returning, so every file's
+            // _onFile callback and ReportSink.Write complete before ReportSink.Complete().
+            reportQueue.CompleteAndWait();
 
             foreach (FbmeFileRecord f in m.Files)
             {
@@ -152,7 +249,7 @@ internal sealed class Extraction
                 state?.Stream.Abort();
                 _onFile(Failed(f, FileRoute.Stream,
                     !f.Ok ? null
-                    : Stopping ? "not parsed: the run stopped"
+                    : Stopping || reportQueue.IsStopped ? "not parsed: the run stopped"
                     : "fbme did not deliver the whole file"));
             }
             return m.Records.Where(r => r.Type == FbmeRecordType.Archive).ToList();
@@ -166,9 +263,11 @@ internal sealed class Extraction
         }
     }
 
-    private FbmeCallbackAction OnChunk(in FbmeChunk c, HashSet<FileKey>? only, ConcurrentDictionary<FileKey, StreamState> streams)
+    private FbmeCallbackAction OnChunk(
+        in FbmeChunk c, HashSet<FileKey>? only, ConcurrentDictionary<FileKey, StreamState> streams,
+        CallbackReportQueue reportQueue)
     {
-        if (Stopping)
+        if (Stopping || reportQueue.IsStopped)
         {
             return FbmeCallbackAction.StopAll;
         }
@@ -193,10 +292,11 @@ internal sealed class Extraction
             {
                 state.Reported = true;
                 FbmeFileRecord record = c.GetRecord();
-                using FbmpResults results = state.Stream.Finish();
+                FbmpResults results = state.Stream.Finish();
                 string? sha = c.Last ? Convert.ToHexStringLower(state.Sha.GetHashAndReset()) : null;
-                if (!Report(record, FileRoute.Stream, results, sha))
+                if (!reportQueue.TryEnqueue(record, results, sha))
                 {
+                    state.Reported = false;
                     return FbmeCallbackAction.StopAll;
                 }
             }
@@ -248,12 +348,23 @@ internal sealed class Extraction
     /// <summary>Sends a parsed file to the report and records its result. False if the report stopped.</summary>
     private bool Report(FbmeFileRecord f, FileRoute route, FbmpResults results, string? sha)
     {
-        // fbmp reports a bad input (for example a CRC mismatch) in the input's status, while the
-        // overall status can stay Ok, so both are checked.
         IReadOnlyList<FbmpInputStats> inputs = results.Inputs;
         FbmpInputStats? input = inputs.Count > 0 ? inputs[0] : null;
-        FbmpStatus status = results.Status != FbmpStatus.Ok ? results.Status : input?.Status ?? FbmpStatus.Ok;
-        bool written = status == FbmpStatus.Ok && _sink.Write(results, FileKey.Of(f).Source with { Terminal = _terminalOf(f.SourceFile) });
+        return ReportInput(f, route, results, results.Status, batches: null, input, sha);
+    }
+
+    /// <summary>Sends one input's parsed batches to the report and records its result. False if the report stopped.</summary>
+    private bool ReportInput(
+        FbmeFileRecord f, FileRoute route, FbmpResults results, FbmpStatus overallStatus,
+        IReadOnlyList<FbmpBatchView>? batches, FbmpInputStats? input, string? sha)
+    {
+        // fbmp reports a bad input (for example a CRC mismatch) in the input's status, while the
+        // overall status can stay Ok, so both are checked.
+        FbmpStatus status = overallStatus != FbmpStatus.Ok ? overallStatus : input?.Status ?? FbmpStatus.Ok;
+        FileSource source = FileKey.Of(f).Source with { Terminal = _terminalOf(f.SourceFile) };
+        bool written = status == FbmpStatus.Ok && (batches is not null
+            ? _sink.Write(results, batches, source)
+            : _sink.Write(results, source));
         _onFile(new FileResult
         {
             Archive = f.SourceFile,
@@ -265,6 +376,7 @@ internal sealed class Extraction
             Route = route,
             Sha256 = sha,
             ExtractStatus = f.Status.ToString(),
+            ExtractStatusDetail = f.Ok ? null : f.StatusDetail,
             ParseStatus = status.ToString(),
             Bytes = input?.Bytes ?? 0,
             RecordsSeen = input?.Seen ?? 0,
@@ -278,7 +390,7 @@ internal sealed class Extraction
         return written;
     }
 
-    private static FileResult Failed(FbmeFileRecord f, FileRoute route, string? error) => new()
+    internal static FileResult Failed(FbmeFileRecord f, FileRoute route, string? error) => new()
     {
         Archive = f.SourceFile,
         InnerArchive = f.InnerArchive,
@@ -288,8 +400,27 @@ internal sealed class Extraction
         Method = f.Method.ToString(),
         Route = route,
         ExtractStatus = f.Status.ToString(),
-        Error = error ?? $"fbme: {f.Status}",
+        ExtractStatusDetail = f.Ok ? null : f.StatusDetail,
+        Error = error ?? FbmeError(f),
     };
+
+    /// <summary>fbme's status with its detail, and what the detail means where fbme documents it.</summary>
+    internal static string FbmeError(FbmeFileRecord f)
+    {
+        string? meaning = f.Status == FbmeStatus.LimitExceeded ? f.StatusDetail switch
+        {
+            0 => "too many entries in the archive",
+            1 => "the file's data overlaps another file's",
+            2 => "the file is too big to deliver whole; set extract.callback.chunked or raise extract.context.memoryBudgetMb",
+            3 => "the compression ratio is too high",
+            4 => "the request's total output limit was reached",
+            5 => "the inner archive is too big to decode into memory; raise extract.context.memoryBudgetMb",
+            _ => null,
+        } : null;
+        return meaning is null
+            ? $"fbme: {f.Status} (detail {f.StatusDetail})"
+            : $"fbme: {f.Status} (detail {f.StatusDetail}: {meaning})";
+    }
 
     private ulong NextId() => (ulong)Interlocked.Increment(ref _nextSourceId);
 
@@ -329,6 +460,145 @@ internal sealed class Extraction
             }
         }
         return Convert.ToHexStringLower(sha.GetHashAndReset());
+    }
+
+    private readonly record struct PendingReport(FbmeFileRecord Record, FbmpResults Results, string? Sha);
+
+    /// <summary>
+    /// Bounded single-reader queue between <see cref="OnChunk"/> and <see cref="Report"/> so fbme+fbmp
+    /// decode and parse the next file while NdjsonRecordWriter+fbmdr encode and stream the current one.
+    /// Owns every enqueued <see cref="FbmpResults"/> and guarantees disposal on normal completion, stop, or error.
+    /// </summary>
+    private sealed class CallbackReportQueue : IDisposable
+    {
+        private readonly Extraction _owner;
+        private readonly Channel<PendingReport> _channel = Channel.CreateBounded<PendingReport>(new BoundedChannelOptions(1)
+        {
+            SingleReader = true,
+            SingleWriter = false,
+            FullMode = BoundedChannelFullMode.Wait,
+        });
+        private readonly CancellationTokenSource _stopCts;
+        private readonly Task _consumer;
+        private bool _stopped;
+        private bool _completed;
+
+        public CallbackReportQueue(Extraction owner, CancellationToken ct)
+        {
+            _owner = owner;
+            _stopCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            _consumer = Task.Run(ConsumeAsync, CancellationToken.None);
+        }
+
+        public bool IsStopped => Volatile.Read(ref _stopped) || _stopCts.IsCancellationRequested;
+
+        public bool TryEnqueue(FbmeFileRecord record, FbmpResults results, string? sha)
+        {
+            var item = new PendingReport(record, results, sha);
+            if (IsStopped)
+            {
+                results.Dispose();
+                return false;
+            }
+            if (_channel.Writer.TryWrite(item))
+            {
+                return true;
+            }
+            try
+            {
+                _channel.Writer.WriteAsync(item, _stopCts.Token).AsTask().GetAwaiter().GetResult();
+                return true;
+            }
+            catch (OperationCanceledException)
+            {
+                results.Dispose();
+                return false;
+            }
+            catch (ChannelClosedException)
+            {
+                results.Dispose();
+                return false;
+            }
+        }
+
+        public void CompleteAndWait()
+        {
+            _completed = true;
+            _channel.Writer.TryComplete();
+            try
+            {
+                _consumer.GetAwaiter().GetResult();
+            }
+            finally
+            {
+                DrainAndDispose();
+            }
+        }
+
+        public void Dispose()
+        {
+            if (!_completed)
+            {
+                _completed = true;
+                _channel.Writer.TryComplete();
+                try
+                {
+                    _consumer.GetAwaiter().GetResult();
+                }
+                catch
+                {
+                    // Unwinding after an extraction error: preserve the primary exception.
+                }
+            }
+            DrainAndDispose();
+            _stopCts.Dispose();
+        }
+
+        private async Task ConsumeAsync()
+        {
+            try
+            {
+                await foreach (PendingReport item in _channel.Reader.ReadAllAsync(CancellationToken.None).ConfigureAwait(false))
+                {
+                    using FbmpResults results = item.Results;
+                    if (_owner.Stopping || Volatile.Read(ref _stopped))
+                    {
+                        _owner._onFile(Failed(item.Record, FileRoute.Stream, "not reported: the report stopped"));
+                        continue;
+                    }
+                    if (!_owner.Report(item.Record, FileRoute.Stream, results, item.Sha))
+                    {
+                        SignalStop();
+                    }
+                }
+            }
+            catch
+            {
+                SignalStop();
+                DrainAndDispose();
+                throw;
+            }
+        }
+
+        private void SignalStop()
+        {
+            Volatile.Write(ref _stopped, true);
+            try
+            {
+                _stopCts.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+        }
+
+        private void DrainAndDispose()
+        {
+            while (_channel.Reader.TryRead(out PendingReport leftover))
+            {
+                leftover.Results.Dispose();
+            }
+        }
     }
 
     private sealed class StreamState(FbmpStream stream) : IDisposable

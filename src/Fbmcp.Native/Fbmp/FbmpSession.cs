@@ -23,6 +23,49 @@ public sealed record FbmpSessionOptions
     public FbmpEncoding Encoding { get; init; }
 }
 
+/// <summary>Describes one input for <see cref="FbmpSession.ParseInputs"/>.</summary>
+public sealed record FbmpInputDesc
+{
+    public FbmpInputKind Kind { get; init; }
+    public required string Path { get; init; }
+    public IReadOnlyList<(ulong Offset, ulong Length)>? Ranges { get; init; }
+    public ulong Offset { get; init; }
+    public ulong Length { get; init; }
+    public FbmpCodec Codec { get; init; }
+    public ulong UncompressedSize { get; init; }
+    public uint Crc32 { get; init; }
+    public ulong SourceId { get; init; }
+
+    public static FbmpInputDesc File(string path, ulong sourceId = 0) => new()
+    {
+        Kind = FbmpInputKind.File,
+        Path = path,
+        SourceId = sourceId,
+    };
+
+    public static FbmpInputDesc FromRanges(
+        string archivePath, IReadOnlyList<(ulong Offset, ulong Length)> ranges, ulong sourceId = 0) => new()
+    {
+        Kind = FbmpInputKind.Ranges,
+        Path = archivePath,
+        Ranges = ranges,
+        SourceId = sourceId,
+    };
+
+    public static FbmpInputDesc Compressed(
+        string archivePath, ulong offset, ulong length, FbmpCodec codec, ulong uncompressedSize, uint crc32, ulong sourceId = 0) => new()
+    {
+        Kind = FbmpInputKind.Compressed,
+        Path = archivePath,
+        Offset = offset,
+        Length = length,
+        Codec = codec,
+        UncompressedSize = uncompressedSize,
+        Crc32 = crc32,
+        SourceId = sourceId,
+    };
+}
+
 /// <summary>
 /// A parser, a compiled filter and options. Build it once and reuse it for any number of
 /// inputs and streams, from any number of threads.
@@ -155,6 +198,60 @@ public sealed unsafe class FbmpSession : IDisposable
             FbmpNative.fbmp_session_parse_compressed(
                 Raw, arena.Str(archivePath), offset, length, (int)codec, uncompressedSize, crc32, sourceId),
             "parse_compressed");
+    }
+
+    /// <summary>Parses a batch of heterogeneous inputs (files, byte ranges, compressed ranges) in one native call.</summary>
+    public FbmpResults ParseInputs(IReadOnlyList<FbmpInputDesc> inputs)
+    {
+        ArgumentNullException.ThrowIfNull(inputs);
+        int count = inputs.Count;
+        if (count == 0)
+        {
+            return Wrap(FbmpNative.fbmp_session_parse_inputs(Raw, null, 0), "parse_inputs");
+        }
+
+        using var arena = new Utf8Arena();
+        var nativeInputs = (FbmpInputDescNative*)arena.Alloc((nuint)(count * sizeof(FbmpInputDescNative)));
+        for (int i = 0; i < count; i++)
+        {
+            FbmpInputDesc d = inputs[i] ?? throw new ArgumentException("An input item is null.", nameof(inputs));
+            ArgumentNullException.ThrowIfNull(d.Path, nameof(inputs));
+
+            FbmpInputDescNative native = default;
+            native.Kind = (int)d.Kind;
+            native.Path = arena.Str(d.Path);
+            native.SourceId = d.SourceId;
+
+            if (d.Kind == FbmpInputKind.Ranges)
+            {
+                IReadOnlyList<(ulong Offset, ulong Length)>? ranges = d.Ranges;
+                if (ranges is not null && ranges.Count > 0)
+                {
+                    int rc = ranges.Count;
+                    ulong* offsets = (ulong*)arena.Alloc((nuint)(rc * sizeof(ulong)));
+                    ulong* lengths = (ulong*)arena.Alloc((nuint)(rc * sizeof(ulong)));
+                    for (int j = 0; j < rc; j++)
+                    {
+                        (offsets[j], lengths[j]) = ranges[j];
+                    }
+                    native.Offsets = offsets;
+                    native.Lengths = lengths;
+                    native.RangeCount = (nuint)rc;
+                }
+            }
+            else if (d.Kind == FbmpInputKind.Compressed)
+            {
+                native.Offset = d.Offset;
+                native.Length = d.Length;
+                native.Codec = (int)d.Codec;
+                native.UncompressedSize = d.UncompressedSize;
+                native.Crc32 = d.Crc32;
+            }
+
+            nativeInputs[i] = native;
+        }
+
+        return Wrap(FbmpNative.fbmp_session_parse_inputs(Raw, nativeInputs, (nuint)count), "parse_inputs");
     }
 
     /// <summary>Opens a stream: one input fed piece by piece, on one thread at a time.</summary>

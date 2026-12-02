@@ -151,6 +151,7 @@ public static partial class ConfigValidator
         NonNegative(v, "extract.context.maxActiveArchives", e.Context.MaxActiveArchives);
         NonNegative(v, "extract.context.maxInnerArchives", e.Context.MaxInnerArchives);
         Percent(v, "extract.context.maxCpuPercent", e.Context.MaxCpuPercent);
+        Percent(v, "extract.context.memoryBudgetPercent", e.Context.MemoryBudgetPercent);
 
         // The C API offers no way to add formats to a context, so only the built-in names work.
         string[] formats = ["zip", "cab"];
@@ -187,6 +188,7 @@ public static partial class ConfigValidator
     {
         NonNegative(v, "parse.context.threads", p.Context.Threads);
         Percent(v, "parse.context.maxCpuPercent", p.Context.MaxCpuPercent);
+        Percent(v, "parse.context.memoryBudgetPercent", p.Context.MemoryBudgetPercent);
         if (p.Options.DefaultYear is < 0 or > 9999) v.Error("parse.options.defaultYear", "must be 0 or a year");
 
         if (string.IsNullOrWhiteSpace(p.Parser))

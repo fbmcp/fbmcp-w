@@ -14,13 +14,15 @@ namespace Fbmcp.Pipeline;
 /// </summary>
 internal sealed class ChunkPipe : IDisposable
 {
-    private readonly BlockingCollection<byte[]> _queue;
+    private readonly record struct PooledChunk(byte[] Buffer, int Length);
+
+    private readonly BlockingCollection<PooledChunk> _queue;
     private readonly CancellationTokenSource _readerGone = new();
     private readonly ArrayBufferWriter<byte> _buffer = new(1 << 20);
 
     public ChunkPipe(int capacity = 16, int chunkBytes = 1 << 20)
     {
-        _queue = new BlockingCollection<byte[]>(capacity);
+        _queue = new BlockingCollection<PooledChunk>(capacity);
         ChunkBytes = chunkBytes;
         Reader = new ReadStream(this);
     }
@@ -41,23 +43,27 @@ internal sealed class ChunkPipe : IDisposable
     /// <summary>Hands the buffer over. False if the reader stopped.</summary>
     public bool Flush()
     {
-        if (_buffer.WrittenCount == 0)
+        int count = _buffer.WrittenCount;
+        if (count == 0)
         {
             return !ReaderStopped;
         }
-        byte[] chunk = _buffer.WrittenSpan.ToArray();
+        byte[] rented = ArrayPool<byte>.Shared.Rent(count);
+        _buffer.WrittenSpan.CopyTo(rented);
         _buffer.ResetWrittenCount();
         try
         {
-            _queue.Add(chunk, _readerGone.Token);
+            _queue.Add(new PooledChunk(rented, count), _readerGone.Token);
             return true;
         }
         catch (OperationCanceledException)
         {
+            ArrayPool<byte>.Shared.Return(rented);
             return false;
         }
         catch (InvalidOperationException)
         {
+            ArrayPool<byte>.Shared.Return(rented);
             return false; // Already completed.
         }
     }
@@ -74,13 +80,19 @@ internal sealed class ChunkPipe : IDisposable
 
     public void Dispose()
     {
+        Reader.Dispose();
+        while (_queue.TryTake(out PooledChunk leftover))
+        {
+            ArrayPool<byte>.Shared.Return(leftover.Buffer);
+        }
         _readerGone.Dispose();
         _queue.Dispose();
     }
 
     private sealed class ReadStream(ChunkPipe pipe) : Stream
     {
-        private byte[] _current = [];
+        private byte[]? _current;
+        private int _currentLen;
         private int _at;
 
         public override bool CanRead => true;
@@ -93,19 +105,45 @@ internal sealed class ChunkPipe : IDisposable
 
         public override int Read(Span<byte> buffer)
         {
-            while (_at == _current.Length)
+            while (_at == _currentLen)
             {
-                if (!pipe._queue.TryTake(out byte[]? next, Timeout.Infinite))
+                ReturnCurrent();
+                if (!pipe._queue.TryTake(out PooledChunk next, Timeout.Infinite))
                 {
                     return 0; // Completed and empty: end of stream.
                 }
-                _current = next;
+                _current = next.Buffer;
+                _currentLen = next.Length;
                 _at = 0;
             }
-            int n = Math.Min(buffer.Length, _current.Length - _at);
+            int n = Math.Min(buffer.Length, _currentLen - _at);
             _current.AsSpan(_at, n).CopyTo(buffer);
             _at += n;
+            if (_at == _currentLen)
+            {
+                ReturnCurrent();
+            }
             return n;
+        }
+
+        private void ReturnCurrent()
+        {
+            if (_current is not null)
+            {
+                ArrayPool<byte>.Shared.Return(_current);
+                _current = null;
+                _currentLen = 0;
+                _at = 0;
+            }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                ReturnCurrent();
+            }
+            base.Dispose(disposing);
         }
 
         public override void Flush()

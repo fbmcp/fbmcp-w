@@ -43,6 +43,7 @@ public sealed class RunTests : IDisposable
     [InlineData("callback", "")]
     [InlineData("callback", """, "callback": { "chunked": true, "chunkSizeKb": 1, "serial": true }""")]
     [InlineData("callback", """, "callback": { "chunked": true, "chunkSizeKb": 1 }""")]
+    [InlineData("callback", """, "callback": { "chunked": false }""")]
     [InlineData("folder", "")]
     public void Every_strategy_reports_the_same_rows(string strategy, string callback)
     {
@@ -183,7 +184,8 @@ public sealed class RunTests : IDisposable
     public async Task Concurrent_runs_can_share_a_parser_plugin()
     {
         // fbmp's parser registry is process-wide: each run must not unload the other's plugin.
-        string plugin = Path.Combine(AppContext.BaseDirectory, "test-plugins", "fbmp_colon" + (OperatingSystem.IsWindows() ? ".dll" : ".dylib"));
+        string ext = OperatingSystem.IsWindows() ? ".dll" : OperatingSystem.IsMacOS() ? ".dylib" : ".so";
+        string plugin = Path.Combine(AppContext.BaseDirectory, "test-plugins", "fbmp_colon" + ext);
         var entries = Enumerable.Range(0, 20).Select(i => ($"logs/{i:D2}.log", "level: warn\nmsg: hello\n", false)).ToArray();
         string zip = _fx.Zip("colon.zip", entries);
         var wf = _fx.Workflow(
@@ -290,6 +292,21 @@ public sealed class RunTests : IDisposable
 
         // WaitAsync throws TimeoutException if the run hangs when fbmdr fails.
         RunResult r = await Task.Run(() => _fx.Run(wf, [TwoLogZip()])).WaitAsync(TimeSpan.FromSeconds(60));
+
+        Assert.Equal(RunStatus.Failed, r.Status);
+        Assert.NotNull(r.Error);
+    }
+
+    [Fact]
+    public async Task Callback_mode_with_many_files_and_failing_reporter_does_not_hang()
+    {
+        var entries = Enumerable.Range(0, 12).Select(i => ($"logs/{i:D2}.log", Fixture.LogLines(100), false)).ToArray();
+        string zip = _fx.Zip("many-fail.zip", entries);
+        var wf = _fx.Workflow(
+            extract: """{ "match": { "extensions": [".log"], "recursive": true }, "strategy": "callback" }""",
+            reporters: """[ { "type": "http", "url": "http://127.0.0.1:9/ingest", "timeout_ms": 500, "retry": { "max": 0 }, "on_failure": "fail" } ]""");
+
+        RunResult r = await Task.Run(() => _fx.Run(wf, [zip])).WaitAsync(TimeSpan.FromSeconds(60));
 
         Assert.Equal(RunStatus.Failed, r.Status);
         Assert.NotNull(r.Error);

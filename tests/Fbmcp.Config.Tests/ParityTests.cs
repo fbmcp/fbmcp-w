@@ -68,21 +68,21 @@ public class ParityTests
         Id = "all",
         Extract = new ExtractConfig
         {
-            Context = new ExtractContextConfig { Threads = 3, MaxOpenArchives = 4, MaxActiveArchives = 5, MaxInnerArchives = 6, MemoryBudgetMb = 7, MaxCpuPercent = 50 },
+            Context = new ExtractContextConfig { Threads = 3, MaxOpenArchives = 4, MaxActiveArchives = 5, MaxInnerArchives = 6, MemoryBudgetMb = 7, MaxCpuPercent = 50, MemoryBudgetPercent = 60, MaxMemoryBudgetMb = 9 },
             Kind = ArchiveKind.CabWithZip,
             Format = "cab",
             InnerFormat = "zip",
             Folder = "logs",
             Match = new MatchConfig { Extensions = [".log"], Globs = ["*.log"], PathGlobs = ["a/*"], Recursive = true, CaseSensitive = true },
             Nested = new NestedConfig { InnerDetect = InnerDetect.Magic, InnerFolder = "inner", InnerZipMode = InnerZipMode.Materialize },
-            Callback = new CallbackConfig { Serial = true, Chunked = true, ChunkSizeKb = 64, SkipCrcCheck = true },
+            Callback = new CallbackConfig { Serial = true, Chunked = false, ChunkSizeKb = 64, SkipCrcCheck = true },
             FolderOutput = new FolderOutputConfig { Layout = FolderLayout.Flat, Overwrite = OverwriteMode.Rename, SkipTimestamps = true, SkipAttributes = true, Durable = true },
             IoMode = IoMode.Map,
             Hints = new HintsConfig { ArchiveCount = 1, TotalBytes = 2, ExpectedEntries = 3 },
         },
         Parse = new ParseConfig
         {
-            Context = new ParseContextConfig { Threads = 2, MemoryBudgetMb = 8, MaxCpuPercent = 40 },
+            Context = new ParseContextConfig { Threads = 2, MemoryBudgetMb = 8, MaxCpuPercent = 40, MemoryBudgetPercent = 70, MaxMemoryBudgetMb = 10 },
             Options = new ParseOptionsConfig
             {
                 CopyStrings = true, LineNumbers = false, Multiline = false, KeepMalformed = true,
@@ -137,7 +137,22 @@ public class ParityTests
         using var doc = JsonDocument.Parse(NativeMapping.ToFbmdrConfig(report));
 
         Assert.Equal("ndjson", doc.RootElement.GetProperty("input").GetProperty("format").GetString());
+        Assert.Equal(2048, doc.RootElement.GetProperty("runtime").GetProperty("chunk_kb").GetInt32());
         Assert.False(report.ContainsKey("input"));
+        Assert.False(report.ContainsKey("runtime"));
+    }
+
+    [Fact]
+    public void The_fbmdr_config_preserves_explicit_chunk_kb()
+    {
+        var report = new System.Text.Json.Nodes.JsonObject
+        {
+            ["reporters"] = new System.Text.Json.Nodes.JsonArray(),
+            ["runtime"] = new System.Text.Json.Nodes.JsonObject { ["chunk_kb"] = 4096 },
+        };
+        using var doc = JsonDocument.Parse(NativeMapping.ToFbmdrConfig(report));
+
+        Assert.Equal(4096, doc.RootElement.GetProperty("runtime").GetProperty("chunk_kb").GetInt32());
     }
 
     private static void AssertAllDiffer<T>(T mapped, T defaults)

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System.Buffers;
+using Fbmcp.Native.Fbme;
 
 namespace Fbmcp.Pipeline.Tests;
 
@@ -17,6 +18,23 @@ public class UnitTests
         Assert.Equal(26, a.Length);
         Assert.True(string.CompareOrdinal(a, b) < 0);
         Assert.NotEqual(RunIds.New(), RunIds.New());
+    }
+
+    [Fact]
+    public void A_file_fbme_refuses_keeps_the_status_detail()
+    {
+        var tooBig = new FbmeFileRecord { Path = "GenTrace.xml", Status = FbmeStatus.LimitExceeded, StatusDetail = 2 };
+
+        FileResult r = Extraction.Failed(tooBig, FileRoute.Stream, null);
+
+        Assert.Equal("LimitExceeded", r.ExtractStatus);
+        Assert.Equal(2, r.ExtractStatusDetail);
+        Assert.StartsWith("fbme: LimitExceeded (detail 2: the file is too big to deliver whole;", r.Error, StringComparison.Ordinal);
+        Assert.Contains("\"extractStatusDetail\": 2", System.Text.Json.JsonSerializer.Serialize(r, PipelineJsonContext.Default.FileResult), StringComparison.Ordinal);
+
+        var unsupported = tooBig with { Status = FbmeStatus.Unsupported, StatusDetail = 12 };
+        Assert.Equal("fbme: Unsupported (detail 12)", Extraction.FbmeError(unsupported));
+        Assert.Null(Extraction.Failed(tooBig with { Status = FbmeStatus.Ok }, FileRoute.Stream, "x").ExtractStatusDetail);
     }
 
     [Fact]

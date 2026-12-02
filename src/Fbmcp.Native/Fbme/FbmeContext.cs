@@ -18,6 +18,12 @@ public sealed record FbmeContextOptions
 
     /// <summary>1-100; 0 means no limit.</summary>
     public int MaxCpuPercent { get; init; }
+
+    /// <summary>When MemoryBudget is 0: share of RAM, 1-100; 0 means 75.</summary>
+    public int MemoryBudgetPercent { get; init; }
+
+    /// <summary>When MemoryBudget is 0: upper bound of the budget; 0 means 16 GB.</summary>
+    public ulong MaxMemoryBudget { get; init; }
 }
 
 /// <summary>
@@ -86,6 +92,8 @@ public sealed unsafe class FbmeContext : IDisposable
                 MaxInnerArchives = options.MaxInnerArchives,
                 MemoryBudget = options.MemoryBudget,
                 MaxCpuPercent = options.MaxCpuPercent,
+                MemoryBudgetPercent = options.MemoryBudgetPercent,
+                MaxMemoryBudget = options.MaxMemoryBudget,
             };
             status = FbmeNative.fbme_context_create(&native, out ctx);
         }
@@ -143,7 +151,7 @@ public sealed unsafe class FbmeContext : IDisposable
             CaseSensitive = request.CaseSensitive ? 1 : 0,
             Output = (int)request.Output,
             CallbackSerial = request.CallbackSerial ? 1 : 0,
-            CallbackChunked = request.CallbackChunked ? 1 : 0,
+            CallbackWholeFile = request.CallbackChunked ? 0 : 1,
             ChunkSize = request.ChunkSize,
             SkipCrcCheck = request.SkipCrcCheck ? 1 : 0,
             IoMode = (int)request.IoMode,
