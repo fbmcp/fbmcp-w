@@ -4,8 +4,8 @@
 using Fbmcp.Config.Loading;
 using Fbmcp.Config.Model;
 using Fbmcp.Config.Native;
-using Fbmcp.Native.Fbme;
-using Fbmcp.Native.Fbmp;
+using Fbme;
+using Fbmp;
 
 namespace Fbmcp.Config.Validation;
 

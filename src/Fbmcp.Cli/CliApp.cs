@@ -16,8 +16,8 @@ using Fbmcp.Config.Schema;
 using Fbmcp.Config.Store;
 using Fbmcp.Config.Validation;
 using Fbmcp.Native;
-using Fbmcp.Native.Fbme;
-using Fbmcp.Native.Fbmp;
+using Fbme;
+using Fbmp;
 using Fbmcp.Pipeline;
 using Fbmcp.Remote;
 
@@ -1056,7 +1056,7 @@ public static class CliApp
                 LoadedConfig<InstanceConfig>? instance = LoadInstance(pr, []);
                 if (instance is null) return ExitCodes.InvalidConfig;
                 if (!InitNative(instance)) return ExitCodes.Failed;
-                NativeLicenseInfo info = product == "fbme" ? FbmeContext.VerifyLicense(token) : FbmpContext.VerifyLicense(token);
+                LicenseView info = product == "fbme" ? LicenseView.Of(FbmeContext.VerifyLicense(token)) : LicenseView.Of(FbmpContext.VerifyLicense(token));
                 _out.WriteLine($"product:  {product}");
                 _out.WriteLine($"state:    {info.State}");
                 _out.WriteLine($"usable:   {info.Usable}");
@@ -1151,7 +1151,7 @@ public static class CliApp
                 try
                 {
                     using var fbme = new FbmeContext(null, fbmeLicPath);
-                    fbmeDto = ToDto("fbme", fbme.GetLicenseInfo());
+                    fbmeDto = ToDto("fbme", LicenseView.Of(fbme.GetLicenseInfo()));
                 }
                 catch (FbmeException)
                 {
@@ -1161,7 +1161,7 @@ public static class CliApp
                 try
                 {
                     using var fbmp = new FbmpContext(null, fbmpLicPath);
-                    fbmpDto = ToDto("fbmp", fbmp.GetLicenseInfo());
+                    fbmpDto = ToDto("fbmp", LicenseView.Of(fbmp.GetLicenseInfo()));
                 }
                 catch (FbmpException)
                 {
@@ -1187,10 +1187,21 @@ public static class CliApp
             };
         }
 
-        private static ModuleLicenseDto ToDto(string product, NativeLicenseInfo info) => new()
+        /// <summary>The license fields fbme and fbmp both report; each binding has its own license type.</summary>
+        private sealed record LicenseView(
+            string State, bool Usable, bool InGrace, bool ExpiringSoon, int MaxMajor, long ExpiresAt, string Customer, string LicenseId)
+        {
+            public static LicenseView Of(FbmeLicenseInfo i) =>
+                new(i.State.ToString(), i.Usable, i.InGrace, i.ExpiringSoon, i.MaxMajor, i.ExpiresAt, i.Customer, i.LicenseId);
+
+            public static LicenseView Of(FbmpLicenseInfo i) =>
+                new(i.State.ToString(), i.Usable, i.InGrace, i.ExpiringSoon, i.MaxMajor, i.ExpiresAt, i.Customer, i.LicenseId);
+        }
+
+        private static ModuleLicenseDto ToDto(string product, LicenseView info) => new()
         {
             Product = product,
-            State = info.State.ToString(),
+            State = info.State,
             Usable = info.Usable,
             InGrace = info.InGrace,
             ExpiringSoon = info.ExpiringSoon,

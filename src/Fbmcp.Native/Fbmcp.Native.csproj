@@ -6,11 +6,13 @@
     <RootNamespace>Fbmcp.Native</RootNamespace>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <IsAotCompatible>true</IsAotCompatible>
-    <Description>P/Invoke bindings and safe wrappers for fbme and fbmp, and the native library loader for fbme, fbmp and fbmdr.</Description>
+    <Description>The native library loader and version check for fbme, fbmp and fbmdr, and the zstd binding. The fbme, fbmp and fbmdr bindings are in their own repos.</Description>
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- The one C# mirror of the fbmdr ABI lives in the fbmdr repo (docs/features/native-interop.md). -->
+    <!-- Each library's C# binding lives in its own repo (docs/features/native-interop.md). -->
+    <ProjectReference Include="$(FbmcpSrc)/fbme/bindings/csharp/Fbme/Fbme.csproj" />
+    <ProjectReference Include="$(FbmcpSrc)/fbmp/bindings/csharp/Fbmp/Fbmp.csproj" />
     <ProjectReference Include="$(FbmcpSrc)/fbmdr/bindings/csharp/Fbmdr/Fbmdr.csproj" />
   </ItemGroup>
 

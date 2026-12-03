@@ -9,7 +9,7 @@ using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using Fbmcp.Config.Model;
-using Fbmcp.Native.Fbmp;
+using Fbmp;
 
 namespace Fbmcp.Pipeline;
 

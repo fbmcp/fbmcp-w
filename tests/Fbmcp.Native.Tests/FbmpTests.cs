@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 using System.Text;
-using Fbmcp.Native.Fbme;
-using Fbmcp.Native.Fbmp;
+using Fbme;
+using Fbmp;
 
 namespace Fbmcp.Native.Tests;
 

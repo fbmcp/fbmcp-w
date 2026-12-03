@@ -17,18 +17,20 @@ public sealed record NativeLibraryPaths(string? Fbme = null, string? Fbmp = null
 public sealed record NativeVersions(string Fbme, string Fbmp, string Fbmdr, string FbmdrFeatures);
 
 /// <summary>
-/// Finds and loads fbme, fbmp and fbmdr. Call <see cref="Initialize"/> once at startup to use
-/// paths from the config. Without that call the default paths are used on first use.
+/// Finds and loads fbme, fbmp and fbmdr, and checks their versions. Call <see cref="Initialize"/> once at startup to
+/// use paths from the config. The bindings live in the library repos (fbme, fbmp and fbmdr, under bindings/csharp);
+/// Initialize points each one at the file it loaded. Without that call each binding finds its library in
+/// <c>runtimes/&lt;rid&gt;/native/</c> on first use, and no version is checked.
 /// </summary>
 public static class NativeLibraries
 {
     internal const string FbmeName = "fbme";
     internal const string FbmpName = "fbmp";
+    internal const string FbmdrName = "fbmdr";
 
     private static readonly object Gate = new();
     private static NativeLibraryPaths? _paths;
     private static string? _failure;
-    private static readonly Dictionary<string, nint> Handles = new(StringComparer.Ordinal);
 
     static NativeLibraries()
     {
@@ -62,25 +64,20 @@ public static class NativeLibraries
                 return;
             }
 
-            nint fbme = Load(FbmeName, paths.Fbme);
-            nint fbmp = Load(FbmpName, paths.Fbmp);
-            string fbmdrPath = Find("fbmdr", paths.Fbmdr);
-            if (!NativeLibrary.TryLoad(fbmdrPath, out nint fbmdr))
-            {
-                throw new DllNotFoundException($"Cannot load fbmdr from '{fbmdrPath}'.");
-            }
+            (nint fbme, string fbmePath) = Load(FbmeName, paths.Fbme);
+            (nint fbmp, string fbmpPath) = Load(FbmpName, paths.Fbmp);
+            (nint fbmdr, string fbmdrPath) = Load(FbmdrName, paths.Fbmdr);
 
-            // The fbmdr binding has its own resolver, which reads this variable on first use.
+            // Each binding (in the fbme, fbmp and fbmdr repos) has its own resolver, which reads its variable on
+            // first use. Loading the same file again gives the handle loaded here.
+            Environment.SetEnvironmentVariable(global::Fbme.FbmeLibrary.EnvironmentVariable, fbmePath);
+            Environment.SetEnvironmentVariable(global::Fbmp.FbmpLibrary.EnvironmentVariable, fbmpPath);
             Environment.SetEnvironmentVariable("FBMDR_LIBRARY", fbmdrPath);
-
-            Handles[FbmeName] = fbme;
-            Handles[FbmpName] = fbmp;
             _paths = paths;
 
             if (paths.CheckVersions && ExpectedVersions() is { } expected)
             {
-                // Straight from the handles: going through the binding classes here would run their
-                // static constructors, which call back into this method (a deadlock across threads).
+                // Straight from the handles, before any binding class is used.
                 var actual = new NativeVersions(
                     ReadVersion(fbme, "fbme_version"), ReadVersion(fbmp, "fbmp_version"), ReadVersion(fbmdr, "fbmdr_version"), "");
                 if (CompareVersions(expected, actual) is { } mismatch)
@@ -141,37 +138,26 @@ public static class NativeLibraries
     {
         EnsureInitialized();
         return new NativeVersions(
-            Fbme.FbmeNative.Version(),
-            Fbmp.FbmpNative.Version(),
+            global::Fbme.FbmeContext.Version,
+            global::Fbmp.FbmpContext.Version,
             Fbmdr.FbmdrContext.Version,
             Fbmdr.FbmdrContext.Features);
     }
 
     private static nint Resolve(string name, Assembly assembly, DllImportSearchPath? searchPath)
     {
-        if (name == Zstd.Library)
-        {
-            return Zstd.Load(assembly, searchPath);
-        }
-        if (name is not (FbmeName or FbmpName))
-        {
-            return 0;
-        }
-        EnsureInitialized();
-        lock (Gate)
-        {
-            return Handles[name];
-        }
+        // fbme, fbmp and fbmdr are found by their bindings' own resolvers; only zstd is found here.
+        return name == Zstd.Library ? Zstd.Load(assembly, searchPath) : 0;
     }
 
-    private static nint Load(string name, string? configured)
+    private static (nint Handle, string Path) Load(string name, string? configured)
     {
         string path = Find(name, configured);
         if (!NativeLibrary.TryLoad(path, out nint handle))
         {
             throw new DllNotFoundException($"Cannot load {name} from '{path}'.");
         }
-        return handle;
+        return (handle, path);
     }
 
     /// <summary>Turns a configured file or folder, or the defaults, into the library's file path.</summary>

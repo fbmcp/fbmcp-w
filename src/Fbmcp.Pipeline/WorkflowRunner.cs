@@ -6,8 +6,8 @@ using System.Text.Json.Nodes;
 using Fbmcp.Config.Json;
 using Fbmcp.Config.Model;
 using Fbmcp.Config.Native;
-using Fbmcp.Native.Fbme;
-using Fbmcp.Native.Fbmp;
+using Fbme;
+using Fbmp;
 using Fbmdr;
 
 namespace Fbmcp.Pipeline;

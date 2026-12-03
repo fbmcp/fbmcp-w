@@ -3,8 +3,8 @@
 
 using System.Collections.Concurrent;
 using System.Globalization;
-using Fbmcp.Native.Fbme;
-using Fbmcp.Native.Fbmp;
+using Fbme;
+using Fbmp;
 
 namespace Fbmcp.Pipeline;
 

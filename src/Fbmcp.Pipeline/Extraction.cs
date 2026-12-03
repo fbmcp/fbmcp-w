@@ -7,8 +7,8 @@ using System.Security.Cryptography;
 using System.Threading.Channels;
 using Fbmcp.Config.Model;
 using Fbmcp.Config.Native;
-using Fbmcp.Native.Fbme;
-using Fbmcp.Native.Fbmp;
+using Fbme;
+using Fbmp;
 
 namespace Fbmcp.Pipeline;
 

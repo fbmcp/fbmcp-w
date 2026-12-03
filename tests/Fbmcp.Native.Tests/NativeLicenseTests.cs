@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 using System.Text.Json;
-using Fbmcp.Native.Fbme;
-using Fbmcp.Native.Fbmp;
+using Fbme;
+using Fbmp;
 using Fbmcp.Tests;
 
 namespace Fbmcp.Native.Tests;
@@ -18,28 +18,28 @@ public class NativeLicenseTests
         string fbmpValid = FindToken("fbmp.vectors.json", "valid_perpetual");
         string fbmpExpired = FindToken("fbmp.vectors.json", "expired_past_grace");
 
-        NativeLicenseInfo fbmeCheck = FbmeContext.VerifyLicense(fbmeValid);
+        FbmeLicenseInfo fbmeCheck = FbmeContext.VerifyLicense(fbmeValid);
         Assert.True(fbmeCheck.Usable);
         Assert.Equal("Golden Test Customer", fbmeCheck.Customer);
 
-        NativeLicenseInfo fbmpCheck = FbmpContext.VerifyLicense(fbmpValid);
+        FbmpLicenseInfo fbmpCheck = FbmpContext.VerifyLicense(fbmpValid);
         Assert.True(fbmpCheck.Usable);
         Assert.Equal("Golden Test Customer", fbmpCheck.Customer);
 
         using (var fbmeBad = new FbmeContext(null, licenseText: fbmeExpired))
         {
-            NativeLicenseInfo info = fbmeBad.GetLicenseInfo();
+            FbmeLicenseInfo info = fbmeBad.GetLicenseInfo();
             Assert.False(info.Usable);
-            Assert.Equal(NativeLicenseState.Expired, info.State);
+            Assert.Equal(FbmeLicenseState.Expired, info.State);
             var ex = Assert.Throws<FbmeException>(() => fbmeBad.Extract(new FbmeRequest { Archives = ["a.zip"] }));
             Assert.Equal(FbmeStatus.LicenseExpired, ex.Status);
         }
 
         using (var fbmpBad = new FbmpContext(null, licenseText: fbmpExpired))
         {
-            NativeLicenseInfo info = fbmpBad.GetLicenseInfo();
+            FbmpLicenseInfo info = fbmpBad.GetLicenseInfo();
             Assert.False(info.Usable);
-            Assert.Equal(NativeLicenseState.Expired, info.State);
+            Assert.Equal(FbmpLicenseState.Expired, info.State);
             var ex = Assert.Throws<FbmpException>(() => new FbmpSession(fbmpBad, "lines"));
             Assert.Equal(FbmpStatus.LicenseExpired, ex.Status);
         }
@@ -48,13 +48,13 @@ public class NativeLicenseTests
         using (var fbmeCross = new FbmeContext(null, licenseText: fbmpValid))
         {
             Assert.False(fbmeCross.GetLicenseInfo().Usable);
-            Assert.Equal(NativeLicenseState.InvalidSignature, fbmeCross.GetLicenseInfo().State);
+            Assert.Equal(FbmeLicenseState.InvalidSignature, fbmeCross.GetLicenseInfo().State);
         }
 
         using (var fbmpCross = new FbmpContext(null, licenseText: fbmeValid))
         {
             Assert.False(fbmpCross.GetLicenseInfo().Usable);
-            Assert.Equal(NativeLicenseState.InvalidSignature, fbmpCross.GetLicenseInfo().State);
+            Assert.Equal(FbmpLicenseState.InvalidSignature, fbmpCross.GetLicenseInfo().State);
         }
     }
 

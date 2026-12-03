@@ -6,7 +6,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
 using Fbmcp.Config.Model;
-using Fbmcp.Native.Fbmp;
+using Fbmp;
 
 namespace Fbmcp.Pipeline.Segments;
 

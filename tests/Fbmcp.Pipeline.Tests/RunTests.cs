@@ -5,7 +5,7 @@ using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using Fbmcp.Native.Fbme;
+using Fbme;
 
 namespace Fbmcp.Pipeline.Tests;
 
@@ -200,7 +200,7 @@ public sealed class RunTests : IDisposable
         RunResult[] results = await Task.WhenAll(Enumerable.Range(0, 6).Select(_ => Task.Run(() => _fx.Run(wf, [zip]))));
 
         Assert.All(results, r => Assert.True(r.Status == RunStatus.Succeeded, r.Error));
-        Assert.Equal(0, Fbmcp.Native.Fbmp.FbmpPluginRegistry.Count);
+        Assert.Equal(0, Fbmp.FbmpPluginRegistry.Count);
     }
 
     [Fact]

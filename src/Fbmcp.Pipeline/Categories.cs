@@ -7,7 +7,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Fbmcp.Config.Model;
-using Fbmcp.Native.Fbmp;
+using Fbmp;
 using Fbmdr;
 
 namespace Fbmcp.Pipeline;

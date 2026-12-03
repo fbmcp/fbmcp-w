@@ -3,7 +3,7 @@
 
 using System.Diagnostics;
 using Fbmcp.Config.Model;
-using Fbmcp.Native.Fbmp;
+using Fbmp;
 using Fbmcp.Pipeline.Segments;
 using Fbmdr;
 

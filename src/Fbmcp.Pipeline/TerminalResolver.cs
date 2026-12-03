@@ -5,7 +5,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using Fbmcp.Config.Model;
 using Fbmcp.Config.Native;
-using Fbmcp.Native.Fbme;
+using Fbme;
 
 namespace Fbmcp.Pipeline;
 

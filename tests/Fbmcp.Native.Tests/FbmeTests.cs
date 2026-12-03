@@ -3,7 +3,7 @@
 
 using System.Collections.Concurrent;
 using System.IO.Compression;
-using Fbmcp.Native.Fbme;
+using Fbme;
 
 namespace Fbmcp.Native.Tests;
 

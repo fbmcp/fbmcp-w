@@ -6,7 +6,7 @@ using Fbmcp.Config.Loading;
 using Fbmcp.Config.Model;
 using Fbmcp.Config.Native;
 using Fbmcp.Config.Validation;
-using Fbmcp.Native.Fbmp;
+using Fbmp;
 
 namespace Fbmcp.Config.Tests;
 

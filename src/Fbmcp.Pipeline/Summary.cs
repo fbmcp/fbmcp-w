@@ -5,7 +5,7 @@ using System.Buffers;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using Fbmcp.Config.Native;
-using Fbmcp.Native.Fbmp;
+using Fbmp;
 using Fbmdr;
 
 namespace Fbmcp.Pipeline;

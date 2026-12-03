@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System.Buffers;
-using Fbmcp.Native.Fbme;
+using Fbme;
 
 namespace Fbmcp.Pipeline.Tests;
 

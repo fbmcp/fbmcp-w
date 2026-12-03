@@ -4,8 +4,8 @@
 using System.Text.Json.Nodes;
 using Fbmcp.Config.Model;
 using Fbmcp.Native;
-using Fbmcp.Native.Fbme;
-using Fbmcp.Native.Fbmp;
+using Fbme;
+using Fbmp;
 
 namespace Fbmcp.Config.Native;
 
