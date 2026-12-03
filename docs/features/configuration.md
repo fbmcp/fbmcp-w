@@ -39,6 +39,7 @@ One file per workflow. The file name must equal the `id`. The model is `src/Fbmc
 | `bridge` | fbmcp-w | `duplicateAttributes`: `first`, `last` or `array`. |
 | `terminal` | fbmcp-w | How to find each archive's terminal ([terminals.md](terminals.md)). |
 | `summary` | fbmcp-w + fbmdr | `groupBy` and the summary's own reporters ([summaries.md](summaries.md)). |
+| `categories` | fbmcp-w + fbmdr | `entries` of derived findings and their own reporters ([categories.md](categories.md)). Requires `schemaVersion` 2. |
 | `audit` | fbmcp-w | `hashFiles`: also hash files that were read in place. |
 
 `extract` and `parse` use friendly names (`"kind": "zip"`) that map one to one onto fbme's and fbmp's C structs (`Config/Native/NativeMapping.cs`). A key left out behaves as the library does without it.

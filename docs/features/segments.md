@@ -28,6 +28,7 @@ Set `FBMCP_SEGMENTS=0` to turn segments off. Then fbmdr's http reporter sends JS
 - times as zig-zag varint deltas, line numbers as deltas, fbmp's flags;
 - raw line lengths, then the raw bytes;
 - one column per `report.attributes` entry. A value that lies inside its raw line is stored as an offset and a length. Other values are stored as text, a JSON array (with `duplicateAttributes: array`), or null.
+- one column per configured category ([categories.md](categories.md)), after the attributes, holding the derived value as text. It is not looked up in the batch: the category counts the value first, then the encoder stores it.
 
 **Metadata** (not compressed, so fbmcp-c reads it directly):
 

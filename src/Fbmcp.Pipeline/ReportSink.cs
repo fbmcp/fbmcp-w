@@ -25,6 +25,9 @@ internal sealed class ReportSink : IDisposable
     private readonly SummaryAggregator? _summary;
     private readonly SummaryAggregator.LocalAccumulator? _local;
     private readonly SummaryRows? _summaryRows;
+    private readonly CategoryAggregator? _categories;
+    private readonly CategoryRows? _categoryRows;
+    private readonly string?[]? _categoryValues;
     private readonly object _gate = new();
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private long _bytesIn;
@@ -35,12 +38,20 @@ internal sealed class ReportSink : IDisposable
     /// <param name="attributes">The attributes a row keeps (<c>report.attributes</c>).</param>
     public ReportSink(
         string? fbmdrConfig, BridgeConfig bridge, RowContext? row = null, SummaryAggregator? summary = null,
-        SegmentTarget? segments = null, IReadOnlyList<string>? attributes = null)
+        SegmentTarget? segments = null, IReadOnlyList<string>? attributes = null, CategoryAggregator? categories = null)
     {
         _summary = summary;
+        _categories = categories;
+        if (categories is { Count: > 0 })
+        {
+            _categoryRows = new CategoryRows(categories);
+            _categoryValues = new string?[categories.Count];
+        }
         if (segments is not null)
         {
-            _encoder = new SegmentEncoder(attributes ?? [], bridge.DuplicateAttributes);
+            IReadOnlyList<string> attrs = attributes ?? [];
+            IReadOnlyList<string> categoryNames = categories is { Count: > 0 } ? categories.Names : [];
+            _encoder = new SegmentEncoder([.. attrs, .. categoryNames], bridge.DuplicateAttributes);
             _sender = new SegmentSender(segments, row ?? new RowContext());
             _encoder.OnSegment = _sender.Add;
             if (summary is not null)
@@ -108,7 +119,11 @@ internal sealed class ReportSink : IDisposable
                     int n = batch.Count;
                     for (int i = 0; i < n; i++)
                     {
-                        _encoder.Add(in batch, i, source);
+                        if (_categoryRows is not null)
+                        {
+                            _categoryRows.Add(_categories!, _categoryValues!, in batch, i, source);
+                        }
+                        _encoder.Add(in batch, i, source, _categoryValues);
                         _bytesIn += batch.Raw(i).Length;
                         _summaryRows?.Add(_local!, in batch, i, source);
                     }
@@ -120,7 +135,8 @@ internal sealed class ReportSink : IDisposable
             if (_writer is not null && _pipe is not null)
             {
                 // Rows are counted once: by the segment path when there is one.
-                _writer.Write(results, batches, source, _pipe.Writer, () => ok &= _pipe.FlushIfFull(), _encoder is null ? _summary : null);
+                _writer.Write(results, batches, source, _pipe.Writer, () => ok &= _pipe.FlushIfFull(), _encoder is null ? _summary : null,
+                    _encoder is null ? _categories : null);
                 ok &= _pipe.Flush();
             }
             GC.KeepAlive(results);
@@ -229,6 +245,48 @@ internal sealed class ReportSink : IDisposable
                 }
             }
             local.Add(source, hasTime, ts, date, _values);
+        }
+    }
+
+    /// <summary>Feeds the categories from fbmp's batches: the day of each time, and the attribute values a category reads.</summary>
+    private sealed class CategoryRows(CategoryAggregator categories)
+    {
+        private readonly (string Name, byte[] Key)[] _attrs = [.. categories.AttrNames
+            .Select(k => (k, System.Text.Encoding.UTF8.GetBytes(k)))];
+        private readonly RowAttr[] _values = new RowAttr[categories.AttrNames.Count];
+        private long _day = long.MinValue;
+        private string _date = "";
+
+        public void Add(CategoryAggregator aggregator, string?[] derived, in FbmpBatchView batch, int i, FileSource source)
+        {
+            bool hasTime = batch.HasTime(i);
+            long ts = batch.TimestampNs(i);
+            string? date = null;
+            if (hasTime)
+            {
+                long day = SegmentEncoder.FloorDiv(ts, 86_400_000_000_000L);
+                if (day != _day && NdjsonRecordWriter.ToDateTime(ts) is { } t)
+                {
+                    _day = day;
+                    _date = t.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+                }
+                date = _date;
+            }
+            int begin = batch.AttrBegin(i), n = batch.AttrCount(i);
+            for (int a = 0; a < _attrs.Length; a++)
+            {
+                string value = "";
+                for (int k = 0; k < n; k++)
+                {
+                    if (batch.AttrKey(begin + k).SequenceEqual(_attrs[a].Key))
+                    {
+                        value = System.Text.Encoding.UTF8.GetString(batch.AttrValue(begin + k));
+                        break;
+                    }
+                }
+                _values[a] = new RowAttr { Key = _attrs[a].Name, Value = value, FirstValue = value };
+            }
+            aggregator.Add(source, hasTime, ts, date, _values, derived);
         }
     }
 }

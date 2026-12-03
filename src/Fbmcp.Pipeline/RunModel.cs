@@ -124,6 +124,25 @@ public sealed record SummaryRow
     public long? LastTs { get; init; }
 }
 
+/// <summary>One category value on one UTC day (docs/features/categories.md).</summary>
+public sealed record CategoryRow
+{
+    /// <summary>The category name (one entry of the workflow's <c>categories.entries</c>).</summary>
+    public string Name { get; init; } = "";
+
+    public string Value { get; init; } = "";
+
+    /// <summary>The UTC day of the matched rows, <c>yyyy-MM-dd</c>; "" when no row had a time.</summary>
+    public string Day { get; init; } = "";
+
+    public long Matched { get; init; }
+
+    /// <summary>The earliest and latest timestamp in the group (epoch ns), if any record had one.</summary>
+    public long? FirstTs { get; init; }
+
+    public long? LastTs { get; init; }
+}
+
 public sealed record FileResult
 {
     public string Archive { get; init; } = "";
@@ -211,6 +230,12 @@ public sealed record RunResult
 
     /// <summary>The summary reporters' stats, when the workflow has summary reporters.</summary>
     public ReportResult? SummaryReport { get; init; }
+
+    /// <summary>The category rows (categories.entries), also sent to the category reporters if there are any.</summary>
+    public IReadOnlyList<CategoryRow> Categories { get; init; } = [];
+
+    /// <summary>The category reporters' stats, when the workflow has category reporters.</summary>
+    public ReportResult? CategoriesReport { get; init; }
 
     /// <summary>Why the run failed, if it did.</summary>
     public string? Error { get; init; }

@@ -92,6 +92,53 @@ public sealed class SegmentTests : IDisposable
         Assert.True(segments >= 2, "a segment never spans two files");
     }
 
+    [Fact]
+    public void A_category_value_is_a_row_attribute_in_the_segment()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        var bodies = new List<byte[]>();
+        Task server = Task.Run(() => Serve(listener, bodies));
+
+        string zip = _fx.Zip("cat.zip", ("logs/a.log", Fixture.LogLines(12), false));
+        RunResult r = _fx.Run(_fx.Workflow(
+            reporters: $$"""[ { "type": "http", "url": "http://127.0.0.1:{{port}}/ingest/rows" } ]""",
+            extra: """
+                , "categories": { "entries": [ { "name": "severity", "attr": "level" } ] }
+                """), [zip]);
+        listener.Stop();
+
+        Assert.Equal(RunStatus.Succeeded, r.Status);
+        Assert.Equal(12L, r.Categories.Aggregate(0L, (sum, c) => sum + c.Matched));
+        bool sawName = false, sawValue = false;
+        lock (bodies)
+        {
+            foreach (byte[] body in bodies)
+            {
+                int at = 4;
+                int headerLen = (int)BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(at));
+                at += 4 + headerLen;
+                int count = (int)BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(at));
+                at += 4;
+                for (int s = 0; s < count; s++)
+                {
+                    int metaLen = (int)BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(at));
+                    ReadOnlySpan<byte> meta = body.AsSpan(at + 4, metaLen);
+                    at += 4 + metaLen;
+                    int rawLen = (int)BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(at));
+                    int dataLen = (int)BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(at + 4));
+                    at += 8 + dataLen;
+                    // The category is a column in the metadata, with its value set (the skip index).
+                    sawName |= meta.IndexOf("severity"u8) >= 0;
+                    sawValue |= meta.IndexOf("ERROR"u8) >= 0;
+                }
+            }
+        }
+        Assert.True(sawName, "the category is a row attribute in the segment");
+        Assert.True(sawValue, "the derived value is in the attribute's value set");
+    }
+
     /// <summary>A minimal HTTP/1.1 server: reads each request body, answers 204.</summary>
     private static async Task Serve(TcpListener listener, List<byte[]> bodies)
     {

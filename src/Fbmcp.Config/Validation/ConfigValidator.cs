@@ -124,7 +124,7 @@ public static partial class ConfigValidator
         }
 
         string fileId = Path.GetFileNameWithoutExtension(loaded.Source);
-        if (c.SchemaVersion != 1) v.Error("schemaVersion", "must be 1");
+        if (c.SchemaVersion is not (1 or 2)) v.Error("schemaVersion", "must be 1 or 2");
         if (!WorkflowStore.IdPattern().IsMatch(c.Id))
             v.Error("id", "must be lower-case letters, digits, '-' and '_', at most 64, starting with a letter or digit");
         else if (c.Id != fileId)
@@ -136,6 +136,7 @@ public static partial class ConfigValidator
         ValidateReport(v, c.Report);
         ValidateTerminal(v, c.Terminal);
         ValidateSummary(v, c.Summary);
+        ValidateCategories(v, c.Categories, ReportColumns.Attributes(c.Report));
         return v.Issues;
     }
 
@@ -421,6 +422,56 @@ public static partial class ConfigValidator
         {
             if (s.Reporters[i] is not JsonObject r || r["type"]?.GetValueKind() != System.Text.Json.JsonValueKind.String)
                 v.Error($"summary.reporters[{i}]", "must be an object with a string \"type\"");
+        }
+    }
+
+    private static void ValidateCategories(Collector v, CategoriesConfig c, IReadOnlyList<string> attributes)
+    {
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        for (int i = 0; i < c.Entries.Count; i++)
+        {
+            CategoryConfig e = c.Entries[i];
+            string path = $"categories.entries[{i}]";
+            if (string.IsNullOrWhiteSpace(e.Name))
+            {
+                v.Error($"{path}.name", "must not be empty");
+            }
+            else if (!names.Add(e.Name))
+            {
+                v.Error($"{path}.name", $"category '{e.Name}' appears twice");
+            }
+            else if (ReportColumns.Standard.Any(col => col.Name == e.Name)
+                     || ReportColumns.Run.Any(col => col.Name == e.Name)
+                     || ReportColumns.SummaryValues.Contains(e.Name))
+            {
+                v.Error($"{path}.name", $"'{e.Name}' clashes with a standard column; it cannot be a category");
+            }
+            else if (attributes.Contains(e.Name, StringComparer.Ordinal))
+            {
+                v.Error($"{path}.name", $"'{e.Name}' is also a report attribute; the category value would overwrite it");
+            }
+            if (string.IsNullOrWhiteSpace(e.Attr))
+                v.Error($"{path}.attr", "must name a parsed attribute");
+            if (e.Regex is { Length: > 0 })
+            {
+                try
+                {
+                    _ = new System.Text.RegularExpressions.Regex(e.Regex, System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromSeconds(1));
+                }
+                catch (ArgumentException ex)
+                {
+                    v.Error($"{path}.regex", $"is not a valid regex: {ex.Message}");
+                }
+            }
+            if (e.MaxLength is < 0 or > 512)
+                v.Error($"{path}.maxLength", "must be 0-512 (0 means 128)");
+            if (e.MaxValues < 0)
+                v.Error($"{path}.maxValues", "must not be negative (0 means 64)");
+        }
+        for (int i = 0; i < c.Reporters.Count; i++)
+        {
+            if (c.Reporters[i] is not JsonObject r || r["type"]?.GetValueKind() != System.Text.Json.JsonValueKind.String)
+                v.Error($"categories.reporters[{i}]", "must be an object with a string \"type\"");
         }
     }
 

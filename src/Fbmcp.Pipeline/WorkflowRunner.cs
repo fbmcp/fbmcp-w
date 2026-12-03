@@ -39,8 +39,10 @@ public static class WorkflowRunner
         var archives = new List<ArchiveResult>();
         var terminals = new List<TerminalResult>();
         IReadOnlyList<SummaryRow> summary = [];
+        IReadOnlyList<CategoryRow> categories = [];
         ReportResult? report = null;
         ReportResult? summaryReport = null;
+        ReportResult? categoriesReport = null;
         var row = new RowContext
         {
             Instance = request.InstanceId,
@@ -129,12 +131,15 @@ public static class WorkflowRunner
                 // Rows for fbmcp-c travel as segments; fbmdr keeps the other destinations (docs/features/segments.md).
                 (Segments.SegmentTarget? segmentTarget, string? otherReporters) = Segments.SegmentRoute.Split(fbmdrConfig);
                 string? summaryConfig = ReportColumns.SummaryFbmdrConfig(workflow, request.Workflow.ResolvePath);
+                string? categoriesConfig = ReportColumns.CategoriesFbmdrConfig(workflow, request.Workflow.ResolvePath);
                 if (otherReporters is not null) CreateOutputFolders(otherReporters);
                 if (summaryConfig is not null) CreateOutputFolders(summaryConfig);
-                using OutputLocks locks = OutputLocks.Acquire([otherReporters, summaryConfig]);
+                if (categoriesConfig is not null) CreateOutputFolders(categoriesConfig);
+                using OutputLocks locks = OutputLocks.Acquire([otherReporters, summaryConfig, categoriesConfig]);
                 var aggregator = new SummaryAggregator(workflow.Summary.GroupBy);
+                var categoryAggregator = new CategoryAggregator(workflow.Categories.Entries);
                 using var sink = new ReportSink(otherReporters, workflow.Bridge, row, aggregator, segmentTarget,
-                    ReportColumns.Attributes(workflow.Report));
+                    ReportColumns.Attributes(workflow.Report), categoryAggregator);
                 using CancellationTokenRegistration onCancel = cancellationToken.Register(() =>
                 {
                     cancel.Cancel();
@@ -185,9 +190,14 @@ public static class WorkflowRunner
                     }
                 }
                 summary = aggregator.Rows();
+                categories = categoryAggregator.Rows();
                 if (summaryConfig is not null)
                 {
                     summaryReport = ToReportResult(SummaryReport.Write(summaryConfig, row, summary));
+                }
+                if (categoriesConfig is not null)
+                {
+                    categoriesReport = ToReportResult(CategoryReport.Write(categoriesConfig, row, categories));
                 }
                 if (toRead.Count == 0)
                 {
@@ -258,6 +268,8 @@ public static class WorkflowRunner
             Terminals = terminals,
             Summary = summary,
             SummaryReport = summaryReport,
+            Categories = categories,
+            CategoriesReport = categoriesReport,
             Error = error ?? (status == RunStatus.Failed ? "every file failed" : null),
             Warnings = warnings,
         };

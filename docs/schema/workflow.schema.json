@@ -12,7 +12,7 @@
     },
     "schemaVersion": {
       "type": "integer",
-      "description": "The config format version. Must be 1."
+      "description": "The config format version. Must be 1 or 2 (2 adds categories)."
     },
     "id": {
       "type": "string",
@@ -729,6 +729,57 @@
       },
       "additionalProperties": false,
       "description": "The aggregation of the matched rows, reported apart from them."
+    },
+    "categories": {
+      "type": "object",
+      "properties": {
+        "entries": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "description": "The category's name. It is also the row attribute that holds the derived value."
+              },
+              "attr": {
+                "type": "string",
+                "description": "The parsed attribute to derive the value from."
+              },
+              "regex": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "A regex on the attribute's value. The value is group 'value', or group 1. Empty: the attribute as it is."
+              },
+              "fallback": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The value when the attribute is missing or the regex does not match. Empty: such a row is not counted."
+              },
+              "maxLength": {
+                "type": "integer",
+                "description": "The most characters kept of a value. 0 means 128; at most 512."
+              },
+              "maxValues": {
+                "type": "integer",
+                "description": "The most distinct values counted; the rest go to \"other\". 0 means 64."
+              }
+            },
+            "additionalProperties": false
+          },
+          "description": "The categories to count. Each row's value of the chosen attribute (or a regex on it) is counted per UTC day."
+        },
+        "reporters": {
+          "type": "array",
+          "description": "fbmdr reporters for the category rows, in fbmdr's own schema. Empty: the categories are only in the run result."
+        }
+      },
+      "additionalProperties": false,
+      "description": "Workflow-defined categories of findings: a value derived per row is counted per UTC day and reported apart from the rows."
     },
     "audit": {
       "type": "object",

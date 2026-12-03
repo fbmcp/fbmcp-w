@@ -74,8 +74,12 @@ internal sealed class SegmentEncoder
     /// <summary>Called with every segment as it is finished.</summary>
     public Action<EncodedSegment>? OnSegment { get; set; }
 
-    /// <summary>Adds record <paramref name="i"/> of <paramref name="batch"/>, closing the segment first when it must.</summary>
-    public void Add(in FbmpBatchView batch, int i, FileSource source)
+    /// <summary>
+    /// Adds record <paramref name="i"/> of <paramref name="batch"/>, closing the segment first when it must.
+    /// <paramref name="extra"/> holds derived values for the last attributes (the category names): a null slot
+    /// stores no value, and the attribute's own value in the batch is not looked up.
+    /// </summary>
+    public void Add(in FbmpBatchView batch, int i, FileSource source, ReadOnlySpan<string?> extra = default)
     {
         bool hasTime = batch.HasTime(i);
         long ts = hasTime ? batch.TimestampNs(i) : 0;
@@ -117,12 +121,14 @@ internal sealed class SegmentEncoder
         _raw.Bytes(raw);
 
         if (_attrs.Length == 0) return;
+        int extraStart = _attrs.Length - extra.Length;
+        if (extraStart < 0) extraStart = 0;
         Array.Fill(_count, 0);
         int begin = batch.AttrBegin(i), n = batch.AttrCount(i);
         for (int k = 0; k < n; k++)
         {
             ReadOnlySpan<byte> key = batch.AttrKey(begin + k);
-            for (int a = 0; a < _attrKeys.Length; a++)
+            for (int a = 0; a < extraStart; a++)
             {
                 if (!key.SequenceEqual(_attrKeys[a])) continue;
                 if (_count[a]++ == 0) _first[a] = begin + k;
@@ -133,6 +139,23 @@ internal sealed class SegmentEncoder
         for (int a = 0; a < _attrs.Length; a++)
         {
             ByteWriter col = _attrCols[a];
+            if (a >= extraStart)
+            {
+                string? derived = extra[a - extraStart];
+                if (derived is null)
+                {
+                    col.Byte(TagNull);
+                    if (_sets[a] is { } extraNullSet) Track(a, extraNullSet, default, isNull: true);
+                }
+                else
+                {
+                    byte[] bytes = Encoding.UTF8.GetBytes(derived);
+                    col.Byte(TagString);
+                    col.Str(bytes);
+                    if (_sets[a] is { } extraSet) Track(a, extraSet, bytes, isNull: false);
+                }
+                continue;
+            }
             if (_count[a] == 0)
             {
                 col.Byte(TagNull);

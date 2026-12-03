@@ -91,7 +91,7 @@ internal sealed class NdjsonRecordWriter : IDisposable
     /// </summary>
     public long Write(
         FbmpResults results, FileSource source, IBufferWriter<byte> output, Func<bool> afterRecord,
-        SummaryAggregator? summary = null)
+        SummaryAggregator? summary = null, CategoryAggregator? categories = null)
     {
         int batchCount = results.BatchCount;
         if (batchCount == 0)
@@ -103,7 +103,7 @@ internal sealed class NdjsonRecordWriter : IDisposable
         {
             batches[b] = results.GetBatch(b);
         }
-        return Write(results, batches, source, output, afterRecord, summary);
+        return Write(results, batches, source, output, afterRecord, summary, categories);
     }
 
     /// <summary>
@@ -112,7 +112,8 @@ internal sealed class NdjsonRecordWriter : IDisposable
     /// </summary>
     public long Write(
         FbmpResults results, IReadOnlyList<FbmpBatchView> batches, FileSource source,
-        IBufferWriter<byte> output, Func<bool> afterRecord, SummaryAggregator? summary = null)
+        IBufferWriter<byte> output, Func<bool> afterRecord, SummaryAggregator? summary = null,
+        CategoryAggregator? categories = null)
     {
         int count = 0;
         for (int b = 0; b < batches.Count; b++)
@@ -125,7 +126,7 @@ internal sealed class NdjsonRecordWriter : IDisposable
         }
         if (count < 256)
         {
-            long seqWritten = WriteSequential(batches, source, output, afterRecord, summary);
+            long seqWritten = WriteSequential(batches, source, output, afterRecord, summary, categories);
             GC.KeepAlive(results);
             return seqWritten;
         }
@@ -165,6 +166,16 @@ internal sealed class NdjsonRecordWriter : IDisposable
                 chunkSummaries[i] = summary.CreateLocal();
             }
         }
+        CategoryAggregator.LocalAccumulator[]? chunkCategories = null;
+        if (categories is not null)
+        {
+            int slots = Math.Min(workers, chunks.Count);
+            chunkCategories = new CategoryAggregator.LocalAccumulator[slots];
+            for (int i = 0; i < slots; i++)
+            {
+                chunkCategories[i] = categories.CreateLocal();
+            }
+        }
 
         for (int waveStart = 0; waveStart < chunks.Count; waveStart += workers)
         {
@@ -183,12 +194,14 @@ internal sealed class NdjsonRecordWriter : IDisposable
                     buf.ResetWrittenCount();
                     SummaryAggregator.LocalAccumulator? localSummary = chunkSummaries is not null ? chunkSummaries[c] : null;
                     localSummary?.Clear();
+                    CategoryAggregator.LocalAccumulator? localCategories = chunkCategories is not null ? chunkCategories[c] : null;
+                    localCategories?.Clear();
 
                     Utf8JsonWriter w = state.RecordWriter;
                     w.Reset(buf);
                     for (int i = start; i < end; i++)
                     {
-                        WriteRecord(w, in batch, i, source, state, localSummary);
+                        WriteRecord(w, in batch, i, source, state, localSummary, localCategories);
                         w.Flush();
                         buf.Write("\n"u8);
                         w.Reset(buf);
@@ -217,6 +230,10 @@ internal sealed class NdjsonRecordWriter : IDisposable
                 {
                     summary!.Merge(chunkSummaries[c]);
                 }
+                if (chunkCategories is not null)
+                {
+                    categories!.Merge(chunkCategories[c]);
+                }
                 (_, int start, int end) = chunks[waveStart + c];
                 written += end - start;
                 if (buf.Capacity > (8 << 20))
@@ -231,13 +248,14 @@ internal sealed class NdjsonRecordWriter : IDisposable
 
     private long WriteSequential(
         IReadOnlyList<FbmpBatchView> batches, FileSource source, IBufferWriter<byte> output,
-        Func<bool> afterRecord, SummaryAggregator? summary)
+        Func<bool> afterRecord, SummaryAggregator? summary, CategoryAggregator? categories)
     {
         long written = 0;
         WorkerState state = _seqState;
         Utf8JsonWriter w = state.RecordWriter;
         w.Reset(output);
         SummaryAggregator.LocalAccumulator? localSummary = summary?.CreateLocal();
+        CategoryAggregator.LocalAccumulator? localCategories = categories?.CreateLocal();
         try
         {
             for (int b = 0; b < batches.Count; b++)
@@ -246,7 +264,7 @@ internal sealed class NdjsonRecordWriter : IDisposable
                 int count = batch.Count;
                 for (int i = 0; i < count; i++)
                 {
-                    WriteRecord(w, in batch, i, source, state, localSummary);
+                    WriteRecord(w, in batch, i, source, state, localSummary, localCategories);
                     w.Flush();
                     output.Write("\n"u8);
                     w.Reset(output);
@@ -264,13 +282,18 @@ internal sealed class NdjsonRecordWriter : IDisposable
             {
                 summary!.Merge(localSummary);
             }
+            if (localCategories is not null)
+            {
+                categories!.Merge(localCategories);
+            }
         }
         return written;
     }
 
     private void WriteRecord(
         Utf8JsonWriter w, in FbmpBatchView batch, int rowIndex, FileSource source,
-        WorkerState state, SummaryAggregator.LocalAccumulator? localSummary)
+        WorkerState state, SummaryAggregator.LocalAccumulator? localSummary,
+        CategoryAggregator.LocalAccumulator? localCategories = null)
     {
         // Read attributes directly from columnar spans, deduplicate in managed code, and sort by ordinal
         // key order so the same sorted list drives attrs and SummaryAggregator.
@@ -417,6 +440,7 @@ internal sealed class NdjsonRecordWriter : IDisposable
         w.WriteEndObject();
 
         localSummary?.Add(source, hasTime, timestampNs, date, sortedAttrs);
+        localCategories?.Add(source, hasTime, timestampNs, date, sortedAttrs);
     }
 
     private static void SortAttrs(Span<RowAttr> span)

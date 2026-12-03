@@ -29,4 +29,4 @@ The second row says "terminal 0891 was checked and nothing matched". Such zero r
 
 The counts are made while rows stream, from the same data the report uses. Each worker counts into its own accumulator, and the accumulators are merged at the end of each chunk ([columnar-records.md](../performance/columnar-records.md)). After the report stage, the archives and files that were read are added as zero groups. The rows go to fbmdr as NDJSON in one buffer (`SummaryReport.Write`, `Summary.cs:308`). The summary is also in `run.json` and in the remote `run.result` event.
 
-Related: [terminals.md](terminals.md), [bridge.md](bridge.md).
+Related: [terminals.md](terminals.md), [bridge.md](bridge.md), [categories.md](categories.md).

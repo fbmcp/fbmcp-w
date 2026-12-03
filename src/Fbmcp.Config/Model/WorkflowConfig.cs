@@ -18,7 +18,7 @@ public sealed record WorkflowConfig
     [Description("Optional link to the JSON Schema, for editors. Ignored by fbmcp-w.")]
     public string? Schema { get; set; }
 
-    [Description("The config format version. Must be 1.")]
+    [Description("The config format version. Must be 1 or 2 (2 adds categories).")]
     public int SchemaVersion { get; set; } = 1;
 
     [Description("The workflow id. Must match the file name.")]
@@ -46,6 +46,9 @@ public sealed record WorkflowConfig
 
     [Description("The aggregation of the matched rows, reported apart from them.")]
     public SummaryConfig Summary { get; set; } = new();
+
+    [Description("Workflow-defined categories of findings: a value derived per row is counted per UTC day and reported apart from the rows.")]
+    public CategoriesConfig Categories { get; set; } = new();
 
     public WorkflowAuditConfig Audit { get; set; } = new();
 }
@@ -279,4 +282,34 @@ public sealed record WorkflowAuditConfig
 {
     [Description("Also compute SHA-256 of files read in place (locations strategy). Reads them twice.")]
     public bool HashFiles { get; set; }
+}
+
+public sealed record CategoriesConfig
+{
+    [Description("The categories to count. Each row's value of the chosen attribute (or a regex on it) is counted per UTC day.")]
+    public IReadOnlyList<CategoryConfig> Entries { get; set; } = [];
+
+    [Description("fbmdr reporters for the category rows, in fbmdr's own schema. Empty: the categories are only in the run result.")]
+    public JsonArray Reporters { get; set; } = [];
+}
+
+public sealed record CategoryConfig
+{
+    [Description("The category's name. It is also the row attribute that holds the derived value.")]
+    public string Name { get; set; } = "";
+
+    [Description("The parsed attribute to derive the value from.")]
+    public string Attr { get; set; } = "";
+
+    [Description("A regex on the attribute's value. The value is group 'value', or group 1. Empty: the attribute as it is.")]
+    public string? Regex { get; set; }
+
+    [Description("The value when the attribute is missing or the regex does not match. Empty: such a row is not counted.")]
+    public string? Fallback { get; set; }
+
+    [Description("The most characters kept of a value. 0 means 128; at most 512.")]
+    public int MaxLength { get; set; }
+
+    [Description("The most distinct values counted; the rest go to \"other\". 0 means 64.")]
+    public int MaxValues { get; set; }
 }

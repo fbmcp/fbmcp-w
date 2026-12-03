@@ -111,6 +111,36 @@ public static class ReportColumns
         return NativeMapping.ToFbmdrConfig(report, resolvePath, standardColumns: false);
     }
 
+    /// <summary>
+    /// The fbmdr config text of a workflow's categories, or null when it has no reporters. The category
+    /// record is <c>{"run":{…},"name":…,"value":…,"day":…,"matched":n,"first_ts":ns,"last_ts":ns}</c>.
+    /// </summary>
+    public static string? CategoriesFbmdrConfig(WorkflowConfig workflow, Func<string, string>? resolvePath = null)
+    {
+        ArgumentNullException.ThrowIfNull(workflow);
+        if (workflow.Categories.Reporters.Count == 0)
+        {
+            return null;
+        }
+        var fields = new JsonArray(Run.Select(c => (JsonNode?)Field(c.Name, c.Path, c.Type)).ToArray());
+        fields.Add((JsonNode)Field("name", "$.name", "string"));
+        fields.Add((JsonNode)Field("value", "$.value", "string"));
+        fields.Add((JsonNode)Field("day", "$.day", "string"));
+        fields.Add((JsonNode)Field("matched", "$.matched", "int64"));
+        fields.Add((JsonNode)TimeField("first_ts", "$.first_ts"));
+        fields.Add((JsonNode)TimeField("last_ts", "$.last_ts"));
+        var report = new JsonObject
+        {
+            ["input"] = new JsonObject { ["fields"] = fields },
+            ["reporters"] = workflow.Categories.Reporters.DeepClone(),
+        };
+        if (workflow.Report["runtime"] is JsonObject runtime)
+        {
+            report["runtime"] = runtime.DeepClone();
+        }
+        return NativeMapping.ToFbmdrConfig(report, resolvePath, standardColumns: false);
+    }
+
     private static JsonObject Field(string name, string path, string type) =>
         new() { ["name"] = name, ["path"] = path, ["type"] = type };
 

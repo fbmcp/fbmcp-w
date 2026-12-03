@@ -167,6 +167,8 @@ paths:
         outside a cycle), `backupDir`, each archive's `terminal`, `terminals` (per archive: terminal, source,
         holding archive and file, error) and `summary` (one entry per group: `group` columns, `matched`,
         `firstTs`, `lastTs` in epoch nanoseconds), plus `summaryReport` when the workflow has summary reporters.
+        `categories` (one entry per category value and UTC day: `name`, `value`, `day`, `matched`, `firstTs`,
+        `lastTs`) and `categoriesReport` are there when the workflow configures categories (docs/features/categories.md).
       requestBody:
         required: true
         content:

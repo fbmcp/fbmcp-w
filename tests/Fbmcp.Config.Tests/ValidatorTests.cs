@@ -228,6 +228,31 @@ public sealed class ValidatorTests : IDisposable
         HasError(Workflow(WithSection("summary", """{ "groupBy": [] }""")), "summary.groupBy");
     }
 
+    [Fact]
+    public void Category_settings_are_checked()
+    {
+        var issues = Workflow(WithSection("categories", """
+            { "entries": [
+                { "name": "kind", "attr": "level" },
+                { "name": "kind", "attr": "msg" },
+                { "name": "raw", "attr": "msg" },
+                { "name": "level", "attr": "msg" },
+                { "name": "", "attr": "" },
+                { "name": "re", "attr": "msg", "regex": "(", "maxLength": 999, "maxValues": -1 } ],
+              "reporters": [ { "path": "x" } ] }
+            """));
+        Assert.DoesNotContain(issues, i => i.Path == "categories.entries[0]");
+        HasError(issues, "categories.entries[1].name", "twice");
+        HasError(issues, "categories.entries[2].name", "clashes");
+        HasError(issues, "categories.entries[3].name", "report attribute");
+        HasError(issues, "categories.entries[4].name");
+        HasError(issues, "categories.entries[4].attr");
+        HasError(issues, "categories.entries[5].regex", "regex");
+        HasError(issues, "categories.entries[5].maxLength");
+        HasError(issues, "categories.entries[5].maxValues");
+        HasError(issues, "categories.reporters[0]");
+    }
+
     private static string WithSection(string key, string value) => $$"""
         { "id": "wf", "report": { "attributes": [ "level" ], "reporters": [ { "type": "null" } ] },
           "{{key}}": {{value}} }
