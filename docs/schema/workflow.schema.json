@@ -753,12 +753,33 @@
                 ],
                 "description": "A regex on the attribute's value. The value is group 'value', or group 1. Empty: the attribute as it is."
               },
+              "rules": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "value": {
+                      "type": "string",
+                      "description": "The category value of a matching row."
+                    },
+                    "regex": {
+                      "type": "string",
+                      "description": "The regex that selects the rows with this value."
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "description": "Labels for the value: the first rule whose regex matches the attribute (or the regex capture) gives the value."
+              },
               "fallback": {
                 "type": [
                   "string",
                   "null"
                 ],
-                "description": "The value when the attribute is missing or the regex does not match. Empty: such a row is not counted."
+                "description": "The value when the attribute is missing or no regex or rule matches. Empty: such a row is not counted."
               },
               "maxLength": {
                 "type": "integer",

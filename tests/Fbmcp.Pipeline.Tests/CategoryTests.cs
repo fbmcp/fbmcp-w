@@ -83,6 +83,28 @@ public sealed class CategoryTests : IDisposable
     }
 
     [Fact]
+    public void Rules_label_the_regex_capture_and_the_first_match_wins()
+    {
+        string zip = _fx.Zip("a.zip", ("logs/app.log", Lines(
+            ("2026-11-29T10:00:00Z", "msg=connection timed out"),
+            ("2026-11-29T10:00:01Z", "msg=connection refused"),
+            ("2026-11-29T10:00:02Z", "msg=disk full"),
+            ("2026-11-29T10:00:03Z", "timed out, but not captured")), false));
+        var wf = _fx.Workflow(parse: Parse(), attributes: """[ "level", "msg" ]""",
+            extra: """
+                , "categories": { "entries": [ { "name": "symptom", "attr": "msg", "regex": "^msg=(?<value>.*)",
+                    "rules": [ { "value": "Timeout", "regex": "timed out" }, { "value": "Network", "regex": "(?i)CONNECT" } ],
+                    "fallback": "Other" } ] }
+                """);
+
+        RunResult r = Run(wf, zip);
+
+        Assert.True(r.Status == RunStatus.Succeeded, r.Error);
+        Assert.Equal(["symptom/2026-11-29/Network:1", "symptom/2026-11-29/Other:2", "symptom/2026-11-29/Timeout:1"],
+            r.Categories.Select(c => $"{c.Name}/{c.Day}/{c.Value}:{c.Matched}"));
+    }
+
+    [Fact]
     public void Values_past_max_values_are_added_up_into_other()
     {
         string zip = _fx.Zip("a.zip", ("logs/app.log", Lines(

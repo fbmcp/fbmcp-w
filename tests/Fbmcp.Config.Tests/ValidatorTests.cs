@@ -238,7 +238,8 @@ public sealed class ValidatorTests : IDisposable
                 { "name": "raw", "attr": "msg" },
                 { "name": "level", "attr": "msg" },
                 { "name": "", "attr": "" },
-                { "name": "re", "attr": "msg", "regex": "(", "maxLength": 999, "maxValues": -1 } ],
+                { "name": "re", "attr": "msg", "regex": "(", "maxLength": 999, "maxValues": -1 },
+                { "name": "ruled", "attr": "msg", "rules": [ { "value": "", "regex": "" }, { "value": "x", "regex": "(" } ] } ],
               "reporters": [ { "path": "x" } ] }
             """));
         Assert.DoesNotContain(issues, i => i.Path == "categories.entries[0]");
@@ -250,6 +251,9 @@ public sealed class ValidatorTests : IDisposable
         HasError(issues, "categories.entries[5].regex", "regex");
         HasError(issues, "categories.entries[5].maxLength");
         HasError(issues, "categories.entries[5].maxValues");
+        HasError(issues, "categories.entries[6].rules[0].value");
+        HasError(issues, "categories.entries[6].rules[0].regex");
+        HasError(issues, "categories.entries[6].rules[1].regex", "regex");
         HasError(issues, "categories.reporters[0]");
     }
 

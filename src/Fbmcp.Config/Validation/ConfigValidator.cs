@@ -453,15 +453,16 @@ public static partial class ConfigValidator
             if (string.IsNullOrWhiteSpace(e.Attr))
                 v.Error($"{path}.attr", "must name a parsed attribute");
             if (e.Regex is { Length: > 0 })
+                CheckRegex(v, $"{path}.regex", e.Regex);
+            for (int r = 0; r < (e.Rules?.Count ?? 0); r++)
             {
-                try
-                {
-                    _ = new System.Text.RegularExpressions.Regex(e.Regex, System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromSeconds(1));
-                }
-                catch (ArgumentException ex)
-                {
-                    v.Error($"{path}.regex", $"is not a valid regex: {ex.Message}");
-                }
+                CategoryRuleConfig rule = e.Rules![r];
+                if (string.IsNullOrWhiteSpace(rule.Value))
+                    v.Error($"{path}.rules[{r}].value", "must not be empty");
+                if (string.IsNullOrEmpty(rule.Regex))
+                    v.Error($"{path}.rules[{r}].regex", "must not be empty");
+                else
+                    CheckRegex(v, $"{path}.rules[{r}].regex", rule.Regex);
             }
             if (e.MaxLength is < 0 or > 512)
                 v.Error($"{path}.maxLength", "must be 0-512 (0 means 128)");
@@ -472,6 +473,18 @@ public static partial class ConfigValidator
         {
             if (c.Reporters[i] is not JsonObject r || r["type"]?.GetValueKind() != System.Text.Json.JsonValueKind.String)
                 v.Error($"categories.reporters[{i}]", "must be an object with a string \"type\"");
+        }
+    }
+
+    private static void CheckRegex(Collector v, string path, string pattern)
+    {
+        try
+        {
+            _ = new System.Text.RegularExpressions.Regex(pattern, System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromSeconds(1));
+        }
+        catch (ArgumentException ex)
+        {
+            v.Error(path, $"is not a valid regex: {ex.Message}");
         }
     }
 

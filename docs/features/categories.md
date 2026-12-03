@@ -20,9 +20,21 @@ A category counts the findings a workflow cares about, per UTC day, apart from t
 | `name` | The category's name. It is also the row attribute that holds the derived value. It must not clash with a standard column or with a `report.attributes` name. |
 | `attr` | The parsed attribute to derive the value from. |
 | `regex` | Optional. The value is the named group `value`, or group 1, or the whole match. A row that does not match is not counted, unless `fallback` is set. |
-| `fallback` | The value used when the attribute is missing or the regex does not match. Empty: such a row is not counted. |
+| `rules` | Optional. A list of `{ "value": …, "regex": … }`. The first rule whose regex matches gives the value. The rules read the capture of `regex`, or the whole attribute when there is no `regex`. |
+| `fallback` | The value used when the attribute is missing, or when the regex or every rule does not match. Empty: such a row is not counted. |
 | `maxLength` | The most characters kept of a value. `0` means 128; at most 512. |
 | `maxValues` | The most distinct values counted per category. Further values are added up as `other`. `0` means 64. |
+
+## Labels
+
+`rules` turn many different texts into a few broad labels, so logs with new messages still land in a known group. Order matters: put the most specific rule first. Add `(?i)` to a rule to ignore case. Every rule that does not match costs one regex per row, so put frequent rules early when the order allows it.
+
+```jsonc
+{ "name": "symptom", "attr": "msg",
+  "rules": [ { "value": "Timeout", "regex": "(?i)timed? ?out" },
+             { "value": "Not found", "regex": "(?i)not found|missing" } ],
+  "fallback": "Other" }
+```
 
 The `reporters` are normal fbmdr reporters. Without reporters, the categories are only in the run result.
 

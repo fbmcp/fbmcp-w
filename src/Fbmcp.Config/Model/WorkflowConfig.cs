@@ -304,7 +304,10 @@ public sealed record CategoryConfig
     [Description("A regex on the attribute's value. The value is group 'value', or group 1. Empty: the attribute as it is.")]
     public string? Regex { get; set; }
 
-    [Description("The value when the attribute is missing or the regex does not match. Empty: such a row is not counted.")]
+    [Description("Labels for the value: the first rule whose regex matches the attribute (or the regex capture) gives the value.")]
+    public IReadOnlyList<CategoryRuleConfig>? Rules { get; set; }
+
+    [Description("The value when the attribute is missing or no regex or rule matches. Empty: such a row is not counted.")]
     public string? Fallback { get; set; }
 
     [Description("The most characters kept of a value. 0 means 128; at most 512.")]
@@ -312,4 +315,13 @@ public sealed record CategoryConfig
 
     [Description("The most distinct values counted; the rest go to \"other\". 0 means 64.")]
     public int MaxValues { get; set; }
+}
+
+public sealed record CategoryRuleConfig
+{
+    [Description("The category value of a matching row.")]
+    public string Value { get; set; } = "";
+
+    [Description("The regex that selects the rows with this value.")]
+    public string Regex { get; set; } = "";
 }

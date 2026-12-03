@@ -171,6 +171,7 @@ internal sealed class CategoryAggregator
     {
         private readonly string _attrName;
         private readonly Regex? _regex;
+        private readonly (string Value, Regex Regex)[] _rules;
         private readonly string _fallback;
         private readonly int _maxLength;
         private readonly int _maxValues;
@@ -180,9 +181,8 @@ internal sealed class CategoryAggregator
         {
             Name = config.Name;
             _attrName = config.Attr;
-            _regex = config.Regex is { Length: > 0 } pattern
-                ? new Regex(pattern, RegexOptions.Compiled, TimeSpan.FromSeconds(1))
-                : null;
+            _regex = config.Regex is { Length: > 0 } pattern ? Compile(pattern) : null;
+            _rules = [.. (config.Rules ?? []).Select(r => (r.Value, Compile(r.Regex)))];
             _fallback = config.Fallback ?? "";
             _maxLength = config.MaxLength is > 0 and <= 512 ? config.MaxLength : 128;
             _maxValues = config.MaxValues > 0 ? config.MaxValues : 64;
@@ -196,6 +196,7 @@ internal sealed class CategoryAggregator
         {
             string attr = FindFirstAttrValue(sortedAttrs, _attrName);
             value = _regex is null ? attr : Capture(_regex, attr);
+            if (_rules.Length > 0) value = Label(value);
             if (value.Length == 0) value = _fallback;
             if (value.Length == 0) return false;
             if (value.Length > _maxLength) value = value[.._maxLength];
@@ -211,6 +212,20 @@ internal sealed class CategoryAggregator
                 }
             }
             return true;
+        }
+
+        private static Regex Compile(string pattern) =>
+            new(pattern, RegexOptions.Compiled, TimeSpan.FromSeconds(1));
+
+        /// <summary>The value of the first rule that matches, or empty when there is nothing to match or none does.</summary>
+        private string Label(string input)
+        {
+            if (input.Length == 0) return "";
+            foreach ((string label, Regex regex) in _rules)
+            {
+                if (regex.IsMatch(input)) return label;
+            }
+            return "";
         }
 
         private static string Capture(Regex regex, string input)
