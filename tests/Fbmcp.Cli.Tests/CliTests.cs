@@ -257,13 +257,13 @@ public sealed class CliTests : IDisposable
 
         var types = AuditEntries().Select(Type).ToList();
         Assert.Equal(
-            ["command.started", "config.validated", "workflow.revision.recorded", "run.started", "archive.checked",
+            ["license.checked", "command.started", "config.validated", "workflow.revision.recorded", "run.started", "archive.checked",
              "terminal.resolved", "stage.started", "stage.finished", "stage.finished", "run.files", "run.finished", "command.finished"],
             types);
 
         var (code, verified, _) = Run("audit", "verify");
         Assert.True(code == ExitCodes.Ok, verified);
-        Assert.Contains("ok, 12 entries", verified, StringComparison.Ordinal);
+        Assert.Contains("ok, 13 entries", verified, StringComparison.Ordinal);
         Assert.Contains("signatures checked", verified, StringComparison.Ordinal);
 
         var (exportCode, export, _) = Run("audit", "export", "--run", runId);
@@ -279,14 +279,14 @@ public sealed class CliTests : IDisposable
         Run("run", "-w", "driver-logs", "-a", LogZip());
         string day = Directory.GetFiles(AuditDir, "*.ndjson").Single();
         string[] lines = File.ReadAllLines(day);
-        lines[4] = lines[4].Replace("\"size\":", "\"size\":1", StringComparison.Ordinal);
+        lines[5] = lines[5].Replace("\"size\":", "\"size\":1", StringComparison.Ordinal);
         File.WriteAllLines(day, lines);
 
         var (code, output, error) = Run("audit", "verify");
 
         Assert.Equal(ExitCodes.Failed, code);
         Assert.Contains("BROKEN", output, StringComparison.Ordinal);
-        Assert.Contains(":5 (seq 5)", error, StringComparison.Ordinal);
+        Assert.Contains(":6 (seq 6)", error, StringComparison.Ordinal);
 
         // The broken trail is not extended: the next run stops.
         File.WriteAllLines(day, lines.Take(3));

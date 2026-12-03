@@ -18,6 +18,7 @@ public class AbiTests
     public static TheoryData<string, Type> Structs => new()
     {
         { "fbme_context_options", typeof(FbmeContextOptionsNative) },
+        { "fbme_license_info", typeof(FbmeLicenseInfoNative) },
         { "fbme_request", typeof(FbmeRequestNative) },
         { "fbme_byte_range", typeof(FbmeByteRangeNative) },
         { "fbme_file_record", typeof(FbmeFileRecordNative) },
@@ -25,6 +26,7 @@ public class AbiTests
         { "fbmp_record", typeof(FbmpRecordNative) },
         { "fbmp_options", typeof(FbmpOptionsNative) },
         { "fbmp_context_options", typeof(FbmpContextOptionsNative) },
+        { "fbmp_license_info", typeof(FbmpLicenseInfoNative) },
         { "fbmp_input_desc", typeof(FbmpInputDescNative) },
         { "fbmp_span", typeof(FbmpSpanNative) },
         { "fbmp_attr_span", typeof(FbmpAttrSpanNative) },

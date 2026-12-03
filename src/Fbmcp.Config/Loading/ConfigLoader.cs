@@ -20,7 +20,7 @@ public sealed record LoadOptions
     /// <summary><c>path=value</c> pairs from the command line. Highest priority.</summary>
     public IReadOnlyList<string> Sets { get; init; } = [];
 
-    /// <summary>The config pulled from the remote API, if any. It wins over the local file (Q2).</summary>
+    /// <summary>The config pulled from the remote API, if any. It wins over the local file.</summary>
     public JsonObject? Remote { get; init; }
 
     /// <summary>The current process environment.</summary>
@@ -56,7 +56,7 @@ public sealed class LoadedConfig<T> where T : class
     /// <summary>The effective config with references replaced. Use it to run; never log it.</summary>
     public T? Resolved { get; internal set; }
 
-    /// <summary>Canonical JSON of <see cref="Config"/> (docs/plan.md, 4.3).</summary>
+    /// <summary>Canonical JSON of <see cref="Config"/> (docs/features/configuration.md).</summary>
     public string? Canonical { get; internal set; }
 
     public string? Hash { get; internal set; }

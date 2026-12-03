@@ -22,7 +22,7 @@ public sealed record RetryPolicy
 }
 
 /// <summary>
-/// <see cref="IRemoteApi"/> over HTTPS. Sends the bearer token or API key (Q5) on every call,
+/// <see cref="IRemoteApi"/> over HTTPS. Sends the bearer token or API key on every call,
 /// and a generic User-Agent. Retries 408, 429, 5xx and network errors with exponential backoff
 /// and jitter, honoring Retry-After. Error messages never contain the token.
 /// </summary>

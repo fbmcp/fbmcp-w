@@ -16,7 +16,10 @@ namespace Fbmcp.Config.Validation;
 /// </summary>
 public static class NativeValidator
 {
-    public static IReadOnlyList<ConfigIssue> ValidateWorkflow(LoadedConfig<WorkflowConfig> loaded)
+    public static IReadOnlyList<ConfigIssue> ValidateWorkflow(
+        LoadedConfig<WorkflowConfig> loaded,
+        string? fbmeLicensePath = null,
+        string? fbmpLicensePath = null)
     {
         ArgumentNullException.ThrowIfNull(loaded);
         var issues = new List<ConfigIssue>();
@@ -28,7 +31,7 @@ public static class NativeValidator
 
         try
         {
-            using var fbme = new FbmeContext(NativeMapping.ToFbmeContextOptions(w.Extract.Context));
+            using var fbme = new FbmeContext(NativeMapping.ToFbmeContextOptions(w.Extract.Context), fbmeLicensePath);
         }
         catch (FbmeException ex)
         {
@@ -49,7 +52,7 @@ public static class NativeValidator
                     issues.Add(ConfigIssue.Error(src, $"parse.plugins[{i}]", ex.Message));
                 }
             }
-            ValidateParse(src, w.Parse, issues);
+            ValidateParse(src, w.Parse, issues, fbmpLicensePath);
         }
         finally
         {
@@ -102,7 +105,7 @@ public static class NativeValidator
     }
 
     /// <summary>
-    /// fbmp's parser registry is process-wide (docs/plan.md, 2.3), so two workflows must not
+    /// fbmp's parser registry is process-wide (docs/features/native-interop.md), so two workflows must not
     /// bring different plugins that add the same parser name.
     /// </summary>
     public static IReadOnlyList<ConfigIssue> ValidatePluginConflicts(IEnumerable<LoadedConfig<WorkflowConfig>> workflows)
@@ -139,7 +142,7 @@ public static class NativeValidator
         return issues;
     }
 
-    private static void ValidateParse(string src, ParseConfig p, List<ConfigIssue> issues)
+    private static void ValidateParse(string src, ParseConfig p, List<ConfigIssue> issues, string? fbmpLicensePath)
     {
         if (!FbmpSession.ParserExists(p.Parser))
         {
@@ -160,7 +163,7 @@ public static class NativeValidator
 
         try
         {
-            using var ctx = new FbmpContext(NativeMapping.ToFbmpContextOptions(p.Context));
+            using var ctx = new FbmpContext(NativeMapping.ToFbmpContextOptions(p.Context), fbmpLicensePath);
             using var session = new FbmpSession(ctx, p.Parser, p.Settings, filter, NativeMapping.ToFbmpSessionOptions(p.Options));
         }
         catch (FbmpException ex)

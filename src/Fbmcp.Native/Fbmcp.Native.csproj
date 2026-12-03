@@ -10,7 +10,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- The one C# mirror of the fbmdr ABI lives in the fbmdr repo (docs/plan.md, Q7). -->
+    <!-- The one C# mirror of the fbmdr ABI lives in the fbmdr repo (docs/features/native-interop.md). -->
     <ProjectReference Include="$(FbmcpSrc)/fbmdr/bindings/csharp/Fbmdr/Fbmdr.csproj" />
   </ItemGroup>
 

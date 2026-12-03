@@ -17,7 +17,7 @@ public enum ArchiveKind
     [JsonStringEnumMemberName("cabWithCab")] CabWithCab,
 }
 
-/// <summary>How extracted bytes reach fbmp. <c>auto</c> picks per file (docs/plan.md, 2.1).</summary>
+/// <summary>How extracted bytes reach fbmp. <c>auto</c> picks per file (docs/features/extraction.md).</summary>
 [JsonConverter(typeof(JsonStringEnumConverter<ExtractStrategy>))]
 public enum ExtractStrategy
 {
@@ -75,7 +75,7 @@ public enum TextEncoding
     [JsonStringEnumMemberName("utf16be")] Utf16Be,
 }
 
-/// <summary>What the bridge does when a record has the same attribute key twice (Q11).</summary>
+/// <summary>What the bridge does when a record has the same attribute key twice.</summary>
 [JsonConverter(typeof(JsonStringEnumConverter<DuplicateAttributes>))]
 public enum DuplicateAttributes
 {
@@ -91,7 +91,7 @@ public enum RemoteAuthType
     [JsonStringEnumMemberName("apiKey")] ApiKey,
 }
 
-/// <summary>What a cycle does with the analyzed archives (docs/plan.md, 10.5).</summary>
+/// <summary>What a cycle does with the analyzed archives (docs/features/cycles-and-backups.md).</summary>
 [JsonConverter(typeof(JsonStringEnumConverter<BackupMode>))]
 public enum BackupMode
 {
@@ -99,7 +99,7 @@ public enum BackupMode
     [JsonStringEnumMemberName("move")] Move,
 }
 
-/// <summary>Where a workflow finds the terminal of an archive (docs/plan.md, 10.2).</summary>
+/// <summary>Where a workflow finds the terminal of an archive (docs/features/terminals.md).</summary>
 [JsonConverter(typeof(JsonStringEnumConverter<TerminalSource>))]
 public enum TerminalSource
 {

@@ -4,7 +4,7 @@
 # Windows x64 version of scripts/package.sh: artifacts\fbmcp-w-<version>-win-x64.zip and its .sha256.
 # Run scripts\build-native.ps1 first, in a Developer PowerShell for VS 2022 (NativeAOT needs the MSVC linker).
 #
-# NOT YET VERIFIED: fbme and fbmp have not compiled their Windows code yet (docs/plan.md, phase 6).
+# NOT YET VERIFIED: fbme and fbmp have not compiled their Windows code yet (docs/features/deployment.md).
 $ErrorActionPreference = 'Stop'
 
 $root = Split-Path -Parent $PSScriptRoot

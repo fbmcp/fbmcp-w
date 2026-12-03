@@ -103,7 +103,8 @@ public sealed class CliRemoteTests : IDisposable
         Assert.True(code == ExitCodes.Ok, err);
         Assert.Equal("succeeded", _fx.Api.Results().Single()["status"]!.GetValue<string>());
         List<string> audit = _fx.AuditTypes();
-        Assert.Equal("command.started", audit[0]);
+        Assert.Equal("license.checked", audit[0]);
+        Assert.Equal("command.started", audit[1]);
         Assert.Equal("command.finished", audit[^1]);
         _fx.AssertAuditVerifies();
     }

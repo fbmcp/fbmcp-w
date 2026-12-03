@@ -13,7 +13,7 @@
 #   curl   -> the http reporter in fbmdr, linked statically
 # Without them fbmp has no regex filters and fbmdr no http reporter; the script warns.
 #
-# NOT YET VERIFIED: fbme and fbmp have not compiled their Windows code yet (docs/plan.md, phase 6).
+# NOT YET VERIFIED: fbme and fbmp have not compiled their Windows code yet (docs/features/deployment.md).
 $ErrorActionPreference = 'Stop'
 
 $root = Split-Path -Parent $PSScriptRoot
@@ -59,8 +59,11 @@ if ($installed -and (Test-Path "$installed\lib\libcurl.lib")) {
     Write-Warning 'curl not found in vcpkg (curl:x64-windows-static-md): fbmdr is built without the http reporter.'
 }
 
-Build 'fbme' @('-DFBME_BUILD_TESTS=OFF', '-DFBME_BUILD_BENCH=OFF', '-DFBME_BUILD_SHARED=ON')
-Build 'fbmp' (@('-DFBMP_BUILD_TESTS=OFF', '-DFBMP_BUILD_BENCH=OFF', '-DFBMP_BUILD_SHARED=ON') + $pcre)
+$testLicFbme = if ($env:FBMCP_TEST_LICENSE_KEYS -eq '1') { '-DFBME_ENABLE_TEST_LICENSE_KEY=ON' } else { '-DFBME_ENABLE_TEST_LICENSE_KEY=OFF' }
+$testLicFbmp = if ($env:FBMCP_TEST_LICENSE_KEYS -eq '1') { '-DFBMP_ENABLE_TEST_LICENSE_KEY=ON' } else { '-DFBMP_ENABLE_TEST_LICENSE_KEY=OFF' }
+
+Build 'fbme' @('-DFBME_BUILD_TESTS=OFF', '-DFBME_BUILD_BENCH=OFF', '-DFBME_BUILD_SHARED=ON', $testLicFbme)
+Build 'fbmp' (@('-DFBMP_BUILD_TESTS=OFF', '-DFBMP_BUILD_BENCH=OFF', '-DFBMP_BUILD_SHARED=ON', $testLicFbmp) + $pcre)
 Build 'fbmdr' (@('-DFBMDR_BUILD_TESTS=OFF', '-DFBMDR_BUILD_BENCH=OFF', '-DFBMDR_BUILD_TOOLS=OFF', '-DFBMDR_NATIVE=OFF') + $curl)
 
 $libs = @{}

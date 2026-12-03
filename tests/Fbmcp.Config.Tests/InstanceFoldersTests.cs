@@ -6,7 +6,7 @@ using Fbmcp.Config.Store;
 
 namespace Fbmcp.Config.Tests;
 
-/// <summary>Two instances never share a folder (docs/plan.md, 10.1).</summary>
+/// <summary>Two instances never share a folder (docs/features/safety.md).</summary>
 public sealed class InstanceFoldersTests : IDisposable
 {
     private readonly TestFiles _files = new();

@@ -5,8 +5,10 @@ using System.CommandLine;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 using Fbmcp.Audit;
 using Fbmcp.Config.Json;
+using Fbmcp.Config.Licensing;
 using Fbmcp.Config.Loading;
 using Fbmcp.Config.Model;
 using Fbmcp.Config.Native;
@@ -14,6 +16,8 @@ using Fbmcp.Config.Schema;
 using Fbmcp.Config.Store;
 using Fbmcp.Config.Validation;
 using Fbmcp.Native;
+using Fbmcp.Native.Fbme;
+using Fbmcp.Native.Fbmp;
 using Fbmcp.Pipeline;
 using Fbmcp.Remote;
 
@@ -86,6 +90,7 @@ public static class CliApp
             Root.Subcommands.Add(WorkflowCommand());
             Root.Subcommands.Add(AuditCommand());
             Root.Subcommands.Add(ServeCommand());
+            Root.Subcommands.Add(LicenseCommand());
         }
 
         public RootCommand Root { get; }
@@ -127,6 +132,7 @@ public static class CliApp
                 LoadedConfig<InstanceConfig>? instance = LoadInstance(pr, []);
                 if (instance?.Resolved is not { } inst) return ExitCodes.InvalidConfig;
                 if (RequireTrail(instance) is not { } trail) return ExitCodes.InvalidConfig;
+                if (!RequireWorkerLicense(instance, trail)) return ExitCodes.LicenseError;
                 if (!InitNative(instance)) return ExitCodes.Failed;
                 string id = pr.GetValue(workflow)!;
                 string[] archiveArgs = pr.GetValue(archives) ?? [];
@@ -148,10 +154,12 @@ public static class CliApp
             AuditRevisions(store, trail);
             LoadedConfig<WorkflowConfig>? wf = LoadWorkflow(pr, id, pr.GetValue(_set) ?? []);
             if (wf is null) return ExitCodes.InvalidConfig;
+            string? fbmeLic = LicenseResolver.ResolveFbmeLicensePath(instance);
+            string? fbmpLic = LicenseResolver.ResolveFbmpLicensePath(instance);
             var issues = wf.Issues.Concat(ConfigValidator.ValidateWorkflow(wf)).ToList();
             if (!issues.Any(i => i.Severity == IssueSeverity.Error))
             {
-                issues.AddRange(NativeValidator.ValidateWorkflow(wf));
+                issues.AddRange(NativeValidator.ValidateWorkflow(wf, fbmeLic, fbmpLic));
             }
             AuditValidated(trail, wf, issues);
             if (issues.Any(i => i.Severity == IssueSeverity.Error)) return Report(issues);
@@ -169,6 +177,8 @@ public static class CliApp
                 Observer = observer,
                 InstanceId = inst.InstanceId!,
                 BackupDir = instance.ResolvePath(inst.Backup.Dir),
+                FbmeLicensePath = fbmeLic,
+                FbmpLicensePath = fbmpLic,
             };
             RunResult result = await Task.Run(() => WorkflowRunner.Run(request, ct), CancellationToken.None).ConfigureAwait(false);
 
@@ -237,6 +247,7 @@ public static class CliApp
                 LoadedConfig<InstanceConfig>? instance = LoadInstance(pr, []);
                 if (instance?.Resolved is not { } inst) return ExitCodes.InvalidConfig;
                 if (RequireTrail(instance) is not { } trail) return ExitCodes.InvalidConfig;
+                if (!RequireWorkerLicense(instance, trail)) return ExitCodes.LicenseError;
                 if (!InitNative(instance)) return ExitCodes.Failed;
                 string[] given = pr.GetValue(archives) ?? [];
                 if (given.Length == 0 && string.IsNullOrEmpty(inst.Cycle.InputDir))
@@ -253,7 +264,10 @@ public static class CliApp
                 {
                     var store = new WorkflowStore(instance.ResolvePath(inst.WorkflowsDir));
                     AuditRevisions(store, trail);
-                    CyclePlan plan = CycleService.Prepare(store, Options([]), trail, Environment.UserName, wf => NativeValidator.ValidateWorkflow(wf));
+                    string? fbmeLic = LicenseResolver.ResolveFbmeLicensePath(instance);
+                    string? fbmpLic = LicenseResolver.ResolveFbmpLicensePath(instance);
+                    CyclePlan plan = CycleService.Prepare(store, Options([]), trail, Environment.UserName,
+                        wf => NativeValidator.ValidateWorkflow(wf, fbmeLic, fbmpLic));
                     if (plan.HasErrors) return Report([.. plan.Issues]);
                     IReadOnlyList<string> list = given.Length > 0 ? given : CycleService.ScanInput(instance);
                     if (list.Count == 0)
@@ -339,6 +353,8 @@ public static class CliApp
                 }
 
                 bool native = !pr.GetValue(noNative) && InitNative(instance, issues);
+                string? fbmeLic = native ? LicenseResolver.ResolveFbmeLicensePath(instance) : null;
+                string? fbmpLic = native ? LicenseResolver.ResolveFbmpLicensePath(instance) : null;
                 var store = new WorkflowStore(instance.ResolvePath(instance.Resolved.WorkflowsDir));
                 IReadOnlyList<string> ids = only is null ? store.ListIds() : [only];
                 if (ids.Count == 0)
@@ -364,7 +380,7 @@ public static class CliApp
                     issues.AddRange(ConfigValidator.ValidateWorkflow(wf));
                     if (native)
                     {
-                        issues.AddRange(NativeValidator.ValidateWorkflow(wf));
+                        issues.AddRange(NativeValidator.ValidateWorkflow(wf, fbmeLic, fbmpLic));
                     }
                 }
                 if (native)
@@ -492,8 +508,10 @@ public static class CliApp
             var store = new WorkflowStore(instance.ResolvePath(inst.WorkflowsDir));
             AuditRevisions(store, trail);
             bool native = InitNative(instance, []);
+            string? fbmeLic = native ? LicenseResolver.ResolveFbmeLicensePath(instance) : null;
+            string? fbmpLic = native ? LicenseResolver.ResolveFbmpLicensePath(instance) : null;
             var sync = new ConfigSync(store, api, trail, agentId, Environment.UserName, _env,
-                native ? wf => NativeValidator.ValidateWorkflow(wf) : null);
+                native ? wf => NativeValidator.ValidateWorkflow(wf, fbmeLic, fbmpLic) : null);
             return new RemoteParts(instance, inst, trail, api, sync, agentId);
         }
 
@@ -502,6 +520,7 @@ public static class CliApp
             if (OpenRemote(pr) is not { } remote) return ExitCodes.InvalidConfig;
             using (remote.Api)
             {
+                if (!RequireWorkerLicense(remote.Instance, remote.Trail)) return ExitCodes.LicenseError;
                 string? only = pr.GetValue(_workflow);
                 IReadOnlyList<string> ids = only is null ? remote.Resolved.Remote.Workflows : [only];
                 return await AuditedAsync(remote.Trail, "config." + verb, new JsonObject { ["workflowId"] = only }, async () =>
@@ -544,20 +563,27 @@ public static class CliApp
                 if (OpenRemote(pr) is not { } remote) return ExitCodes.InvalidConfig;
                 using (remote.Api)
                 {
+                    if (!RequireWorkerLicense(remote.Instance, remote.Trail)) return ExitCodes.LicenseError;
                     if (!InitNative(remote.Instance)) return ExitCodes.Failed;
+                    string? fbmeLic = LicenseResolver.ResolveFbmeLicensePath(remote.Instance);
+                    string? fbmpLic = LicenseResolver.ResolveFbmpLicensePath(remote.Instance);
                     var context = new AgentContext
                     {
                         Instance = remote.Instance,
                         Api = remote.Api,
                         Trail = remote.Trail,
                         Environment = _env,
-                        NativeCheck = wf => NativeValidator.ValidateWorkflow(wf),
+                        NativeCheck = wf => NativeValidator.ValidateWorkflow(wf, fbmeLic, fbmpLic),
                         Versions = NativeLibraries.GetVersions(),
                         Options = _agentOptions ?? new AgentOptions(),
                         Log = _err,
                         Cycles = CycleScheduler.Enabled(remote.Resolved)
-                            ? new CycleScheduler(remote.Instance, _env, remote.Trail, wf => NativeValidator.ValidateWorkflow(wf), _err)
+                            ? new CycleScheduler(remote.Instance, _env, remote.Trail, wf => NativeValidator.ValidateWorkflow(wf, fbmeLic, fbmpLic), _err)
                             : null,
+                        CheckWorkerLicense = () => LicenseResolver.VerifyWorkerLicense(remote.Instance, _env),
+                        GetLicenses = () => CollectLicenses(remote.Instance, fbmeLic, fbmpLic),
+                        FbmeLicensePath = fbmeLic,
+                        FbmpLicensePath = fbmpLic,
                     };
                     using var agent = new AgentService(context);
                     return await AuditedAsync(remote.Trail, "serve", new JsonObject { ["agentId"] = agent.AgentId }, async () =>
@@ -571,6 +597,11 @@ public static class CliApp
                         {
                             _err.WriteLine($"error: {ex.Message}");
                             return ExitCodes.Failed;
+                        }
+                        catch (LicenseRejectedException ex)
+                        {
+                            _err.WriteLine($"error: license: {ex.Message}");
+                            return ExitCodes.LicenseError;
                         }
                         return ExitCodes.Ok;
                     }).ConfigureAwait(false);
@@ -588,8 +619,11 @@ public static class CliApp
                 return ExitCodes.InvalidConfig;
             }
             if (RequireTrail(instance) is not { } trail) return ExitCodes.InvalidConfig;
+            if (!RequireWorkerLicense(instance, trail)) return ExitCodes.LicenseError;
             if (!InitNative(instance)) return ExitCodes.Failed;
-            var scheduler = new CycleScheduler(instance, _env, trail, wf => NativeValidator.ValidateWorkflow(wf), _err);
+            string? fbmeLic = LicenseResolver.ResolveFbmeLicensePath(instance);
+            string? fbmpLic = LicenseResolver.ResolveFbmpLicensePath(instance);
+            var scheduler = new CycleScheduler(instance, _env, trail, wf => NativeValidator.ValidateWorkflow(wf, fbmeLic, fbmpLic), _err);
             return await AuditedAsync(trail, "serve", new JsonObject { ["agentId"] = inst.InstanceId, ["cycleIntervalSec"] = inst.Cycle.IntervalSec }, async () =>
             {
                 _err.WriteLine($"serving cycles as {inst.InstanceId} every {inst.Cycle.IntervalSec} s; Ctrl+C stops");
@@ -953,6 +987,226 @@ public static class CliApp
                 .OfType<System.Reflection.AssemblyInformationalVersionAttribute>().FirstOrDefault()?.InformationalVersion ?? "0")
             .Split('+')[0];
 
+        private Command LicenseCommand()
+        {
+            var cmd = new Command("license", "Inspect and verify offline licenses for fbmcp-w, fbme, and fbmp.");
+
+            var json = new Option<bool>("--json") { Description = "Print license status as JSON." };
+            var status = new Command("status", "Show license status for fbmcp-w, fbme, and fbmp.");
+            status.Options.Add(json);
+            status.SetAction(pr =>
+            {
+                LoadedConfig<InstanceConfig>? instance = LoadInstance(pr, []);
+                if (instance is null) return ExitCodes.InvalidConfig;
+                bool nativeOk = InitNative(instance, []);
+                string? fbmeLic = LicenseResolver.ResolveFbmeLicensePath(instance);
+                string? fbmpLic = LicenseResolver.ResolveFbmpLicensePath(instance);
+                LicenseVerificationResult worker = LicenseResolver.VerifyWorkerLicense(instance, _env);
+                AgentLicensesDto all = CollectLicenses(instance, fbmeLic, fbmpLic, worker, nativeOk);
+                bool allUsable = (all.FbmcpW?.Usable ?? false) && (all.Fbme?.Usable ?? false) && (all.Fbmp?.Usable ?? false);
+
+                if (pr.GetValue(json))
+                {
+                    _out.WriteLine(JsonSerializer.Serialize(all, CliJsonContext.Default.AgentLicensesDto));
+                }
+                else
+                {
+                    PrintModuleLicense("fbmcp-w", all.FbmcpW, worker.Reason);
+                    PrintModuleLicense("fbme", all.Fbme, nativeOk ? null : "native library not loaded");
+                    PrintModuleLicense("fbmp", all.Fbmp, nativeOk ? null : "native library not loaded");
+                }
+                return allUsable ? ExitCodes.Ok : ExitCodes.LicenseError;
+            });
+            cmd.Subcommands.Add(status);
+
+            var fileArg = new Argument<string>("file") { Description = "Path to the .lic file to verify." };
+            var productOpt = new Option<string>("--product", "-p") { Description = "Module product: fbmcp-w, fbme, or fbmp.", DefaultValueFactory = _ => LicenseVerifier.ProductName };
+            productOpt.AcceptOnlyFromAmong("fbmcp-w", "fbme", "fbmp");
+            var verify = new Command("verify", "Verify a license file offline.");
+            verify.Arguments.Add(fileArg);
+            verify.Options.Add(productOpt);
+            verify.SetAction(pr =>
+            {
+                string file = pr.GetValue(fileArg)!;
+                if (!File.Exists(file))
+                {
+                    _err.WriteLine($"error: license file '{file}' does not exist");
+                    return ExitCodes.LicenseError;
+                }
+                string token = File.ReadAllText(file);
+                string product = pr.GetValue(productOpt)!;
+
+                if (product == "fbmcp-w")
+                {
+                    LicenseVerificationResult res = LicenseResolver.VerifyWorkerToken(token, source: file);
+                    _out.WriteLine($"product:  {product}");
+                    _out.WriteLine($"state:    {res.State}");
+                    _out.WriteLine($"usable:   {res.IsUsable}");
+                    _out.WriteLine($"reason:   {res.Reason}");
+                    if (res.Payload is { } p)
+                    {
+                        _out.WriteLine($"customer: {p.Customer}");
+                        _out.WriteLine($"id:       {p.Jti}");
+                        _out.WriteLine($"maxMajor: {p.MaxMajor}");
+                        _out.WriteLine($"expires:  {(p.Exp == 0 ? "perpetual" : DateTimeOffset.FromUnixTimeSeconds(p.Exp).ToString("O", CultureInfo.InvariantCulture))}");
+                    }
+                    return res.IsUsable ? ExitCodes.Ok : ExitCodes.LicenseError;
+                }
+
+                LoadedConfig<InstanceConfig>? instance = LoadInstance(pr, []);
+                if (instance is null) return ExitCodes.InvalidConfig;
+                if (!InitNative(instance)) return ExitCodes.Failed;
+                NativeLicenseInfo info = product == "fbme" ? FbmeContext.VerifyLicense(token) : FbmpContext.VerifyLicense(token);
+                _out.WriteLine($"product:  {product}");
+                _out.WriteLine($"state:    {info.State}");
+                _out.WriteLine($"usable:   {info.Usable}");
+                if (!string.IsNullOrEmpty(info.Customer)) _out.WriteLine($"customer: {info.Customer}");
+                if (!string.IsNullOrEmpty(info.LicenseId)) _out.WriteLine($"id:       {info.LicenseId}");
+                _out.WriteLine($"maxMajor: {info.MaxMajor}");
+                _out.WriteLine($"expires:  {(info.ExpiresAt == 0 ? "perpetual" : DateTimeOffset.FromUnixTimeSeconds(info.ExpiresAt).ToString("O", CultureInfo.InvariantCulture))}");
+                return info.Usable ? ExitCodes.Ok : ExitCodes.LicenseError;
+            });
+            cmd.Subcommands.Add(verify);
+
+            return cmd;
+        }
+
+        private void PrintModuleLicense(string name, ModuleLicenseDto? dto, string? extra)
+        {
+            if (dto is null)
+            {
+                _out.WriteLine($"{name,-8} unavailable{(extra is null ? "" : $" ({extra})")}");
+                return;
+            }
+            string exp = dto.ExpiresAt is { } e and > 0
+                ? DateTimeOffset.FromUnixTimeSeconds(e).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
+                : dto.Usable ? "perpetual" : "-";
+            string cust = string.IsNullOrEmpty(dto.Customer) ? "" : $"  {dto.Customer}";
+            string note = extra is null ? "" : $"  {extra}";
+            _out.WriteLine($"{name,-8} {dto.State,-18} usable={(dto.Usable ? "yes" : "no "),-3} exp={exp}{cust}{note}");
+        }
+
+        private bool RequireWorkerLicense(LoadedConfig<InstanceConfig> instance, AuditTrail? trail)
+        {
+            LicenseVerificationResult res = LicenseResolver.VerifyWorkerLicense(instance, _env);
+            if (!res.IsUsable)
+            {
+                _err.WriteLine($"error: license ({res.State}): {res.Reason}");
+                trail?.Append("license.rejected", new JsonObject
+                {
+                    ["product"] = LicenseVerifier.ProductName,
+                    ["state"] = res.State.ToString(),
+                    ["licenseId"] = res.Payload?.Jti,
+                    ["reason"] = res.Reason,
+                });
+                return false;
+            }
+
+            if (res.InGrace)
+            {
+                _err.WriteLine($"warning: license in grace period: {res.Reason}");
+                trail?.Append("license.grace", new JsonObject
+                {
+                    ["product"] = LicenseVerifier.ProductName,
+                    ["state"] = res.State.ToString(),
+                    ["licenseId"] = res.Payload?.Jti,
+                    ["expiresAt"] = res.Payload?.Exp,
+                    ["graceDaysRemaining"] = res.GraceDaysRemaining,
+                });
+            }
+            else if (res.ExpiringSoon)
+            {
+                _err.WriteLine($"warning: license expiring soon: {res.Reason}");
+                trail?.Append("license.expiring", new JsonObject
+                {
+                    ["product"] = LicenseVerifier.ProductName,
+                    ["state"] = res.State.ToString(),
+                    ["licenseId"] = res.Payload?.Jti,
+                    ["expiresAt"] = res.Payload?.Exp,
+                    ["daysRemaining"] = res.DaysRemaining,
+                });
+            }
+            else
+            {
+                trail?.Append("license.checked", new JsonObject
+                {
+                    ["product"] = LicenseVerifier.ProductName,
+                    ["state"] = res.State.ToString(),
+                    ["licenseId"] = res.Payload?.Jti,
+                    ["expiresAt"] = res.Payload?.Exp,
+                });
+            }
+            return true;
+        }
+
+        private AgentLicensesDto CollectLicenses(
+            LoadedConfig<InstanceConfig> instance, string? fbmeLicPath, string? fbmpLicPath,
+            LicenseVerificationResult? precomputedWorker = null, bool nativeLoaded = true)
+        {
+            LicenseVerificationResult worker = precomputedWorker ?? LicenseResolver.VerifyWorkerLicense(instance, _env);
+            ModuleLicenseDto? fbmeDto = null;
+            ModuleLicenseDto? fbmpDto = null;
+            if (nativeLoaded)
+            {
+                try
+                {
+                    using var fbme = new FbmeContext(null, fbmeLicPath);
+                    fbmeDto = ToDto("fbme", fbme.GetLicenseInfo());
+                }
+                catch (FbmeException)
+                {
+                    fbmeDto = new ModuleLicenseDto { Product = "fbme", State = "Error", Usable = false };
+                }
+
+                try
+                {
+                    using var fbmp = new FbmpContext(null, fbmpLicPath);
+                    fbmpDto = ToDto("fbmp", fbmp.GetLicenseInfo());
+                }
+                catch (FbmpException)
+                {
+                    fbmpDto = new ModuleLicenseDto { Product = "fbmp", State = "Error", Usable = false };
+                }
+            }
+
+            return new AgentLicensesDto
+            {
+                FbmcpW = new ModuleLicenseDto
+                {
+                    Product = LicenseVerifier.ProductName,
+                    State = worker.State.ToString(),
+                    Usable = worker.IsUsable,
+                    InGrace = worker.InGrace,
+                    ExpiringSoon = worker.ExpiringSoon,
+                    ExpiresAt = worker.Payload?.Exp,
+                    Customer = worker.Payload?.Customer,
+                    LicenseId = worker.Payload?.Jti,
+                },
+                Fbme = fbmeDto,
+                Fbmp = fbmpDto,
+            };
+        }
+
+        private static ModuleLicenseDto ToDto(string product, NativeLicenseInfo info) => new()
+        {
+            Product = product,
+            State = info.State.ToString(),
+            Usable = info.Usable,
+            InGrace = info.InGrace,
+            ExpiringSoon = info.ExpiringSoon,
+            ExpiresAt = info.ExpiresAt,
+            Customer = string.IsNullOrEmpty(info.Customer) ? null : info.Customer,
+            LicenseId = string.IsNullOrEmpty(info.LicenseId) ? null : info.LicenseId,
+        };
+
         private static string Short(string? hash) => hash is null ? "-" : hash[..12];
     }
 }
+
+[JsonSourceGenerationOptions(
+    PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+    DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+    WriteIndented = true)]
+[JsonSerializable(typeof(AgentLicensesDto))]
+[JsonSerializable(typeof(ModuleLicenseDto))]
+internal sealed partial class CliJsonContext : JsonSerializerContext;

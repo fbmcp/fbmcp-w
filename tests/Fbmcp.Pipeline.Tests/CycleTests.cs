@@ -7,7 +7,7 @@ using Fbmcp.Config.Model;
 
 namespace Fbmcp.Pipeline.Tests;
 
-/// <summary>Cycles: every workflow on the archives, then the backup (docs/plan.md, 10.5).</summary>
+/// <summary>Cycles: every workflow on the archives, then the backup (docs/features/cycles-and-backups.md).</summary>
 public sealed class CycleTests : IDisposable
 {
     private readonly Fixture _fx = new();

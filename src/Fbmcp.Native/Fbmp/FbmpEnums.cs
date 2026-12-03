@@ -19,6 +19,9 @@ public enum FbmpStatus
     Cancelled,
     Aborted,
     DecoderFailed,
+    LicenseMissing,
+    LicenseInvalid,
+    LicenseExpired,
 }
 
 /// <summary>What a stream tells its feeder to do next. Same values as <c>fbmp_action</c>.</summary>

@@ -27,6 +27,9 @@ public enum FbmeStatus
     Io = 18,
     CorruptData = 19,
     AlreadyExists = 20,
+    LicenseMissing = 21,
+    LicenseInvalid = 22,
+    LicenseExpired = 23,
 }
 
 public enum FbmeArchiveKind

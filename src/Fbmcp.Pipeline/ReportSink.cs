@@ -11,7 +11,7 @@ namespace Fbmcp.Pipeline;
 
 /// <summary>
 /// The report stage. Rows bound for fbmcp-c are encoded as segments straight from fbmp's batches and sent by
-/// <see cref="SegmentSender"/> (docs/plan.md 2.3); rows for any other destination still go to an fbmdr context as
+/// <see cref="SegmentSender"/> (docs/features/segments.md); rows for any other destination still go to an fbmdr context as
 /// NDJSON, which reads on its own thread. <see cref="Write"/> may be called from any thread.
 /// </summary>
 internal sealed class ReportSink : IDisposable

@@ -31,7 +31,7 @@ public sealed record RunRequest
     /// <summary>A run id to use instead of a new one.</summary>
     public string? RunId { get; init; }
 
-    /// <summary>The instance id, reported on every row (docs/plan.md, 10.1).</summary>
+    /// <summary>The instance id, reported on every row (docs/features/bridge.md).</summary>
     public string InstanceId { get; init; } = "";
 
     /// <summary>The cycle this run belongs to; empty for a single run.</summary>
@@ -39,6 +39,10 @@ public sealed record RunRequest
 
     /// <summary>The instance's backup folder (absolute), reported on every row.</summary>
     public string BackupDir { get; init; } = "";
+
+    public string? FbmeLicensePath { get; init; }
+
+    public string? FbmpLicensePath { get; init; }
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter<RunStatus>))]
@@ -85,7 +89,7 @@ public sealed record ArchiveResult
     public string? Terminal { get; init; }
 }
 
-/// <summary>How an archive's terminal was found (docs/plan.md, 10.2).</summary>
+/// <summary>How an archive's terminal was found (docs/features/terminals.md).</summary>
 public sealed record TerminalResult
 {
     public string Archive { get; init; } = "";
@@ -106,7 +110,7 @@ public sealed record TerminalResult
     public string? Error { get; init; }
 }
 
-/// <summary>One group of the summary (docs/plan.md, 10.4).</summary>
+/// <summary>One group of the summary (docs/features/summaries.md).</summary>
 public sealed record SummaryRow
 {
     /// <summary>The group columns and their values, in summary.groupBy order.</summary>
@@ -133,7 +137,7 @@ public sealed record FileResult
     public string Method { get; init; } = "";
     public FileRoute Route { get; init; }
 
-    /// <summary>SHA-256 of the file's bytes, when they passed through fbmcp-w (docs/plan.md, 7).</summary>
+    /// <summary>SHA-256 of the file's bytes, when they passed through fbmcp-w (docs/features/extraction.md).</summary>
     public string? Sha256 { get; init; }
 
     /// <summary>fbme's status for the file.</summary>

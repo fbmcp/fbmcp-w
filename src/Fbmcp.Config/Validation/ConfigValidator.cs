@@ -80,7 +80,7 @@ public static partial class ConfigValidator
             if (c.Remote.Auth.Type == RemoteAuthType.ApiKey && string.IsNullOrWhiteSpace(c.Remote.Auth.HeaderName))
                 v.Error("remote.auth.headerName", "is required for apiKey auth");
             if (c.Runtime.AllowedInputRoots.Count == 0)
-                v.Error("runtime.allowedInputRoots", "must list at least one folder when remote.enabled is true (Q4)");
+                v.Error("runtime.allowedInputRoots", "must list at least one folder when remote.enabled is true");
             if (c.Remote.Workflows.Count == 0)
                 v.Warning("remote.workflows", "is empty, so this instance will not sync or run any workflow");
         }

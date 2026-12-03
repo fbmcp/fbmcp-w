@@ -4,7 +4,7 @@
 namespace Fbmcp.Config.Native;
 
 /// <summary>
-/// How each native setting is reached (requirement 1 of docs/plan.md): either a config key,
+/// How each native setting is reached (docs/features/native-interop.md): either a config key,
 /// or the reason fbmcp-w sets it itself. Tests check that every field the ABI probe lists
 /// is here and that every config key exists in the model.
 /// </summary>
@@ -35,6 +35,8 @@ public static class NativeParity
                 ["max_cpu_percent"] = Entry.Config("extract.context.maxCpuPercent"),
                 ["memory_budget_percent"] = Entry.Config("extract.context.memoryBudgetPercent"),
                 ["max_memory_budget"] = Entry.Config("extract.context.maxMemoryBudgetMb"),
+                ["license_path"] = Entry.Internal("instance license config (fbmcp.json: license.*)"),
+                ["license_text"] = Entry.Internal("instance license config / environment"),
             },
             ["fbme_request"] = new Dictionary<string, Entry>(StringComparer.Ordinal)
             {
@@ -63,7 +65,7 @@ public static class NativeParity
                 ["skip_crc_check"] = Entry.Config("extract.callback.skipCrcCheck"),
                 ["io_mode"] = Entry.Config("extract.ioMode"),
                 ["cancel"] = Entry.Internal("the run's cancellation"),
-                ["output_dir"] = Entry.Internal("a temporary folder per run, deleted afterwards (Q12)"),
+                ["output_dir"] = Entry.Internal("a temporary folder per run, deleted afterwards"),
                 ["folder_layout"] = Entry.Config("extract.folderOutput.layout"),
                 ["overwrite"] = Entry.Config("extract.folderOutput.overwrite"),
                 ["skip_timestamps"] = Entry.Config("extract.folderOutput.skipTimestamps"),
@@ -82,6 +84,8 @@ public static class NativeParity
                 ["max_cpu_percent"] = Entry.Config("parse.context.maxCpuPercent"),
                 ["memory_budget_percent"] = Entry.Config("parse.context.memoryBudgetPercent"),
                 ["max_memory_budget"] = Entry.Config("parse.context.maxMemoryBudgetMb"),
+                ["license_path"] = Entry.Internal("instance license config (fbmcp.json: license.*)"),
+                ["license_text"] = Entry.Internal("instance license config / environment"),
             },
             ["fbmp_options"] = new Dictionary<string, Entry>(StringComparer.Ordinal)
             {

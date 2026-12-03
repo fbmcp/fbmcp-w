@@ -3,7 +3,7 @@
  *
  * Prints the versions the native libraries report, as JSON. The file is
  * embedded into Fbmcp.Native, which refuses to run against libraries that
- * report other versions (docs/plan.md, section 3). */
+ * report other versions (docs/features/native-interop.md). */
 #include <stdio.h>
 
 #include "fbmdr.h"

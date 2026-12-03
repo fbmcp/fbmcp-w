@@ -5,7 +5,7 @@ using Fbmcp.Config.Native;
 
 namespace Fbmcp.Pipeline.Tests;
 
-/// <summary>The standard columns of every reported row (docs/plan.md, 10.3).</summary>
+/// <summary>The standard columns of every reported row (docs/features/bridge.md).</summary>
 public sealed class ReportedRowTests : IDisposable
 {
     private readonly Fixture _fx = new();

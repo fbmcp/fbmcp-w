@@ -1,47 +1,64 @@
 # fbmcp-w
 
-Orchestrator of the fbmcp libraries into workflows: **fbme** extracts archives, **fbmp** parses the logs inside, **fbmdr** reports the records.
+fbmcp-w is the worker of the fbmcp system. It runs workflows on log archives: **fbme** extracts the files, **fbmp** parses and filters them, and **fbmdr** reports the matched rows to files, databases or HTTP APIs. It runs from a command line, or as a service that takes work from fbmcp-c, and it keeps a signed, hash-chained audit trail of everything it does.
 
-The design, the decisions and the delivery phases are in [docs/plan.md](docs/plan.md). Rules for contributors are in [AGENTS.md](AGENTS.md).
+In the system: fbmcp-w sits next to the archives, calls the three native libraries in-process, and sends rows, summaries, run events and audit entries to [fbmcp-c](../fbmcp-c), which serves the [daph](../daph) portal.
 
-## Install
+## Build and test
 
-Release packages (`artifacts/fbmcp-w-<version>-<rid>.tar.gz` from `scripts/package.sh`) need no .NET. See [docs/deploy.md](docs/deploy.md) for installing, configuring and running as a service.
-
-## Build
-
-Requirements: .NET 10 SDK, CMake 3.24+, a C/C++20 compiler, and the sibling repos `../fbme`, `../fbmp`, `../fbmdr` (or set `FBMCP_SRC`).
+Requirements: .NET 10 SDK, CMake 3.24+, a C/C++20 compiler, and the sibling repositories `../fbme`, `../fbmp`, `../fbmdr` (or set `FBMCP_SRC`).
 
 ```sh
 scripts/build-native.sh   # builds libfbme, libfbmp, libfbmdr into native/<rid>/
 dotnet build
 dotnet test
+scripts/package.sh        # NativeAOT release package in artifacts/
 ```
 
-## Use
+## Run
 
 ```sh
 cd examples
-export FBMCP_AUDIT_KEY=...            # 32+ characters; see docs/plan.md, section 7
+export FBMCP_AUDIT_KEY=...            # 32+ random characters
 dotnet run --project ../src/Fbmcp.Cli -- validate
-dotnet run --project ../src/Fbmcp.Cli -- config show --workflow driver-logs --sources
 dotnet run --project ../src/Fbmcp.Cli -- run --workflow driver-logs --archive /path/to/setup.zip
-```
-
-Every run is recorded in a hash-chained, signed audit trail (`audit/` next to `fbmcp.json`):
-
-```sh
 dotnet run --project ../src/Fbmcp.Cli -- audit verify
-dotnet run --project ../src/Fbmcp.Cli -- audit export --run <runId>
+dotnet run --project ../src/Fbmcp.Cli -- serve    # with remote.enabled or scheduled cycles
 ```
 
-With `remote.enabled` (see `docs/api/openapi.yaml` for the API it talks to):
+Exit codes: 0 succeeded, 1 failed, 2 invalid config, 3 partially succeeded, 4 license missing or not usable, 130 cancelled.
 
-```sh
-dotnet run --project ../src/Fbmcp.Cli -- config sync
-dotnet run --project ../src/Fbmcp.Cli -- serve
-```
+fbmcp-w, fbme and fbmp each need a license file in `licenses/` (`fbmcp license status` shows them).
 
-Exit codes: 0 succeeded, 1 failed, 2 invalid config, 3 partially succeeded, 130 cancelled.
+Platforms: macOS ARM64 (macOS 15+), Linux x64 and ARM64. Windows x64 is prepared but not verified.
 
-Supported platforms: macOS ARM64 (macOS 15+). Windows x64 is prepared but not verified yet (see docs/plan.md).
+## Documentation
+
+- [docs/system.md](docs/system.md): the six fbmcp repositories and how they talk
+- [docs/architecture.md](docs/architecture.md): the projects of this repository and how they connect
+- [docs/data-flow.md](docs/data-flow.md): one log line from archive to report, step by step
+- Features
+  - [cli.md](docs/features/cli.md): the commands and exit codes
+  - [configuration.md](docs/features/configuration.md): instance and workflow configs, layers, secrets, hashes, validation
+  - [extraction.md](docs/features/extraction.md): extract strategies and routes
+  - [bridge.md](docs/features/bridge.md): rows, columns and the fbmp-to-fbmdr bridge
+  - [segments.md](docs/features/segments.md): rows for fbmcp-c as binary segments
+  - [terminals.md](docs/features/terminals.md): finding each archive's terminal
+  - [summaries.md](docs/features/summaries.md): matched rows per group
+  - [cycles-and-backups.md](docs/features/cycles-and-backups.md): all workflows on a set of archives, then backup
+  - [remote-agent.md](docs/features/remote-agent.md): `fbmcp serve` and the agent API
+  - [config-sync.md](docs/features/config-sync.md): keeping configs in step with fbmcp-c
+  - [audit-trail.md](docs/features/audit-trail.md): the signed, hash-chained trail
+  - [safety.md](docs/features/safety.md): input roots, instance ids, secrets
+  - [native-interop.md](docs/features/native-interop.md): building, loading and checking the native libraries
+  - [licensing.md](docs/features/licensing.md): offline licenses for fbmcp-w, fbme and fbmp
+  - [deployment.md](docs/features/deployment.md): packages, platforms, running as a service
+- Performance
+  - [overview.md](docs/performance/overview.md): the tactics, memory bounds, and how to measure
+  - [shared-native-contexts.md](docs/performance/shared-native-contexts.md)
+  - [in-place-batching.md](docs/performance/in-place-batching.md)
+  - [streaming-and-back-pressure.md](docs/performance/streaming-and-back-pressure.md)
+  - [columnar-records.md](docs/performance/columnar-records.md)
+  - [segment-encoding.md](docs/performance/segment-encoding.md)
+  - [avoided-work.md](docs/performance/avoided-work.md)
+- Contracts: [docs/api/openapi.yaml](docs/api/openapi.yaml) (agent API), [docs/schema/](docs/schema/) (config JSON Schemas)

@@ -7,7 +7,7 @@ namespace Fbmcp.Remote;
 
 /// <summary>
 /// Sends the audit entries the API has not got yet to <c>POST /audit/batches</c>, in seq order and
-/// exactly as written, so a second copy exists off this machine (docs/plan.md, 7). Remembers the last
+/// exactly as written, so a second copy exists off this machine (docs/features/audit-trail.md). Remembers the last
 /// seq the API accepted in <c>shipped.json</c> in the audit folder.
 /// </summary>
 public sealed class AuditShipper : IDisposable

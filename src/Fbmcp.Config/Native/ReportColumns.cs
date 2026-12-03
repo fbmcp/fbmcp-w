@@ -8,7 +8,7 @@ using Fbmcp.Config.Model;
 namespace Fbmcp.Config.Native;
 
 /// <summary>
-/// The columns fbmcp-w puts on every report row (docs/plan.md, 10.3 and 10.4), and the fbmdr
+/// The columns fbmcp-w puts on every report row (docs/features/bridge.md, docs/features/summaries.md), and the fbmdr
 /// configs that carry them. The bridge writes the values; this class names where they are.
 /// </summary>
 public static class ReportColumns

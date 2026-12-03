@@ -19,7 +19,7 @@ public static class RevisionOrigins
     /// <summary>Pulled from the remote API.</summary>
     public const string Remote = "remote";
 
-    /// <summary>A local change that a remote change replaced in a sync conflict (Q2).</summary>
+    /// <summary>A local change that a remote change replaced in a sync conflict.</summary>
     public const string LocalOverridden = "local-overridden";
 }
 

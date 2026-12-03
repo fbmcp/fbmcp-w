@@ -13,7 +13,7 @@ using Fbmdr;
 namespace Fbmcp.Pipeline;
 
 /// <summary>
-/// Runs a workflow: fbme extracts, fbmp parses, fbmdr reports, all streaming (docs/plan.md, 5.3).
+/// Runs a workflow: fbme extracts, fbmp parses, fbmdr reports, all streaming (docs/data-flow.md).
 /// Load the native libraries first (<see cref="Fbmcp.Native.NativeLibraries.Initialize"/>).
 /// A run never throws for a problem with its inputs or the libraries: the result says what happened.
 /// Only an observer that cannot record the start or the end of the run (the audit trail) makes it throw,
@@ -101,10 +101,10 @@ public static class WorkflowRunner
                     plugins.Add(FbmpPluginRegistry.Acquire(request.Workflow.ResolvePath(plugin)));
                 }
 
-                // Shared by every run of the process and sized from one CPU budget (docs/plan.md 2.6); never disposed here.
-                FbmeContext fbme = SharedContexts.ForFbme(NativeMapping.ToFbmeContextOptions(workflow.Extract.Context));
+                // Shared by every run of the process and sized from one CPU budget (docs/performance/shared-native-contexts.md); never disposed here.
+                FbmeContext fbme = SharedContexts.ForFbme(NativeMapping.ToFbmeContextOptions(workflow.Extract.Context), request.FbmeLicensePath);
                 using var cancel = new FbmeCancelToken();
-                FbmpContext fbmp = SharedContexts.ForFbmp(NativeMapping.ToFbmpContextOptions(workflow.Parse.Context));
+                FbmpContext fbmp = SharedContexts.ForFbmp(NativeMapping.ToFbmpContextOptions(workflow.Parse.Context), request.FbmpLicensePath);
                 using FbmpFilter? filter = NativeMapping.CompileFilter(workflow.Parse.Filter);
                 using var session = new FbmpSession(fbmp, workflow.Parse.Parser, workflow.Parse.Settings, filter,
                     NativeMapping.ToFbmpSessionOptions(workflow.Parse.Options));
@@ -126,7 +126,7 @@ public static class WorkflowRunner
                 var toRead = paths.Where(p => terminalOf[p] is not null).ToList();
 
                 string fbmdrConfig = NativeMapping.ToFbmdrConfig(workflow.Report, request.Workflow.ResolvePath);
-                // Rows for fbmcp-c travel as segments; fbmdr keeps the other destinations (docs/plan.md 2.3).
+                // Rows for fbmcp-c travel as segments; fbmdr keeps the other destinations (docs/features/segments.md).
                 (Segments.SegmentTarget? segmentTarget, string? otherReporters) = Segments.SegmentRoute.Split(fbmdrConfig);
                 string? summaryConfig = ReportColumns.SummaryFbmdrConfig(workflow, request.Workflow.ResolvePath);
                 if (otherReporters is not null) CreateOutputFolders(otherReporters);

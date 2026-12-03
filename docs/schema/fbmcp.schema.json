@@ -201,6 +201,38 @@
       },
       "additionalProperties": false,
       "description": "Cycles: every workflow runs on a set of archives, then the archives are backed up."
+    },
+    "license": {
+      "type": "object",
+      "properties": {
+        "dir": {
+          "type": "string",
+          "description": "Folder checked for fbmcp-w.lic, fbme.lic and fbmp.lic when explicit paths are not set."
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Explicit path to fbmcp-w's license file. Overrides license.dir and environment variables."
+        },
+        "fbmePath": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Explicit path to fbme's license file. Overrides license.dir and FBME_LICENSE*."
+        },
+        "fbmpPath": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Explicit path to fbmp's license file. Overrides license.dir and FBMP_LICENSE*."
+        }
+      },
+      "additionalProperties": false,
+      "description": "Offline licensing paths for fbmcp-w, fbme and fbmp."
     }
   },
   "additionalProperties": false

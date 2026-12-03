@@ -14,8 +14,8 @@ namespace Fbmcp.Pipeline.Segments;
 internal sealed record EncodedSegment(byte[] Meta, byte[] Columns, int Rows);
 
 /// <summary>
-/// Encodes fbmp's records into segments (fbmcp-c docs/segments.md): up to 1,000 rows of one file and one UTC day as
-/// columns, read straight from fbmp's batches with no string per row and no JSON (docs/plan.md 2.3, 3.1). An
+/// Encodes fbmp's records into segments (fbmcp-c docs/segment-format.md): up to 1,000 rows of one file and one UTC day as
+/// columns, read straight from fbmp's batches with no string per row and no JSON (docs/performance/segment-encoding.md). An
 /// attribute whose text lies inside the raw line is stored as an offset and a length. Alongside the columns it
 /// keeps what fbmcp-c stores without decompressing: the time range, each attribute's value set (the skip index,
 /// 3.3) and per-minute counts and numbers (the rollups, 2.5). Not thread-safe.

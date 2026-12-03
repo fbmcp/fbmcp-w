@@ -61,8 +61,15 @@ else
   done
 fi
 
-build fbme  -DFBME_BUILD_TESTS=OFF -DFBME_BUILD_BENCH=OFF -DFBME_BUILD_SHARED=ON
-build fbmp  -DFBMP_BUILD_TESTS=OFF -DFBMP_BUILD_BENCH=OFF -DFBMP_BUILD_SHARED=ON "${pcre[@]}"
+test_lic_flags=()
+if [ "${FBMCP_TEST_LICENSE_KEYS:-0}" = "1" ]; then
+  test_lic_flags=(-DFBME_ENABLE_TEST_LICENSE_KEY=ON -DFBMP_ENABLE_TEST_LICENSE_KEY=ON)
+else
+  test_lic_flags=(-DFBME_ENABLE_TEST_LICENSE_KEY=OFF -DFBMP_ENABLE_TEST_LICENSE_KEY=OFF)
+fi
+
+build fbme  -DFBME_BUILD_TESTS=OFF -DFBME_BUILD_BENCH=OFF -DFBME_BUILD_SHARED=ON "${test_lic_flags[0]}"
+build fbmp  -DFBMP_BUILD_TESTS=OFF -DFBMP_BUILD_BENCH=OFF -DFBMP_BUILD_SHARED=ON "${test_lic_flags[1]}" "${pcre[@]}"
 build fbmdr -DFBMDR_BUILD_TESTS=OFF -DFBMDR_BUILD_BENCH=OFF -DFBMDR_BUILD_TOOLS=OFF -DFBMDR_NATIVE=OFF
 
 # Copy the real files (not the symlinks) under their plain names. On macOS,

@@ -8,7 +8,7 @@ using System.Runtime.InteropServices;
 namespace Fbmcp.Native.Fbme;
 
 [StructLayout(LayoutKind.Sequential)]
-internal struct FbmeContextOptionsNative
+internal unsafe struct FbmeContextOptionsNative
 {
     public uint Size;
     public int Threads;
@@ -19,6 +19,24 @@ internal struct FbmeContextOptionsNative
     public int MaxCpuPercent;
     public int MemoryBudgetPercent;
     public ulong MaxMemoryBudget;
+    public byte* LicensePath;
+    public byte* LicenseText;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct FbmeLicenseInfoNative
+{
+    public uint Size;
+    public int State;
+    public int Usable;
+    public int InGrace;
+    public int ExpiringSoon;
+    public int Status;
+    public int MaxMajor;
+    public long ExpiresAt;
+    public long GraceEndsAt;
+    public fixed byte Customer[128];
+    public fixed byte LicenseId[64];
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -121,6 +139,8 @@ internal static unsafe partial class FbmeNative
     [LibraryImport(Lib)] internal static partial byte* fbme_version();
     [LibraryImport(Lib)] internal static partial byte* fbme_status_name(int status);
     [LibraryImport(Lib)] internal static partial int fbme_context_create(FbmeContextOptionsNative* options, out nint context);
+    [LibraryImport(Lib)] internal static partial int fbme_context_license_info(nint context, FbmeLicenseInfoNative* info);
+    [LibraryImport(Lib)] internal static partial int fbme_verify_license(byte* token, FbmeLicenseInfoNative* info);
     [LibraryImport(Lib)] internal static partial void fbme_context_destroy(nint context);
     [LibraryImport(Lib)] internal static partial int fbme_cancel_token_create(out nint token);
     [LibraryImport(Lib)] internal static partial void fbme_cancel_token_cancel(nint token);

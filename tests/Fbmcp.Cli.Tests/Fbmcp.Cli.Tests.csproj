@@ -23,4 +23,9 @@
     <Using Include="Xunit" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Compile Include="../TestLicenseBootstrap.cs" Link="TestLicenseBootstrap.cs" />
+    <None Include="../TestVectors/*.vectors.json" Link="TestVectors/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>

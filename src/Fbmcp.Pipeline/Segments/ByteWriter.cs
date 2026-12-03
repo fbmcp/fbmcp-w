@@ -7,7 +7,7 @@ using System.Text;
 
 namespace Fbmcp.Pipeline.Segments;
 
-/// <summary>A growing byte buffer with LEB128 varints: the segment format's integer encoding (fbmcp-c docs/segments.md).</summary>
+/// <summary>A growing byte buffer with LEB128 varints: the segment format's integer encoding (fbmcp-c docs/segment-format.md).</summary>
 internal sealed class ByteWriter(int capacity = 4096)
 {
     private byte[] _buf = new byte[Math.Max(16, capacity)];

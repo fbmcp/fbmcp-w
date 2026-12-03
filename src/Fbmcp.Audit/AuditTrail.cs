@@ -9,7 +9,7 @@ using System.Text.Json.Nodes;
 namespace Fbmcp.Audit;
 
 /// <summary>
-/// The append-only audit trail (docs/plan.md, 7). Layout of the audit folder:
+/// The append-only audit trail (docs/features/audit-trail.md). Layout of the audit folder:
 /// <list type="bullet">
 /// <item><c>&lt;yyyy-MM-dd&gt;.ndjson</c>: one file per UTC day, one entry per line, chained across files.</item>
 /// <item><c>head.json</c>: the last entry's seq and hash, signed. It shows when lines were cut off the end.</item>

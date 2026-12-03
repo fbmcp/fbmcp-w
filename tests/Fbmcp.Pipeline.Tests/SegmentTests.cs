@@ -11,7 +11,7 @@ using Fbmcp.Pipeline.Segments;
 
 namespace Fbmcp.Pipeline.Tests;
 
-/// <summary>Rows for fbmcp-c leave as segments (fbmcp-c docs/segments.md), not through fbmdr's JSON.</summary>
+/// <summary>Rows for fbmcp-c leave as segments (fbmcp-c docs/segment-format.md), not through fbmdr's JSON.</summary>
 public sealed class SegmentTests : IDisposable
 {
     private readonly Fixture _fx = new();

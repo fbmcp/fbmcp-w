@@ -7,7 +7,7 @@ using System.Text.Json.Serialization;
 namespace Fbmcp.Pipeline;
 
 /// <summary>
-/// Everything needed to understand and repeat a run (docs/plan.md, 4.2): the result, the
+/// Everything needed to understand and repeat a run (docs/data-flow.md): the result, the
 /// effective config with <c>${env:}</c> references in place, and where each value came from.
 /// </summary>
 public sealed record RunRecord

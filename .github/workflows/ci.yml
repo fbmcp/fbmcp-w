@@ -6,7 +6,7 @@
 # layout as on a developer machine.
 #
 # The Windows job may fail for now: fbme and fbmp have not compiled their
-# Windows code yet (docs/plan.md, phase 6). Remove continue-on-error once it passes.
+# Windows code yet (docs/features/deployment.md). Remove continue-on-error once it passes.
 name: ci
 
 on:

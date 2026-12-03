@@ -9,7 +9,7 @@ namespace Fbmcp.Config.Loading;
 /// <summary>One layer of config values, for example the local file or the environment.</summary>
 public sealed record ConfigLayer(string Name, JsonObject Values);
 
-/// <summary>Well-known layer names, from lowest to highest priority (docs/plan.md, 4.2).</summary>
+/// <summary>Well-known layer names, from lowest to highest priority (docs/features/configuration.md).</summary>
 public static class LayerNames
 {
     public const string Defaults = "defaults";

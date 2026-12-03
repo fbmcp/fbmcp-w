@@ -7,7 +7,7 @@ using System.Runtime.InteropServices;
 namespace Fbmcp.Native;
 
 /// <summary>
-/// The system's libzstd, which compresses segments before they leave the agent (fbmcp-c docs/segments.md).
+/// The system's libzstd, which compresses segments before they leave the agent (fbmcp-c docs/segment-format.md).
 /// Loaded through <see cref="NativeLibraries"/>'s resolver; runtime packages ship only the versioned file name.
 /// </summary>
 public static unsafe partial class Zstd

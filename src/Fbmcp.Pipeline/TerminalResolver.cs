@@ -10,7 +10,7 @@ using Fbmcp.Native.Fbme;
 namespace Fbmcp.Pipeline;
 
 /// <summary>
-/// Finds the terminal of each archive of a run (docs/plan.md, 10.2): the machine name, a regex on
+/// Finds the terminal of each archive of a run (docs/features/terminals.md): the machine name, a regex on
 /// the archive's name, or a regex on a file inside the archive or inside a sibling archive.
 /// A holding archive is read once, however many log archives point to it. Problems never throw:
 /// they become the result's error, and terminal.onMissing decides the value.

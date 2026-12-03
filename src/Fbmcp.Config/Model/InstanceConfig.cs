@@ -38,6 +38,24 @@ public sealed record InstanceConfig
 
     [Description("Cycles: every workflow runs on a set of archives, then the archives are backed up.")]
     public CycleConfig Cycle { get; set; } = new();
+
+    [Description("Offline licensing paths for fbmcp-w, fbme and fbmp.")]
+    public LicenseConfig License { get; set; } = new();
+}
+
+public sealed record LicenseConfig
+{
+    [Description("Folder checked for fbmcp-w.lic, fbme.lic and fbmp.lic when explicit paths are not set.")]
+    public string Dir { get; set; } = "./licenses";
+
+    [Description("Explicit path to fbmcp-w's license file. Overrides license.dir and environment variables.")]
+    public string? Path { get; set; }
+
+    [Description("Explicit path to fbme's license file. Overrides license.dir and FBME_LICENSE*.")]
+    public string? FbmePath { get; set; }
+
+    [Description("Explicit path to fbmp's license file. Overrides license.dir and FBMP_LICENSE*.")]
+    public string? FbmpPath { get; set; }
 }
 
 public sealed record BackupConfig

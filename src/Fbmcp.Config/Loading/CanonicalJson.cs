@@ -10,7 +10,7 @@ namespace Fbmcp.Config.Loading;
 /// <summary>
 /// The canonical form of a config: every value with defaults filled in, keys sorted,
 /// no whitespace, <c>$schema</c> and <c>revision</c> removed. Two configs with the same
-/// meaning have the same canonical text and hash (docs/plan.md, 4.3).
+/// meaning have the same canonical text and hash (docs/features/configuration.md).
 /// </summary>
 public static class CanonicalJson
 {

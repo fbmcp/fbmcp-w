@@ -36,6 +36,25 @@ public sealed record NativeVersionsDto
     public string? FbmdrFeatures { get; set; }
 }
 
+public sealed record ModuleLicenseDto
+{
+    public string Product { get; set; } = "";
+    public string State { get; set; } = "";
+    public bool Usable { get; set; }
+    public bool InGrace { get; set; }
+    public bool ExpiringSoon { get; set; }
+    public long? ExpiresAt { get; set; }
+    public string? Customer { get; set; }
+    public string? LicenseId { get; set; }
+}
+
+public sealed record AgentLicensesDto
+{
+    public ModuleLicenseDto? FbmcpW { get; set; }
+    public ModuleLicenseDto? Fbme { get; set; }
+    public ModuleLicenseDto? Fbmp { get; set; }
+}
+
 public sealed record AgentRegistration
 {
     public string AgentId { get; set; } = "";
@@ -48,6 +67,7 @@ public sealed record AgentRegistration
     public NativeVersionsDto? Native { get; set; }
     public IReadOnlyList<string> Workflows { get; set; } = [];
     public int MaxConcurrentRuns { get; set; }
+    public AgentLicensesDto? Licenses { get; set; }
 }
 
 public sealed record WorkItem
@@ -113,6 +133,8 @@ public sealed record AuditBatchResult
     PropertyNameCaseInsensitive = true)]
 [JsonSerializable(typeof(WorkflowConfigDocument))]
 [JsonSerializable(typeof(PutWorkflowConfigRequest))]
+[JsonSerializable(typeof(ModuleLicenseDto))]
+[JsonSerializable(typeof(AgentLicensesDto))]
 [JsonSerializable(typeof(AgentRegistration))]
 [JsonSerializable(typeof(WorkItem))]
 [JsonSerializable(typeof(ClaimRequest))]

@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Fbmcp.Audit;
+using Fbmcp.Config.Licensing;
 using Fbmcp.Config.Loading;
 using Fbmcp.Config.Model;
 using Fbmcp.Config.Store;
@@ -58,8 +59,34 @@ public sealed record AgentContext
     /// <summary>Operational log lines (not the audit trail).</summary>
     public TextWriter? Log { get; init; }
 
-    /// <summary>Scheduled cycles on cycle.inputDir (docs/plan.md, 10.5), if the instance has them. Each takes a run slot.</summary>
+    /// <summary>Scheduled cycles on cycle.inputDir (docs/features/cycles-and-backups.md), if the instance has them. Each takes a run slot.</summary>
     public CycleScheduler? Cycles { get; init; }
+
+    /// <summary>Optional hot-reloaded check of the fbmcp-w license before polling/claiming work.</summary>
+    public Func<LicenseVerificationResult>? CheckWorkerLicense { get; init; }
+
+    /// <summary>Optional snapshot of fbmcp-w, fbme, and fbmp license states sent on agent registration.</summary>
+    public Func<AgentLicensesDto?>? GetLicenses { get; init; }
+
+    public string? FbmeLicensePath { get; init; }
+
+    public string? FbmpLicensePath { get; init; }
+}
+
+/// <summary>The worker license became invalid or expired while serving.</summary>
+public sealed class LicenseRejectedException : Exception
+{
+    public LicenseRejectedException()
+    {
+    }
+
+    public LicenseRejectedException(string message) : base(message)
+    {
+    }
+
+    public LicenseRejectedException(string message, Exception inner) : base(message, inner)
+    {
+    }
 }
 
 /// <summary>Another instance is active with the same id (the API answered 409 on register).</summary>
@@ -79,9 +106,9 @@ public sealed class DuplicateAgentException : Exception
 }
 
 /// <summary>
-/// <c>fbmcp serve</c> (docs/plan.md, 5.2): registers with the API, syncs the configs, long-polls for
+/// <c>fbmcp serve</c> (docs/features/remote-agent.md): registers with the API, syncs the configs, long-polls for
 /// work, claims each item, runs it under a renewed lease, streams its events and result, and sends
-/// the audit trail. Only outbound calls (Q1). A work id never runs twice. If the audit trail cannot
+/// the audit trail. Only outbound calls. A work id never runs twice. If the audit trail cannot
 /// be written, the service stops.
 /// </summary>
 public sealed class AgentService : IDisposable
@@ -146,6 +173,20 @@ public sealed class AgentService : IDisposable
             TimeSpan errorDelay = _ctx.Options.ErrorDelay;
             while (!token.IsCancellationRequested)
             {
+                if (_ctx.CheckWorkerLicense?.Invoke() is { IsUsable: false } lic)
+                {
+                    _ctx.Trail.Append("license.rejected", new JsonObject
+                    {
+                        ["product"] = LicenseVerifier.ProductName,
+                        ["state"] = lic.State.ToString(),
+                        ["licenseId"] = lic.Payload?.Jti,
+                        ["reason"] = lic.Reason,
+                    });
+                    Log($"stopping: license is no longer usable: {lic.Reason}");
+                    _fatalError = new LicenseRejectedException(lic.Reason);
+                    _fatal.Cancel();
+                    break;
+                }
                 await _slots.WaitAsync(token).ConfigureAwait(false);
                 WorkItem? item;
                 try
@@ -395,6 +436,8 @@ public sealed class AgentService : IDisposable
             BackupDir = _ctx.Instance.ResolvePath(_instance.Backup.Dir),
             Observer = _ctx.RunObserver is null ? new CompositeObserver(audit, events) : new CompositeObserver(audit, events, _ctx.RunObserver),
             RunId = runId,
+            FbmeLicensePath = _ctx.FbmeLicensePath,
+            FbmpLicensePath = _ctx.FbmpLicensePath,
         };
         return await Task.Run(() => WorkflowRunner.Run(request, ct), CancellationToken.None).ConfigureAwait(false);
     }
@@ -549,6 +592,7 @@ public sealed class AgentService : IDisposable
             Native = _ctx.Versions is { } v ? new NativeVersionsDto { Fbme = v.Fbme, Fbmp = v.Fbmp, Fbmdr = v.Fbmdr, FbmdrFeatures = v.FbmdrFeatures } : null,
             Workflows = _instance.Remote.Workflows,
             MaxConcurrentRuns = _instance.Runtime.MaxConcurrentRuns,
+            Licenses = _ctx.GetLicenses?.Invoke(),
         };
         TimeSpan delay = _ctx.Options.ErrorDelay;
         while (true)

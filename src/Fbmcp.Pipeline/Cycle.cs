@@ -7,6 +7,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using Fbmcp.Audit;
+using Fbmcp.Config.Licensing;
 using Fbmcp.Config.Loading;
 using Fbmcp.Config.Model;
 using Fbmcp.Config.Store;
@@ -14,7 +15,7 @@ using Fbmcp.Config.Validation;
 
 namespace Fbmcp.Pipeline;
 
-/// <summary>Event types of a cycle (docs/plan.md, 10.5). The cycle id stands in the run id's place.</summary>
+/// <summary>Event types of a cycle (docs/features/cycles-and-backups.md). The cycle id stands in the run id's place.</summary>
 public static class CycleEventTypes
 {
     public const string CycleStarted = "cycle.started";
@@ -53,6 +54,10 @@ public sealed record CycleRequest
     public bool FromInputDir { get; init; }
 
     public string? CycleId { get; init; }
+
+    public string? FbmeLicensePath { get; init; }
+
+    public string? FbmpLicensePath { get; init; }
 }
 
 public sealed record CycleRunSummary
@@ -108,7 +113,7 @@ public sealed record CycleResult
 public sealed partial class CycleJsonContext : JsonSerializerContext;
 
 /// <summary>
-/// Runs a cycle (docs/plan.md, 10.5): every workflow on the archives, one run each with the same
+/// Runs a cycle (docs/features/cycles-and-backups.md): every workflow on the archives, one run each with the same
 /// cycle id, then each archive is copied or moved to the backup folder. The copy is checked against
 /// the SHA-256 recorded when the archive was analyzed before a move deletes the original. Like a
 /// run, a cycle never throws for bad inputs or library errors; only the audit trail can stop it.
@@ -153,6 +158,8 @@ public static class CycleRunner
                 InstanceId = request.InstanceId,
                 CycleId = cycleId,
                 BackupDir = request.BackupDir,
+                FbmeLicensePath = request.FbmeLicensePath,
+                FbmpLicensePath = request.FbmpLicensePath,
             }));
         }
 
@@ -424,6 +431,8 @@ public static class CycleService
             AllowedInputRoots = AllowedRoots(instance),
             Observer = observer,
             FromInputDir = fromInputDir,
+            FbmeLicensePath = LicenseResolver.ResolveFbmeLicensePath(instance),
+            FbmpLicensePath = LicenseResolver.ResolveFbmpLicensePath(instance),
         };
     }
 

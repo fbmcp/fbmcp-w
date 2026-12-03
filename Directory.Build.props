@@ -11,6 +11,9 @@
     <Authors>Ioannis Brant-Ioannidis</Authors>
     <Copyright>Copyright (c) 2026 Ioannis Brant-Ioannidis</Copyright>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <FbmcpEnableTestLicenseKey Condition="'$(FbmcpEnableTestLicenseKey)' == '' and '$(FbmcpAot)' != 'true'">true</FbmcpEnableTestLicenseKey>
+    <FbmcpEnableTestLicenseKey Condition="'$(FbmcpEnableTestLicenseKey)' == ''">false</FbmcpEnableTestLicenseKey>
+    <FbmcpBuildEpoch Condition="'$(FbmcpBuildEpoch)' == ''">$([System.DateTimeOffset]::UtcNow.ToUnixTimeSeconds())</FbmcpBuildEpoch>
     <!-- The sibling repos with the native libraries and the fbmdr C# binding. -->
     <FbmcpSrc Condition="'$(FbmcpSrc)' == ''">$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..'))</FbmcpSrc>
   </PropertyGroup>

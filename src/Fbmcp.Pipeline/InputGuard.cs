@@ -6,7 +6,7 @@ using System.Security.Cryptography;
 namespace Fbmcp.Pipeline;
 
 /// <summary>
-/// Checks a run's archives before anything reads them (docs/plan.md, 5.2): each must exist,
+/// Checks a run's archives before anything reads them (docs/features/safety.md): each must exist,
 /// be readable, and sit under an allowed root, also after following symbolic links.
 /// </summary>
 public static class InputGuard
@@ -59,7 +59,7 @@ public static class InputGuard
 
     /// <summary>
     /// <see cref="Sha256"/> of an archive, once per version of the file: the runs of a cycle read the same archives,
-    /// and hashing each one per run repeated the same work (docs/plan.md 1.4). A changed size or time hashes again.
+    /// and hashing each one per run repeated the same work (docs/performance/avoided-work.md). A changed size or time hashes again.
     /// </summary>
     public static string ArchiveSha256(string path)
     {

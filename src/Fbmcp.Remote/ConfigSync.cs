@@ -26,7 +26,7 @@ public enum SyncOutcome
     /// <summary>The remote change was pulled.</summary>
     Pulled,
 
-    /// <summary>Both changed; the remote won and the local version was kept in history (Q2).</summary>
+    /// <summary>Both changed; the remote won and the local version was kept in history.</summary>
     RemoteWon,
 
     /// <summary>The remote config failed validation; the local one was kept.</summary>
@@ -45,7 +45,7 @@ public sealed record SyncResult(string WorkflowId, SyncOutcome Outcome, string? 
 }
 
 /// <summary>
-/// Keeps local workflow files and the remote API in step (docs/plan.md, 6). Per workflow it
+/// Keeps local workflow files and the remote API in step (docs/features/config-sync.md). Per workflow it
 /// remembers the hash both sides last agreed on (the base, in <c>history/&lt;id&gt;.sync.json</c>):
 /// <list type="bullet">
 /// <item>only local changed → push;</item>

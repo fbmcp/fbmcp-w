@@ -6,7 +6,7 @@ using Fbmcp.Config.Store;
 
 namespace Fbmcp.Pipeline.Tests;
 
-/// <summary>The standard columns, the summary, and shared outputs (docs/plan.md, 10.3-10.5).</summary>
+/// <summary>The standard columns, the summary, and shared outputs (docs/features/bridge.md, docs/features/summaries.md).</summary>
 public sealed class ReportColumnTests : IDisposable
 {
     private const string Terminal = """, "terminal": { "source": "archiveName", "pattern": "^T(\\d+)_" }""";

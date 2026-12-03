@@ -21,7 +21,7 @@ internal readonly record struct FileKey(string Archive, string InnerArchive, str
 }
 
 /// <summary>
-/// Extracts and parses the run's archives with one of the strategies (docs/plan.md, 2.1),
+/// Extracts and parses the run's archives with one of the strategies (docs/features/extraction.md),
 /// and hands every file's records to the report sink as soon as the file is parsed.
 /// </summary>
 internal sealed class Extraction
@@ -338,7 +338,7 @@ internal sealed class Extraction
         }
         finally
         {
-            // Extracted files are not kept (Q12); their hashes are in the results.
+            // Extracted files are not kept; their hashes are in the results.
             if (Directory.Exists(outDir))
             {
                 Directory.Delete(outDir, recursive: true);

@@ -3,7 +3,7 @@
 
 namespace Fbmcp.Remote;
 
-/// <summary>The calls fbmcp-w makes to the remote API (docs/api/openapi.yaml). All outbound (Q1).</summary>
+/// <summary>The calls fbmcp-w makes to the remote API (docs/api/openapi.yaml). All outbound.</summary>
 public interface IRemoteApi
 {
     /// <summary>The latest config, or null if the API has none yet (404).</summary>

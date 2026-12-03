@@ -7,7 +7,7 @@ using Fbmcp.Config.Store;
 namespace Fbmcp.Pipeline;
 
 /// <summary>
-/// Locks a run's output files (docs/plan.md, 10.5): several workflows, in the CLI and the service,
+/// Locks a run's output files (docs/features/bridge.md): several workflows, in the CLI and the service,
 /// may write to the same report file, and must not write it at the same time. Each output gets a
 /// <c>&lt;file&gt;.lock</c> next to it, taken in a fixed order so two runs never wait on each other.
 /// </summary>

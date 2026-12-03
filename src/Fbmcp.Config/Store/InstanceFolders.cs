@@ -7,7 +7,7 @@ using Fbmcp.Config.Model;
 namespace Fbmcp.Config.Store;
 
 /// <summary>
-/// Marks the folders an instance owns with its id (docs/plan.md, 10.1), so two instances on one
+/// Marks the folders an instance owns with its id (docs/features/safety.md), so two instances on one
 /// machine never share a work, audit, backup or input folder. The CLI and the service of the same
 /// instance share them freely: the marker names an instance, not a process.
 /// </summary>

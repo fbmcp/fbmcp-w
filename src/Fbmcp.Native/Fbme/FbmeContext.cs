@@ -73,27 +73,31 @@ public sealed unsafe class FbmeContext : IDisposable
 {
     private readonly FbmeContextHandle _handle;
 
-    public FbmeContext(FbmeContextOptions? options = null)
+    public FbmeContext(FbmeContextOptions? options = null, string? licensePath = null, string? licenseText = null)
     {
         int status;
         nint ctx;
-        if (options is null)
+        if (options is null && licensePath is null && licenseText is null)
         {
             status = FbmeNative.fbme_context_create(null, out ctx);
         }
         else
         {
+            using var arena = new Utf8Arena();
+            FbmeContextOptions o = options ?? new FbmeContextOptions();
             var native = new FbmeContextOptionsNative
             {
                 Size = (uint)sizeof(FbmeContextOptionsNative),
-                Threads = options.Threads,
-                MaxOpenArchives = options.MaxOpenArchives,
-                MaxActiveArchives = options.MaxActiveArchives,
-                MaxInnerArchives = options.MaxInnerArchives,
-                MemoryBudget = options.MemoryBudget,
-                MaxCpuPercent = options.MaxCpuPercent,
-                MemoryBudgetPercent = options.MemoryBudgetPercent,
-                MaxMemoryBudget = options.MaxMemoryBudget,
+                Threads = o.Threads,
+                MaxOpenArchives = o.MaxOpenArchives,
+                MaxActiveArchives = o.MaxActiveArchives,
+                MaxInnerArchives = o.MaxInnerArchives,
+                MemoryBudget = o.MemoryBudget,
+                MaxCpuPercent = o.MaxCpuPercent,
+                MemoryBudgetPercent = o.MemoryBudgetPercent,
+                MaxMemoryBudget = o.MaxMemoryBudget,
+                LicensePath = arena.Str(licensePath),
+                LicenseText = arena.Str(licenseText),
             };
             status = FbmeNative.fbme_context_create(&native, out ctx);
         }
@@ -109,6 +113,54 @@ public sealed unsafe class FbmeContext : IDisposable
 
     /// <summary>The version of the loaded fbme library.</summary>
     public static string Version => FbmeNative.Version();
+
+    /// <summary>License status details for this context.</summary>
+    public NativeLicenseInfo GetLicenseInfo()
+    {
+        bool added = false;
+        try
+        {
+            _handle.DangerousAddRef(ref added);
+            FbmeLicenseInfoNative native = default;
+            native.Size = (uint)sizeof(FbmeLicenseInfoNative);
+            int status = FbmeNative.fbme_context_license_info(_handle.DangerousGetHandle(), &native);
+            if (status != 0)
+            {
+                throw new FbmeException((FbmeStatus)status, "fbme_context_license_info failed");
+            }
+            return ToManaged(&native);
+        }
+        finally
+        {
+            if (added) _handle.DangerousRelease();
+        }
+    }
+
+    /// <summary>Verifies an fbme FBM1 license token offline using fbme's built-in keys.</summary>
+    public static NativeLicenseInfo VerifyLicense(string? token)
+    {
+        using var arena = new Utf8Arena();
+        FbmeLicenseInfoNative native = default;
+        native.Size = (uint)sizeof(FbmeLicenseInfoNative);
+        int status = FbmeNative.fbme_verify_license(arena.Str(token), &native);
+        if (status != 0)
+        {
+            throw new FbmeException((FbmeStatus)status, "fbme_verify_license failed");
+        }
+        return ToManaged(&native);
+    }
+
+    private static NativeLicenseInfo ToManaged(FbmeLicenseInfoNative* n) => new(
+        (NativeLicenseState)n->State,
+        n->Usable != 0,
+        n->InGrace != 0,
+        n->ExpiringSoon != 0,
+        n->Status,
+        n->MaxMajor,
+        n->ExpiresAt,
+        n->GraceEndsAt,
+        Utf8Arena.Read(n->Customer),
+        Utf8Arena.Read(n->LicenseId));
 
     /// <summary>
     /// Runs a request. Problems with single archives or files are in the records' status;

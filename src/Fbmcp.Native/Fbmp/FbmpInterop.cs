@@ -44,13 +44,31 @@ internal struct FbmpOptionsNative
 }
 
 [StructLayout(LayoutKind.Sequential)]
-internal struct FbmpContextOptionsNative
+internal unsafe struct FbmpContextOptionsNative
 {
     public int Threads;
     public ulong MemoryBudget;
     public int MaxCpuPercent;
     public int MemoryBudgetPercent;
     public ulong MaxMemoryBudget;
+    public byte* LicensePath;
+    public byte* LicenseText;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct FbmpLicenseInfoNative
+{
+    public uint Size;
+    public int State;
+    public int Usable;
+    public int InGrace;
+    public int ExpiringSoon;
+    public int Status;
+    public int MaxMajor;
+    public long ExpiresAt;
+    public long GraceEndsAt;
+    public fixed byte Customer[128];
+    public fixed byte LicenseId[64];
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -117,6 +135,8 @@ internal static unsafe partial class FbmpNative
     [LibraryImport(Lib)] internal static partial int fbmp_context_threads(nint ctx);
     [LibraryImport(Lib)] internal static partial ulong fbmp_context_memory_budget(nint ctx);
     [LibraryImport(Lib)] internal static partial int fbmp_context_max_cpu_percent(nint ctx);
+    [LibraryImport(Lib)] internal static partial int fbmp_context_license_info(nint ctx, FbmpLicenseInfoNative* info);
+    [LibraryImport(Lib)] internal static partial int fbmp_verify_license(byte* token, FbmpLicenseInfoNative* info);
     [LibraryImport(Lib)] internal static partial void fbmp_context_destroy(nint ctx);
 
     [LibraryImport(Lib)] internal static partial nint fbmp_filter_all();

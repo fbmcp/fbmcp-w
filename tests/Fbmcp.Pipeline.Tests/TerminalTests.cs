@@ -5,7 +5,7 @@ using System.Text;
 
 namespace Fbmcp.Pipeline.Tests;
 
-/// <summary>The terminal of each archive (docs/plan.md, 10.2), on the rows and in the result.</summary>
+/// <summary>The terminal of each archive (docs/features/terminals.md), on the rows and in the result.</summary>
 public sealed class TerminalTests : IDisposable
 {
     private const string Attributes = """[ "msg" ]""";

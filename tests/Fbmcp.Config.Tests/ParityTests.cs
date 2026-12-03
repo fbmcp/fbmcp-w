@@ -14,7 +14,7 @@ using Fbmcp.Native.Fbmp;
 namespace Fbmcp.Config.Tests;
 
 /// <summary>
-/// Requirement 1 of docs/plan.md: every setting of fbme and fbmp has a config key, and every
+/// Native parity (docs/features/native-interop.md): every setting of fbme and fbmp has a config key, and every
 /// config key reaches the native libraries.
 /// </summary>
 public class ParityTests

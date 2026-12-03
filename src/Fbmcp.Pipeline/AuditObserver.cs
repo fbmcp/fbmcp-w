@@ -7,7 +7,7 @@ using Fbmcp.Audit;
 namespace Fbmcp.Pipeline;
 
 /// <summary>
-/// Records a run's events in the audit trail (docs/plan.md, 7). Per-file results go to the
+/// Records a run's events in the audit trail (docs/features/audit-trail.md). Per-file results go to the
 /// run's own file list; when the run finishes, that list's hash goes into the main trail
 /// (a <c>run.files</c> entry), then <c>run.finished</c>. If the trail cannot be written, the
 /// exception stops the run. One observer can follow several runs (a cycle): each has its own file list.

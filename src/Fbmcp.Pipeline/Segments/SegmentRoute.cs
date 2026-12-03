@@ -8,7 +8,7 @@ namespace Fbmcp.Pipeline.Segments;
 
 /// <summary>
 /// Picks the row reporters that send to fbmcp-c and routes them through segments instead of fbmdr's JSON
-/// (docs/plan.md 2.3). A reporter is fbmcp-c's when it is an http reporter whose URL path ends in /ingest/rows;
+/// (docs/features/segments.md). A reporter is fbmcp-c's when it is an http reporter whose URL path ends in /ingest/rows;
 /// fbmdr keeps every other reporter, so user-defined destinations still get JSON.
 /// </summary>
 internal static partial class SegmentRoute

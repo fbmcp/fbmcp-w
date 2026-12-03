@@ -9,7 +9,7 @@ namespace Fbmcp.Remote;
 
 /// <summary>
 /// The work items this agent finished, so a work id never runs twice, also across restarts
-/// (docs/plan.md, 5.2). One small file per work id under <c>&lt;workDir&gt;/remote/work/</c>.
+/// (docs/features/remote-agent.md). One small file per work id under <c>&lt;workDir&gt;/remote/work/</c>.
 /// </summary>
 public sealed class WorkLedger
 {

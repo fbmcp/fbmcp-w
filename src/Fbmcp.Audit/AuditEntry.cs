@@ -11,7 +11,7 @@ using System.Text.Json.Nodes;
 namespace Fbmcp.Audit;
 
 /// <summary>
-/// One audit entry: one line of NDJSON (docs/plan.md, 7). <see cref="Hash"/> is SHA-256 of the
+/// One audit entry: one line of NDJSON (docs/features/audit-trail.md). <see cref="Hash"/> is SHA-256 of the
 /// entry's canonical form without <c>hash</c> and <c>mac</c>, and that form includes
 /// <see cref="PrevHash"/>, so changing, removing or reordering any line breaks the chain.
 /// <see cref="Mac"/> is HMAC-SHA-256 of the same bytes, so the chain cannot be rebuilt without the key.

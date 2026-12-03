@@ -11,7 +11,7 @@ using Fbmdr;
 namespace Fbmcp.Pipeline;
 
 /// <summary>
-/// Counts the reported records per group (docs/plan.md, 10.4) while they stream to fbmdr.
+/// Counts the reported records per group (docs/features/summaries.md) while they stream to fbmdr.
 /// Not thread-safe: the report sink calls it under its own lock.
 /// </summary>
 internal sealed class SummaryAggregator

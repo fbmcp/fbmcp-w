@@ -6,7 +6,12 @@
     <RootNamespace>Fbmcp.Config</RootNamespace>
     <IsAotCompatible>true</IsAotCompatible>
     <Description>fbmcp-w configuration: model, loading, layers, hashing, history, validation, and mapping to the native libraries.</Description>
+    <DefineConstants Condition="'$(FbmcpEnableTestLicenseKey)' == 'true'">$(DefineConstants);FBMCP_ENABLE_TEST_LICENSE_KEY</DefineConstants>
   </PropertyGroup>
+
+  <ItemGroup>
+    <AssemblyMetadata Include="FbmcpBuildEpoch" Value="$(FbmcpBuildEpoch)" />
+  </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="../Fbmcp.Native/Fbmcp.Native.csproj" />

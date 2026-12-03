@@ -16,7 +16,7 @@ namespace Fbmcp.Pipeline;
 /// <summary>Where a file's records come from, written as the record's <c>source</c>.</summary>
 public sealed record FileSource(string Archive, string InnerArchive, string Path, string Terminal = "");
 
-/// <summary>The run's values on every row (docs/plan.md, 10.3), written as the record's <c>run</c>.</summary>
+/// <summary>The run's values on every row (docs/features/bridge.md), written as the record's <c>run</c>.</summary>
 public sealed record RowContext
 {
     public string Instance { get; init; } = "";
@@ -49,10 +49,10 @@ public sealed record RowContext
 }
 
 /// <summary>
-/// Writes fbmp records as NDJSON lines for fbmdr (docs/plan.md, 2.2):
+/// Writes fbmp records as NDJSON lines for fbmdr (docs/features/bridge.md):
 /// <code>{"ts":…,"has_time":…,"date":…,"time":…,"line":…,"offset":…,"raw":…,"run":{…},"source":{…},"attrs":{…}}</code>
 /// <c>flags</c> is added when fbmp set any. <c>date</c> and <c>time</c> are the timestamp's
-/// wall-clock date and time (docs/plan.md, 10.3). Text that is not valid UTF-8 is written with
+/// wall-clock date and time (docs/features/bridge.md). Text that is not valid UTF-8 is written with
 /// replacement characters instead of failing the run.
 /// </summary>
 internal sealed class NdjsonRecordWriter : IDisposable
