@@ -88,8 +88,9 @@ public sealed class LicenseTests : IDisposable
     {
         string licDir = Path.Combine(_dir, "licenses");
         Directory.CreateDirectory(licDir);
-        string wValid = ReadToken("fbmcp-w.vectors.json", "valid_perpetual");
-        string fbmeValid = ReadToken("fbme.vectors.json", "valid_perpetual");
+        // Real licenses: the worker trusts only fbmcp-l's real keys.
+        string wValid = TestLicenseBootstrap.RealLicense("fbmcp-w");
+        string fbmeValid = TestLicenseBootstrap.RealLicense("fbme");
 
         string cfgPath = Path.Combine(_dir, "fbmcp.json");
         File.WriteAllText(cfgPath, """{ "schemaVersion": 1, "instanceId": "lic-test-01" }""");
@@ -112,16 +113,4 @@ public sealed class LicenseTests : IDisposable
             LicenseResolver.VerifyWorkerLicense(loaded, new Dictionary<string, string> { ["FBMCP_W_LICENSE"] = "" }, highWaterUnix: futureHighWater).State);
     }
 
-    private static string ReadToken(string fileName, string caseName)
-    {
-        using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(TestLicenseBootstrap.FindVectorFile(fileName)!));
-        foreach (JsonElement item in doc.RootElement.GetProperty("cases").EnumerateArray())
-        {
-            if (string.Equals(item.GetProperty("name").GetString(), caseName, StringComparison.Ordinal))
-            {
-                return item.GetProperty("token").GetString()!;
-            }
-        }
-        throw new InvalidOperationException(caseName);
-    }
 }

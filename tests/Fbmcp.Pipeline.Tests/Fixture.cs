@@ -90,7 +90,8 @@ internal sealed class Fixture : IDisposable
     }
 
     public RunResult Run(LoadedConfig<WorkflowConfig> wf, IReadOnlyList<string> archives,
-        IRunObserver? observer = null, IReadOnlyList<string>? allowedRoots = null, CancellationToken ct = default) =>
+        IRunObserver? observer = null, IReadOnlyList<string>? allowedRoots = null, string? fbmdrLicensePath = null,
+        CancellationToken ct = default) =>
         WorkflowRunner.Run(new RunRequest
         {
             Workflow = wf,
@@ -98,6 +99,7 @@ internal sealed class Fixture : IDisposable
             WorkDir = WorkDir,
             Observer = observer,
             AllowedInputRoots = allowedRoots ?? [],
+            FbmdrLicensePath = fbmdrLicensePath,
         }, ct);
 
     private List<string> _fields = [];

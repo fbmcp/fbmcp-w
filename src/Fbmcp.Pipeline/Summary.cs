@@ -305,7 +305,7 @@ internal sealed class SummaryAggregator
 /// <summary>Writes the summary rows to the summary's own fbmdr reporters.</summary>
 internal static class SummaryReport
 {
-    public static ReportStats Write(string fbmdrConfig, RowContext row, IReadOnlyList<SummaryRow> rows)
+    public static ReportStats Write(string fbmdrConfig, RowContext row, IReadOnlyList<SummaryRow> rows, string? fbmdrLicensePath = null)
     {
         byte[] run = row.ToJson();
         var buffer = new ArrayBufferWriter<byte>();
@@ -333,7 +333,7 @@ internal static class SummaryReport
             }
             buffer.Write("\n"u8);
         }
-        using FbmdrContext context = FbmdrContext.FromConfig(fbmdrConfig);
+        using FbmdrContext context = FbmdrContexts.Create(fbmdrConfig, fbmdrLicensePath);
         return context.ReportBuffer(buffer.WrittenSpan);
     }
 }

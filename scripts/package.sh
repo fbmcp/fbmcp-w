@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Builds a release package for this machine's platform (macOS ARM64 or Linux x64/ARM64):
-#   artifacts/fbmcp-w-<version>-<rid>.tar.gz and its .sha256
+#   artifacts/fbmcp-w-<version>-<platform>.tar.gz and its .sha256
+#   (<platform>: macos-arm64, linux-x64 or linux-arm64, the names every fbmcp release uses)
 #
 # The package holds a NativeAOT build of fbmcp (no .NET needed to run it), the three native
 # libraries, the JSON Schemas, the API contract, the examples, the license and the README.
@@ -11,15 +12,15 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 os="$(uname -s)"
 case "$os-$(uname -m)" in
-  Darwin-arm64)  rid="osx-arm64";   ext="dylib" ;;
-  Linux-x86_64)  rid="linux-x64";   ext="so" ;;
-  Linux-aarch64) rid="linux-arm64"; ext="so" ;;
+  Darwin-arm64)  rid="osx-arm64";   platform="macos-arm64"; ext="dylib" ;;
+  Linux-x86_64)  rid="linux-x64";   platform="linux-x64";   ext="so" ;;
+  Linux-aarch64) rid="linux-arm64"; platform="linux-arm64"; ext="so" ;;
   *) echo "unsupported host $os-$(uname -m); use scripts/package.ps1 on Windows" >&2; exit 1 ;;
 esac
 [ -f "$root/native/$rid/versions.json" ] || { echo "run scripts/build-native.sh first" >&2; exit 1; }
 
 version="$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' "$root/Directory.Build.props" | head -1)"
-name="fbmcp-w-$version-$rid"
+name="fbmcp-w-$version-$platform"
 stage="$root/artifacts/stage/$name"
 rm -rf "$stage" "$root/artifacts/publish/$rid"
 mkdir -p "$stage"

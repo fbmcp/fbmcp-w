@@ -1,115 +1,82 @@
 # Copyright (c) 2026 Ioannis Brant-Ioannidis
 # SPDX-License-Identifier: MIT
 
-# Builds the native libraries from fbme, fbmp and fbmdr, then builds and tests
-# fbmcp-w against them. The four repos are checked out side by side, the same
-# layout as on a developer machine.
+# Builds the native libraries from fbme, fbmp and fbmdr, then builds, tests and packages
+# fbmcp-w against them (uploaded as dist-<platform> artifacts). The four repos are checked
+# out side by side, the same layout as on a developer machine. The library tags are pinned
+# in .github/dependencies.env.
 #
-# The Windows job may fail for now: fbme and fbmp have not compiled their
-# Windows code yet (docs/features/deployment.md). Remove continue-on-error once it passes.
+# Every build trusts only fbmcp-l's real license keys. The tests use real licenses from the
+# FBME_LICENSE, FBMP_LICENSE and FBMCP_W_LICENSE secrets (docs/features/licensing.md).
+#
+# The Windows job may fail for now: fbme and fbmp have not compiled their Windows code yet
+# (docs/features/deployment.md). A release then has no windows-x64 package. Remove
+# continue-on-error once it passes.
+#
+# It runs only as the ci stage of release.yml, when a vX.Y.Z tag is pushed. Nothing else starts it.
 name: ci
 
 on:
-  push:
-    branches: [main]
-  pull_request:
+  workflow_call:
+    inputs:
+      version:
+        description: The release version (X.Y.Z), used in the package names.
+        required: true
+        type: string
 
 permissions:
   contents: read
 
+env:
+  FBME_LICENSE: ${{ secrets.FBME_LICENSE }}
+  FBMP_LICENSE: ${{ secrets.FBMP_LICENSE }}
+  FBMCP_W_LICENSE: ${{ secrets.FBMCP_W_LICENSE }}
+  FBMDR_LICENSE: ${{ secrets.FBMDR_LICENSE }}
+
 jobs:
-  macos:
-    runs-on: macos-15
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          path: fbmcp-w
-      # FBMCP_REPOS_TOKEN is only needed if the sibling repos are private.
-      - uses: actions/checkout@v4
-        with:
-          repository: fbmcp/fbme
-          path: fbme
-          token: ${{ secrets.FBMCP_REPOS_TOKEN || github.token }}
-      - uses: actions/checkout@v4
-        with:
-          repository: fbmcp/fbmp
-          path: fbmp
-          token: ${{ secrets.FBMCP_REPOS_TOKEN || github.token }}
-      - uses: actions/checkout@v4
-        with:
-          repository: fbmcp/fbmdr
-          path: fbmdr
-          token: ${{ secrets.FBMCP_REPOS_TOKEN || github.token }}
-
-      - name: Install PCRE2 (fbmp regex filters)
-        run: brew install pcre2
-
-      - uses: actions/setup-dotnet@v4
-        with:
-          global-json-file: fbmcp-w/global.json
-
-      - name: Build the native libraries
-        working-directory: fbmcp-w
-        run: scripts/build-native.sh
-
-      - name: Build
-        working-directory: fbmcp-w
-        run: dotnet build -c Release
-
-      - name: Test
-        working-directory: fbmcp-w
-        run: dotnet test -c Release --no-build --logger "trx;LogFileName=results.trx"
-
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: test-results
-          path: fbmcp-w/tests/**/TestResults/*.trx
-
-      - name: Package
-        working-directory: fbmcp-w
-        env:
-          FBMCP_SKIP_TESTS: "1"
-        run: scripts/package.sh
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: package-osx-arm64
-          path: |
-            fbmcp-w/artifacts/*.tar.gz
-            fbmcp-w/artifacts/*.sha256
-
-  linux:
+  unix:
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
+          - os: macos-15
+            platform: macos-arm64
           - os: ubuntu-24.04
-            rid: linux-x64
+            platform: linux-x64
           - os: ubuntu-24.04-arm
-            rid: linux-arm64
+            platform: linux-arm64
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           path: fbmcp-w
-      - uses: actions/checkout@v4
+      - name: Read the pinned library tags
+        run: grep -E '^[A-Z_]+=' fbmcp-w/.github/dependencies.env >> "$GITHUB_ENV"
+      # FBMCP_REPOS_TOKEN is only needed if the sibling repos are private.
+      - uses: actions/checkout@v5
         with:
           repository: fbmcp/fbme
+          ref: ${{ env.FBME_REF }}
           path: fbme
           token: ${{ secrets.FBMCP_REPOS_TOKEN || github.token }}
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           repository: fbmcp/fbmp
+          ref: ${{ env.FBMP_REF }}
           path: fbmp
           token: ${{ secrets.FBMCP_REPOS_TOKEN || github.token }}
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           repository: fbmcp/fbmdr
+          ref: ${{ env.FBMDR_REF }}
           path: fbmdr
           token: ${{ secrets.FBMCP_REPOS_TOKEN || github.token }}
 
-      - name: Install native build dependencies
+      - name: Install native build dependencies (macOS)
+        if: runner.os == 'macOS'
+        run: brew install pcre2
+      - name: Install native build dependencies (Linux)
+        if: runner.os == 'Linux'
         run: >-
           sudo apt-get update &&
           sudo apt-get install -y cmake ninja-build clang patchelf zlib1g-dev libpcre2-dev libcurl4-openssl-dev
@@ -130,45 +97,52 @@ jobs:
         working-directory: fbmcp-w
         run: dotnet test -c Release --no-build --logger "trx;LogFileName=results.trx"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         if: always()
         with:
-          name: test-results-${{ matrix.rid }}
+          name: test-results-${{ matrix.platform }}
           path: fbmcp-w/tests/**/TestResults/*.trx
 
       - name: Package
         working-directory: fbmcp-w
         env:
           FBMCP_SKIP_TESTS: "1"
-        run: scripts/package.sh
+        run: |
+          scripts/package.sh
+          test -f "artifacts/fbmcp-w-${{ inputs.version }}-${{ matrix.platform }}.tar.gz"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
-          name: package-${{ matrix.rid }}
-          path: |
-            fbmcp-w/artifacts/*.tar.gz
-            fbmcp-w/artifacts/*.sha256
+          name: dist-${{ matrix.platform }}
+          path: fbmcp-w/artifacts/fbmcp-w-${{ inputs.version }}-${{ matrix.platform }}.tar.gz
+          if-no-files-found: error
 
   windows:
     runs-on: windows-2022
     continue-on-error: true
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           path: fbmcp-w
-      - uses: actions/checkout@v4
+      - name: Read the pinned library tags
+        shell: bash
+        run: grep -E '^[A-Z_]+=' fbmcp-w/.github/dependencies.env >> "$GITHUB_ENV"
+      - uses: actions/checkout@v5
         with:
           repository: fbmcp/fbme
+          ref: ${{ env.FBME_REF }}
           path: fbme
           token: ${{ secrets.FBMCP_REPOS_TOKEN || github.token }}
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           repository: fbmcp/fbmp
+          ref: ${{ env.FBMP_REF }}
           path: fbmp
           token: ${{ secrets.FBMCP_REPOS_TOKEN || github.token }}
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           repository: fbmcp/fbmdr
+          ref: ${{ env.FBMDR_REF }}
           path: fbmdr
           token: ${{ secrets.FBMCP_REPOS_TOKEN || github.token }}
 
@@ -196,3 +170,16 @@ jobs:
       - name: Test
         working-directory: fbmcp-w
         run: dotnet test -c Release --no-build
+
+      - name: Package
+        working-directory: fbmcp-w
+        shell: pwsh
+        env:
+          FBMCP_SKIP_TESTS: "1"
+        run: scripts/package.ps1
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: dist-windows-x64
+          path: fbmcp-w/artifacts/fbmcp-w-${{ inputs.version }}-windows-x64.zip
+          if-no-files-found: error

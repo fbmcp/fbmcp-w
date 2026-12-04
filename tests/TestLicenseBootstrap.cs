@@ -3,10 +3,14 @@
 
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-using System.Text.Json;
 
 namespace Fbmcp.Tests;
 
+/// <summary>
+/// Real licenses for the tests. No build trusts fbmcp-l's test keys, so the tests that need a usable license
+/// use a real one: the environment variable (CI: a GitHub secret), else fbmcp-l's issued CI license next to
+/// this checkout (../fbmcp-l/&lt;product&gt;/issued/fbmcp-ci.lic).
+/// </summary>
 internal static class TestLicenseBootstrap
 {
 #pragma warning disable CA2255 // Test assembly bootstrapper sets test-only license tokens once per test process.
@@ -14,36 +18,64 @@ internal static class TestLicenseBootstrap
 #pragma warning restore CA2255
     internal static void Initialize()
     {
-        SetIfUnset("FBME_LICENSE", "fbme.vectors.json");
-        SetIfUnset("FBMP_LICENSE", "fbmp.vectors.json");
-        SetIfUnset("FBMCP_W_LICENSE", "fbmcp-w.vectors.json");
+        SetIfUnset("FBME_LICENSE", "fbme");
+        SetIfUnset("FBMP_LICENSE", "fbmp");
+        SetIfUnset("FBMCP_W_LICENSE", "fbmcp-w");
+        SetIfUnset("FBMDR_LICENSE", "fbmdr");
     }
 
-    private static void SetIfUnset(string envVar, string fileName)
+    /// <summary>A real, usable license for <paramref name="product"/> (fbme, fbmp, fbmdr or fbmcp-w).</summary>
+    internal static string RealLicense(string product) =>
+        Environment.GetEnvironmentVariable(EnvVar(product)) is { Length: > 0 } token
+            ? token.Trim()
+            : FindIssuedLicense(product) ?? throw new InvalidOperationException(
+                $"No real {product} license: set {EnvVar(product)} or issue ../fbmcp-l/{product}/issued/fbmcp-ci.lic.");
+
+    /// <summary>A real license for <paramref name="product"/> that expired in January 2026 (tests/TestVectors).</summary>
+    internal static string ExpiredLicense(string product)
+    {
+        string local = Path.Combine(AppContext.BaseDirectory, "TestVectors", $"{product}.expired.lic");
+        return File.ReadAllText(File.Exists(local) ? local : FindVectorFile($"{product}.expired.lic")!).Trim();
+    }
+
+    private static string EnvVar(string product) => product switch
+    {
+        "fbme" => "FBME_LICENSE",
+        "fbmp" => "FBMP_LICENSE",
+        "fbmcp-w" => "FBMCP_W_LICENSE",
+        "fbmdr" => "FBMDR_LICENSE",
+        _ => throw new ArgumentOutOfRangeException(nameof(product), product, "Unknown product."),
+    };
+
+    private static void SetIfUnset(string envVar, string product)
     {
         if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable(envVar)))
         {
             return;
         }
-        string? path = FindVectorFile(fileName);
-        if (path is null)
+        string? token = FindIssuedLicense(product);
+        if (token is null)
         {
             return;
         }
-        using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(path));
-        foreach (JsonElement item in doc.RootElement.GetProperty("cases").EnumerateArray())
+        Environment.SetEnvironmentVariable(envVar, token);
+        if (!OperatingSystem.IsWindows())
         {
-            if (string.Equals(item.GetProperty("name").GetString(), "valid_perpetual", StringComparison.Ordinal))
-            {
-                string? token = item.GetProperty("token").GetString();
-                Environment.SetEnvironmentVariable(envVar, token);
-                if (!OperatingSystem.IsWindows() && token is not null)
-                {
-                    _ = SetEnvUnix(envVar, token, overwrite: 0);
-                }
-                return;
-            }
+            _ = SetEnvUnix(envVar, token, overwrite: 0);
         }
+    }
+
+    /// <summary>../fbmcp-l/&lt;product&gt;/issued/fbmcp-ci.lic, searched upwards from the test output folder.</summary>
+    private static string? FindIssuedLicense(string product)
+    {
+        string? dir = AppContext.BaseDirectory;
+        while (!string.IsNullOrEmpty(dir))
+        {
+            string candidate = Path.Combine(dir, "fbmcp-l", product, "issued", "fbmcp-ci.lic");
+            if (File.Exists(candidate)) return File.ReadAllText(candidate).Trim();
+            dir = Path.GetDirectoryName(dir);
+        }
+        return null;
     }
 
     internal static string? FindVectorFile(string fileName)

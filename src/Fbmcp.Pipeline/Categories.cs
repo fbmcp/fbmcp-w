@@ -257,7 +257,7 @@ internal sealed class CategoryAggregator
 /// <summary>Writes the category rows to the categories' own fbmdr reporters.</summary>
 internal static class CategoryReport
 {
-    public static ReportStats Write(string fbmdrConfig, RowContext row, IReadOnlyList<CategoryRow> rows)
+    public static ReportStats Write(string fbmdrConfig, RowContext row, IReadOnlyList<CategoryRow> rows, string? fbmdrLicensePath = null)
     {
         byte[] run = row.ToJson();
         var buffer = new ArrayBufferWriter<byte>();
@@ -281,7 +281,7 @@ internal static class CategoryReport
             }
             buffer.Write("\n"u8);
         }
-        using FbmdrContext context = FbmdrContext.FromConfig(fbmdrConfig);
+        using FbmdrContext context = FbmdrContexts.Create(fbmdrConfig, fbmdrLicensePath);
         return context.ReportBuffer(buffer.WrittenSpan);
     }
 }

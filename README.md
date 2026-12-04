@@ -28,7 +28,7 @@ dotnet run --project ../src/Fbmcp.Cli -- serve    # with remote.enabled or sched
 
 Exit codes: 0 succeeded, 1 failed, 2 invalid config, 3 partially succeeded, 4 license missing or not usable, 130 cancelled.
 
-fbmcp-w, fbme and fbmp each need a license file in `licenses/` (`fbmcp license status` shows them).
+fbmcp-w, fbme, fbmp and fbmdr each need a license file in `licenses/` (`fbmcp license status` shows them).
 
 Platforms: macOS ARM64 (macOS 15+), Linux x64 and ARM64. Windows x64 is prepared but not verified.
 
@@ -51,7 +51,7 @@ Platforms: macOS ARM64 (macOS 15+), Linux x64 and ARM64. Windows x64 is prepared
   - [audit-trail.md](docs/features/audit-trail.md): the signed, hash-chained trail
   - [safety.md](docs/features/safety.md): input roots, instance ids, secrets
   - [native-interop.md](docs/features/native-interop.md): building, loading and checking the native libraries
-  - [licensing.md](docs/features/licensing.md): offline licenses for fbmcp-w, fbme and fbmp
+  - [licensing.md](docs/features/licensing.md): offline licenses for fbmcp-w, fbme, fbmp and fbmdr
   - [deployment.md](docs/features/deployment.md): packages, platforms, running as a service
 - Performance
   - [overview.md](docs/performance/overview.md): the tactics, memory bounds, and how to measure

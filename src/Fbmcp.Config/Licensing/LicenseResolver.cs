@@ -75,6 +75,18 @@ public static class LicenseResolver
         return File.Exists(candidate) ? candidate : null;
     }
 
+    public static string? ResolveFbmdrLicensePath(LoadedConfig<InstanceConfig> instance)
+    {
+        ArgumentNullException.ThrowIfNull(instance);
+        InstanceConfig cfg = instance.Resolved ?? instance.Config ?? new InstanceConfig();
+        if (!string.IsNullOrWhiteSpace(cfg.License.FbmdrPath))
+        {
+            return instance.ResolvePath(cfg.License.FbmdrPath);
+        }
+        string candidate = Path.Combine(instance.ResolvePath(cfg.License.Dir), "fbmdr.lic");
+        return File.Exists(candidate) ? candidate : null;
+    }
+
     private static (string? Token, string Source) ResolveWorkerToken(
         LoadedConfig<InstanceConfig> instance,
         IReadOnlyDictionary<string, string>? environment)

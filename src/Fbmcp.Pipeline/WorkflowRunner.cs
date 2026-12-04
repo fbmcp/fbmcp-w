@@ -139,7 +139,7 @@ public static class WorkflowRunner
                 var aggregator = new SummaryAggregator(workflow.Summary.GroupBy);
                 var categoryAggregator = new CategoryAggregator(workflow.Categories.Entries);
                 using var sink = new ReportSink(otherReporters, workflow.Bridge, row, aggregator, segmentTarget,
-                    ReportColumns.Attributes(workflow.Report), categoryAggregator);
+                    ReportColumns.Attributes(workflow.Report), categoryAggregator, request.FbmdrLicensePath);
                 using CancellationTokenRegistration onCancel = cancellationToken.Register(() =>
                 {
                     cancel.Cancel();
@@ -193,11 +193,11 @@ public static class WorkflowRunner
                 categories = categoryAggregator.Rows();
                 if (summaryConfig is not null)
                 {
-                    summaryReport = ToReportResult(SummaryReport.Write(summaryConfig, row, summary));
+                    summaryReport = ToReportResult(SummaryReport.Write(summaryConfig, row, summary, request.FbmdrLicensePath));
                 }
                 if (categoriesConfig is not null)
                 {
-                    categoriesReport = ToReportResult(CategoryReport.Write(categoriesConfig, row, categories));
+                    categoriesReport = ToReportResult(CategoryReport.Write(categoriesConfig, row, categories, request.FbmdrLicensePath));
                 }
                 if (toRead.Count == 0)
                 {

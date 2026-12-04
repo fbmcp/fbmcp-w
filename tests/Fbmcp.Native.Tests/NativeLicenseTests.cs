@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Ioannis Brant-Ioannidis
 // SPDX-License-Identifier: MIT
 
-using System.Text.Json;
+using Fbmdr;
 using Fbme;
 using Fbmp;
 using Fbmcp.Tests;
@@ -13,18 +13,19 @@ public class NativeLicenseTests
     [Fact]
     public void Fbme_and_fbmp_contexts_report_and_enforce_licenses()
     {
-        string fbmeValid = FindToken("fbme.vectors.json", "valid_perpetual");
-        string fbmeExpired = FindToken("fbme.vectors.json", "expired_past_grace");
-        string fbmpValid = FindToken("fbmp.vectors.json", "valid_perpetual");
-        string fbmpExpired = FindToken("fbmp.vectors.json", "expired_past_grace");
+        // Real licenses: the libraries trust only fbmcp-l's real keys.
+        string fbmeValid = TestLicenseBootstrap.RealLicense("fbme");
+        string fbmeExpired = TestLicenseBootstrap.ExpiredLicense("fbme");
+        string fbmpValid = TestLicenseBootstrap.RealLicense("fbmp");
+        string fbmpExpired = TestLicenseBootstrap.ExpiredLicense("fbmp");
 
         FbmeLicenseInfo fbmeCheck = FbmeContext.VerifyLicense(fbmeValid);
         Assert.True(fbmeCheck.Usable);
-        Assert.Equal("Golden Test Customer", fbmeCheck.Customer);
+        Assert.NotEmpty(fbmeCheck.Customer);
 
         FbmpLicenseInfo fbmpCheck = FbmpContext.VerifyLicense(fbmpValid);
         Assert.True(fbmpCheck.Usable);
-        Assert.Equal("Golden Test Customer", fbmpCheck.Customer);
+        Assert.NotEmpty(fbmpCheck.Customer);
 
         using (var fbmeBad = new FbmeContext(null, licenseText: fbmeExpired))
         {
@@ -58,17 +59,28 @@ public class NativeLicenseTests
         }
     }
 
-    private static string FindToken(string fileName, string caseName)
+    [Fact]
+    public void Fbmdr_contexts_report_and_enforce_licenses()
     {
-        string path = TestLicenseBootstrap.FindVectorFile(fileName)!;
-        using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(path));
-        foreach (JsonElement item in doc.RootElement.GetProperty("cases").EnumerateArray())
-        {
-            if (string.Equals(item.GetProperty("name").GetString(), caseName, StringComparison.Ordinal))
-            {
-                return item.GetProperty("token").GetString()!;
-            }
-        }
-        throw new InvalidOperationException($"Vector '{caseName}' not found in {fileName}.");
+        string valid = TestLicenseBootstrap.RealLicense("fbmdr");
+        string expired = TestLicenseBootstrap.ExpiredLicense("fbmdr");
+        const string config = """{"input":{"fields":[{"name":"x"}]},"reporters":[{"type":"null"}]}""";
+
+        FbmdrLicenseInfo check = FbmdrContext.VerifyLicense(valid);
+        Assert.True(check.Usable);
+        Assert.NotEmpty(check.Customer);
+
+        using var ctx = FbmdrContext.FromConfig(config);
+        FbmdrLicenseInfo bad = ctx.SetLicense(null, expired);
+        Assert.False(bad.Usable);
+        Assert.Equal(FbmdrLicenseState.Expired, bad.State);
+        var ex = Assert.Throws<FbmdrException>(() => ctx.ReportBuffer("""{"x":"1"}"""u8));
+        Assert.Equal(Status.LicenseExpired, ex.Status);
+
+        // Cross-module isolation: fbmdr rejects fbmp's license.
+        Assert.Equal(FbmdrLicenseState.InvalidSignature, ctx.SetLicense(null, TestLicenseBootstrap.RealLicense("fbmp")).State);
+
+        Assert.True(ctx.SetLicense(null, valid).Usable);
+        Assert.Equal(1UL, ctx.ReportBuffer("""{"x":"1"}"""u8).RowsOut);
     }
 }

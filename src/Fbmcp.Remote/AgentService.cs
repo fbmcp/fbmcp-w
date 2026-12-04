@@ -71,6 +71,8 @@ public sealed record AgentContext
     public string? FbmeLicensePath { get; init; }
 
     public string? FbmpLicensePath { get; init; }
+
+    public string? FbmdrLicensePath { get; init; }
 }
 
 /// <summary>The worker license became invalid or expired while serving.</summary>
@@ -438,6 +440,7 @@ public sealed class AgentService : IDisposable
             RunId = runId,
             FbmeLicensePath = _ctx.FbmeLicensePath,
             FbmpLicensePath = _ctx.FbmpLicensePath,
+            FbmdrLicensePath = _ctx.FbmdrLicensePath,
         };
         return await Task.Run(() => WorkflowRunner.Run(request, ct), CancellationToken.None).ConfigureAwait(false);
     }

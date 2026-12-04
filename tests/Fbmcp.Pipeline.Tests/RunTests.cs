@@ -6,6 +6,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Fbme;
+using Fbmcp.Tests;
 
 namespace Fbmcp.Pipeline.Tests;
 
@@ -150,6 +151,19 @@ public sealed class RunTests : IDisposable
         // WARN: i % 5 == 0 and i % 3 != 0 → 30 lines: 5, 10, 20, 25; 20 lines: 5, 10.
         Assert.Equal(6UL, r.Report!.RowsOut);
         Assert.All(_fx.CsvRows(), row => Assert.Contains(",WARN,", row, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void An_unusable_fbmdr_license_fails_the_run_before_it_reports()
+    {
+        string expired = Path.Combine(_fx.Root, "fbmdr-expired.lic");
+        File.WriteAllText(expired, TestLicenseBootstrap.ExpiredLicense("fbmdr"));
+
+        RunResult r = _fx.Run(_fx.Workflow(), [TwoLogZip()], fbmdrLicensePath: expired);
+
+        Assert.Equal(RunStatus.Failed, r.Status);
+        Assert.Contains("fbmdr license", r.Error, StringComparison.Ordinal);
+        Assert.False(File.Exists(_fx.Csv));
     }
 
     [Fact]

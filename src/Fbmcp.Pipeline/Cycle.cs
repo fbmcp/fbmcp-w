@@ -58,6 +58,8 @@ public sealed record CycleRequest
     public string? FbmeLicensePath { get; init; }
 
     public string? FbmpLicensePath { get; init; }
+
+    public string? FbmdrLicensePath { get; init; }
 }
 
 public sealed record CycleRunSummary
@@ -160,6 +162,7 @@ public static class CycleRunner
                 BackupDir = request.BackupDir,
                 FbmeLicensePath = request.FbmeLicensePath,
                 FbmpLicensePath = request.FbmpLicensePath,
+                FbmdrLicensePath = request.FbmdrLicensePath,
             }));
         }
 
@@ -433,6 +436,7 @@ public static class CycleService
             FromInputDir = fromInputDir,
             FbmeLicensePath = LicenseResolver.ResolveFbmeLicensePath(instance),
             FbmpLicensePath = LicenseResolver.ResolveFbmpLicensePath(instance),
+            FbmdrLicensePath = LicenseResolver.ResolveFbmdrLicensePath(instance),
         };
     }
 

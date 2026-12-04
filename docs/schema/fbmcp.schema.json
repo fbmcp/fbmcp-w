@@ -229,6 +229,13 @@
             "null"
           ],
           "description": "Explicit path to fbmp's license file. Overrides license.dir and FBMP_LICENSE*."
+        },
+        "fbmdrPath": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Explicit path to fbmdr's license file. Overrides license.dir and FBMDR_LICENSE*."
         }
       },
       "additionalProperties": false,

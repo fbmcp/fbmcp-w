@@ -53,6 +53,7 @@ public sealed record AgentLicensesDto
     public ModuleLicenseDto? FbmcpW { get; set; }
     public ModuleLicenseDto? Fbme { get; set; }
     public ModuleLicenseDto? Fbmp { get; set; }
+    public ModuleLicenseDto? Fbmdr { get; set; }
 }
 
 public sealed record AgentRegistration

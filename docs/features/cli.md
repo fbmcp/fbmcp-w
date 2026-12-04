@@ -21,7 +21,7 @@ Every feature is reached through one program, `fbmcp` (`src/Fbmcp.Cli/CliApp.cs`
 | `fbmcp audit export --run <runId> [-o file]` | Prints everything the trail holds about one run, as JSON. | no |
 | `fbmcp audit ship` | Sends the audit entries fbmcp-c does not have yet. | no, but needs a writable trail |
 | `fbmcp serve` | Runs as a service: remote work, config sync and scheduled cycles. | yes |
-| `fbmcp license status [--json]` | Shows the license state of fbmcp-w, fbme and fbmp ([licensing.md](licensing.md)). | no |
+| `fbmcp license status [--json]` | Shows the license state of fbmcp-w, fbme, fbmp and fbmdr ([licensing.md](licensing.md)). | no |
 | `fbmcp license verify <file> [-p fbmcp-w\|fbme\|fbmp]` | Verifies one license file offline. | no |
 
 "Audited" commands write `command.started` and `command.finished` and refuse to start when the audit trail cannot be written. `validate` records itself only when it can.

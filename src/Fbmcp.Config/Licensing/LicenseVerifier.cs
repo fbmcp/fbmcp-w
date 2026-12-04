@@ -22,17 +22,8 @@ public static class LicenseVerifier
 
     public static long BuildEpochUnix { get; } = ReadBuildEpoch();
 
-    public static IReadOnlyDictionary<string, byte[]> DefaultPublicKeys()
-    {
-        var keys = new Dictionary<string, byte[]>(ProductionLicensePublicKeys.Keys, StringComparer.Ordinal);
-#if FBMCP_ENABLE_TEST_LICENSE_KEY
-        foreach ((string kid, byte[] key) in TestLicensePublicKeys.Keys)
-        {
-            keys.TryAdd(kid, key);
-        }
-#endif
-        return keys;
-    }
+    /// <summary>fbmcp-l's real keys. No build trusts its test keys.</summary>
+    public static IReadOnlyDictionary<string, byte[]> DefaultPublicKeys() => ProductionLicensePublicKeys.Keys;
 
     public static IReadOnlySet<string> RevokedJtis { get; } = new HashSet<string>(StringComparer.Ordinal);
 

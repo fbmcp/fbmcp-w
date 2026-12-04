@@ -30,10 +30,12 @@ public sealed class LicenseCliTests : IDisposable
         string workflowsDir = Path.Combine(_root, "workflows");
         Directory.CreateDirectory(workflowsDir);
 
-        string wValid = ReadToken("fbmcp-w.vectors.json", "valid_perpetual");
-        string wExpired = ReadToken("fbmcp-w.vectors.json", "expired_past_grace");
-        string fbmeValid = ReadToken("fbme.vectors.json", "valid_perpetual");
-        string fbmpValid = ReadToken("fbmp.vectors.json", "valid_perpetual");
+        // Real licenses: no build trusts fbmcp-l's test keys.
+        string wValid = TestLicenseBootstrap.RealLicense("fbmcp-w");
+        string wExpired = TestLicenseBootstrap.ExpiredLicense("fbmcp-w");
+        string fbmeValid = TestLicenseBootstrap.RealLicense("fbme");
+        string fbmpValid = TestLicenseBootstrap.RealLicense("fbmp");
+        string fbmdrValid = TestLicenseBootstrap.RealLicense("fbmdr");
 
         string cfgPath = Path.Combine(_root, "fbmcp.json");
         File.WriteAllText(cfgPath, """
@@ -99,6 +101,7 @@ public sealed class LicenseCliTests : IDisposable
         File.WriteAllText(Path.Combine(licDir, "fbmcp-w.lic"), wValid);
         File.WriteAllText(Path.Combine(licDir, "fbme.lic"), fbmeValid);
         File.WriteAllText(Path.Combine(licDir, "fbmp.lic"), fbmpValid);
+        File.WriteAllText(Path.Combine(licDir, "fbmdr.lic"), fbmdrValid);
 
         using (var o = new StringWriter())
         using (var err = new StringWriter())
@@ -109,19 +112,19 @@ public sealed class LicenseCliTests : IDisposable
             Assert.True(doc.RootElement.GetProperty("fbmcpW").GetProperty("usable").GetBoolean());
             Assert.True(doc.RootElement.GetProperty("fbme").GetProperty("usable").GetBoolean());
             Assert.True(doc.RootElement.GetProperty("fbmp").GetProperty("usable").GetBoolean());
+            Assert.True(doc.RootElement.GetProperty("fbmdr").GetProperty("usable").GetBoolean());
+        }
+
+        // 4. fbmdr's expired license -> fbmcp license verify --product fbmdr returns 4.
+        string fbmdrExpired = Path.Combine(_root, "fbmdr-expired.lic");
+        File.WriteAllText(fbmdrExpired, TestLicenseBootstrap.ExpiredLicense("fbmdr"));
+        using (var o = new StringWriter())
+        using (var err = new StringWriter())
+        {
+            int code = CliApp.Run(["license", "verify", fbmdrExpired, "--product", "fbmdr", "--config", cfgPath], o, err, noEnv);
+            Assert.Equal(ExitCodes.LicenseError, code);
+            Assert.Contains("Expired", o.ToString(), StringComparison.Ordinal);
         }
     }
 
-    private static string ReadToken(string fileName, string caseName)
-    {
-        using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(TestLicenseBootstrap.FindVectorFile(fileName)!));
-        foreach (JsonElement item in doc.RootElement.GetProperty("cases").EnumerateArray())
-        {
-            if (string.Equals(item.GetProperty("name").GetString(), caseName, StringComparison.Ordinal))
-            {
-                return item.GetProperty("token").GetString()!;
-            }
-        }
-        throw new InvalidOperationException(caseName);
-    }
 }

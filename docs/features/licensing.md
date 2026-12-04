@@ -1,6 +1,6 @@
 # Licensing
 
-fbmcp-w, fbme and fbmp each need an offline license file. fbmcp-w checks its own license in C# (`src/Fbmcp.Config/Licensing/`). It hands the fbme and fbmp license paths to the native libraries, which check their own (`Fbme/FbmeContext.cs`, `Fbmp/FbmpContext.cs`).
+fbmcp-w, fbme, fbmp and fbmdr each need an offline license file. fbmcp-w checks its own license in C# (`src/Fbmcp.Config/Licensing/`). It hands the fbme, fbmp and fbmdr license paths to the native libraries, which check their own (`Fbme/FbmeContext.cs`, `Fbmp/FbmpContext.cs`, and `FbmdrContext.SetLicense` in fbmdr's binding).
 
 ## The token
 
@@ -31,10 +31,10 @@ fbmcp-w's own license, first found wins (`Licensing/LicenseResolver.cs`):
 4. `<license.dir>/fbmcp-w.lic` (default `./licenses`);
 5. `./fbmcp-w.lic`, then `fbmcp-w.lic` next to the program, then `/etc/fbm/fbmcp-w.lic` (Windows: `%ProgramData%\fbm\fbmcp-w.lic`).
 
-fbme and fbmp: `license.fbmePath` / `license.fbmpPath`, else `<license.dir>/fbme.lic` / `fbmp.lic` if it exists. Otherwise the libraries look on their own (for example `FBME_LICENSE*`, `FBMP_LICENSE*`).
+fbme, fbmp and fbmdr: `license.fbmePath` / `license.fbmpPath` / `license.fbmdrPath`, else `<license.dir>/fbme.lic` / `fbmp.lic` / `fbmdr.lic` if it exists. Otherwise the libraries look on their own (for example `FBME_LICENSE*`, `FBMP_LICENSE*`, `FBMDR_LICENSE*`).
 
 ```jsonc
-"license": { "dir": "./licenses", "path": null, "fbmePath": null, "fbmpPath": null }
+"license": { "dir": "./licenses", "path": null, "fbmePath": null, "fbmpPath": null, "fbmdrPath": null }
 ```
 
 ## Enforcement
@@ -42,18 +42,21 @@ fbme and fbmp: `license.fbmePath` / `license.fbmpPath`, else `<license.dir>/fbme
 - `run`, `cycle`, `config sync|pull|push` and `serve` check fbmcp-w's license first. An unusable license stops the command with exit code 4 and a `license.rejected` audit entry. A usable one is recorded as `license.checked`, `license.expiring` or `license.grace`, with a warning on stderr for the last two.
 - `serve` checks again before it polls for each work item. When the license is no longer usable, it records `license.rejected` and stops.
 - The fbme and fbmp license paths go into the shared native contexts and into the native validation of workflows. The shared contexts are keyed by options and license path ([shared-native-contexts.md](../performance/shared-native-contexts.md)).
-- On register, the agent sends the state of all three licenses to fbmcp-c (`licenses` in `AgentRegistration`).
+- Every fbmdr context of a run (the report, the summary and the categories) gets the fbmdr license path (`src/Fbmcp.Pipeline/FbmdrContexts.cs`). An unusable fbmdr license fails the run before it reads any input.
+- On register, the agent sends the state of all four licenses to fbmcp-c (`licenses` in `AgentRegistration`).
 
 ## Commands
 
 ```sh
-fbmcp license status [--json]                   # all three; exit 4 if one is not usable
+fbmcp license status [--json]                   # all four; exit 4 if one is not usable
 fbmcp license verify my.lic --product fbme      # one file, offline
 ```
 
-## Test keys
+## Keys
 
-Debug and test builds also trust a test signing key (`TestPubKeys.Generated.cs`); NativeAOT release builds do not (`FbmcpEnableTestLicenseKey` in `Directory.Build.props`). `FBMCP_TEST_LICENSE_KEYS=1 scripts/build-native.sh` builds fbme and fbmp with their test keys too. The tests use the vectors in `tests/TestVectors/`.
+Every build, debug and test builds included, trusts only fbmcp-l's real keys (`src/Fbmcp.Config/Licensing/PubKeys.Generated.cs`). fbme, fbmp and fbmdr are built the same way: no build trusts fbmcp-l's test keys.
+
+The tests check fbmcp-l's golden vectors in `tests/TestVectors/` with the test key read from those files (`testPublicKeyHex`). Tests that need a usable license use real ones (`tests/TestLicenseBootstrap.cs`): `FBME_LICENSE`, `FBMP_LICENSE`, `FBMDR_LICENSE` and `FBMCP_W_LICENSE` (CI: GitHub secrets of the same names), else `../fbmcp-l/<product>/issued/fbmcp-ci.lic`. `tests/TestVectors/*.expired.lic` are real licenses that expired in January 2026.
 
 This feature is in the working tree but not committed yet.
 

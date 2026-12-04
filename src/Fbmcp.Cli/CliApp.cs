@@ -16,6 +16,7 @@ using Fbmcp.Config.Schema;
 using Fbmcp.Config.Store;
 using Fbmcp.Config.Validation;
 using Fbmcp.Native;
+using Fbmdr;
 using Fbme;
 using Fbmp;
 using Fbmcp.Pipeline;
@@ -179,6 +180,7 @@ public static class CliApp
                 BackupDir = instance.ResolvePath(inst.Backup.Dir),
                 FbmeLicensePath = fbmeLic,
                 FbmpLicensePath = fbmpLic,
+                FbmdrLicensePath = LicenseResolver.ResolveFbmdrLicensePath(instance),
             };
             RunResult result = await Task.Run(() => WorkflowRunner.Run(request, ct), CancellationToken.None).ConfigureAwait(false);
 
@@ -567,6 +569,7 @@ public static class CliApp
                     if (!InitNative(remote.Instance)) return ExitCodes.Failed;
                     string? fbmeLic = LicenseResolver.ResolveFbmeLicensePath(remote.Instance);
                     string? fbmpLic = LicenseResolver.ResolveFbmpLicensePath(remote.Instance);
+                    string? fbmdrLic = LicenseResolver.ResolveFbmdrLicensePath(remote.Instance);
                     var context = new AgentContext
                     {
                         Instance = remote.Instance,
@@ -581,9 +584,10 @@ public static class CliApp
                             ? new CycleScheduler(remote.Instance, _env, remote.Trail, wf => NativeValidator.ValidateWorkflow(wf, fbmeLic, fbmpLic), _err)
                             : null,
                         CheckWorkerLicense = () => LicenseResolver.VerifyWorkerLicense(remote.Instance, _env),
-                        GetLicenses = () => CollectLicenses(remote.Instance, fbmeLic, fbmpLic),
+                        GetLicenses = () => CollectLicenses(remote.Instance, fbmeLic, fbmpLic, fbmdrLic),
                         FbmeLicensePath = fbmeLic,
                         FbmpLicensePath = fbmpLic,
+                        FbmdrLicensePath = fbmdrLic,
                     };
                     using var agent = new AgentService(context);
                     return await AuditedAsync(remote.Trail, "serve", new JsonObject { ["agentId"] = agent.AgentId }, async () =>
@@ -989,10 +993,10 @@ public static class CliApp
 
         private Command LicenseCommand()
         {
-            var cmd = new Command("license", "Inspect and verify offline licenses for fbmcp-w, fbme, and fbmp.");
+            var cmd = new Command("license", "Inspect and verify offline licenses for fbmcp-w, fbme, fbmp, and fbmdr.");
 
             var json = new Option<bool>("--json") { Description = "Print license status as JSON." };
-            var status = new Command("status", "Show license status for fbmcp-w, fbme, and fbmp.");
+            var status = new Command("status", "Show license status for fbmcp-w, fbme, fbmp, and fbmdr.");
             status.Options.Add(json);
             status.SetAction(pr =>
             {
@@ -1001,9 +1005,11 @@ public static class CliApp
                 bool nativeOk = InitNative(instance, []);
                 string? fbmeLic = LicenseResolver.ResolveFbmeLicensePath(instance);
                 string? fbmpLic = LicenseResolver.ResolveFbmpLicensePath(instance);
+                string? fbmdrLic = LicenseResolver.ResolveFbmdrLicensePath(instance);
                 LicenseVerificationResult worker = LicenseResolver.VerifyWorkerLicense(instance, _env);
-                AgentLicensesDto all = CollectLicenses(instance, fbmeLic, fbmpLic, worker, nativeOk);
-                bool allUsable = (all.FbmcpW?.Usable ?? false) && (all.Fbme?.Usable ?? false) && (all.Fbmp?.Usable ?? false);
+                AgentLicensesDto all = CollectLicenses(instance, fbmeLic, fbmpLic, fbmdrLic, worker, nativeOk);
+                bool allUsable = (all.FbmcpW?.Usable ?? false) && (all.Fbme?.Usable ?? false) && (all.Fbmp?.Usable ?? false)
+                    && (all.Fbmdr?.Usable ?? false);
 
                 if (pr.GetValue(json))
                 {
@@ -1014,14 +1020,15 @@ public static class CliApp
                     PrintModuleLicense("fbmcp-w", all.FbmcpW, worker.Reason);
                     PrintModuleLicense("fbme", all.Fbme, nativeOk ? null : "native library not loaded");
                     PrintModuleLicense("fbmp", all.Fbmp, nativeOk ? null : "native library not loaded");
+                    PrintModuleLicense("fbmdr", all.Fbmdr, nativeOk ? null : "native library not loaded");
                 }
                 return allUsable ? ExitCodes.Ok : ExitCodes.LicenseError;
             });
             cmd.Subcommands.Add(status);
 
             var fileArg = new Argument<string>("file") { Description = "Path to the .lic file to verify." };
-            var productOpt = new Option<string>("--product", "-p") { Description = "Module product: fbmcp-w, fbme, or fbmp.", DefaultValueFactory = _ => LicenseVerifier.ProductName };
-            productOpt.AcceptOnlyFromAmong("fbmcp-w", "fbme", "fbmp");
+            var productOpt = new Option<string>("--product", "-p") { Description = "Module product: fbmcp-w, fbme, fbmp, or fbmdr.", DefaultValueFactory = _ => LicenseVerifier.ProductName };
+            productOpt.AcceptOnlyFromAmong("fbmcp-w", "fbme", "fbmp", "fbmdr");
             var verify = new Command("verify", "Verify a license file offline.");
             verify.Arguments.Add(fileArg);
             verify.Options.Add(productOpt);
@@ -1056,7 +1063,12 @@ public static class CliApp
                 LoadedConfig<InstanceConfig>? instance = LoadInstance(pr, []);
                 if (instance is null) return ExitCodes.InvalidConfig;
                 if (!InitNative(instance)) return ExitCodes.Failed;
-                LicenseView info = product == "fbme" ? LicenseView.Of(FbmeContext.VerifyLicense(token)) : LicenseView.Of(FbmpContext.VerifyLicense(token));
+                LicenseView info = product switch
+                {
+                    "fbme" => LicenseView.Of(FbmeContext.VerifyLicense(token)),
+                    "fbmdr" => LicenseView.Of(FbmdrContext.VerifyLicense(token)),
+                    _ => LicenseView.Of(FbmpContext.VerifyLicense(token)),
+                };
                 _out.WriteLine($"product:  {product}");
                 _out.WriteLine($"state:    {info.State}");
                 _out.WriteLine($"usable:   {info.Usable}");
@@ -1140,12 +1152,13 @@ public static class CliApp
         }
 
         private AgentLicensesDto CollectLicenses(
-            LoadedConfig<InstanceConfig> instance, string? fbmeLicPath, string? fbmpLicPath,
+            LoadedConfig<InstanceConfig> instance, string? fbmeLicPath, string? fbmpLicPath, string? fbmdrLicPath,
             LicenseVerificationResult? precomputedWorker = null, bool nativeLoaded = true)
         {
             LicenseVerificationResult worker = precomputedWorker ?? LicenseResolver.VerifyWorkerLicense(instance, _env);
             ModuleLicenseDto? fbmeDto = null;
             ModuleLicenseDto? fbmpDto = null;
+            ModuleLicenseDto? fbmdrDto = null;
             if (nativeLoaded)
             {
                 try
@@ -1167,6 +1180,18 @@ public static class CliApp
                 {
                     fbmpDto = new ModuleLicenseDto { Product = "fbmp", State = "Error", Usable = false };
                 }
+
+                try
+                {
+                    // fbmdr's license does not depend on a report config; the smallest valid config is enough.
+                    using var fbmdr = FbmdrContext.FromConfig("""{"input":{"fields":[{"name":"x"}]},"reporters":[{"type":"null"}]}""");
+                    FbmdrLicenseInfo info = fbmdrLicPath is null ? fbmdr.GetLicenseInfo() : fbmdr.SetLicense(fbmdrLicPath);
+                    fbmdrDto = ToDto("fbmdr", LicenseView.Of(info));
+                }
+                catch (FbmdrException)
+                {
+                    fbmdrDto = new ModuleLicenseDto { Product = "fbmdr", State = "Error", Usable = false };
+                }
             }
 
             return new AgentLicensesDto
@@ -1184,10 +1209,11 @@ public static class CliApp
                 },
                 Fbme = fbmeDto,
                 Fbmp = fbmpDto,
+                Fbmdr = fbmdrDto,
             };
         }
 
-        /// <summary>The license fields fbme and fbmp both report; each binding has its own license type.</summary>
+        /// <summary>The license fields fbme, fbmp and fbmdr all report; each binding has its own license type.</summary>
         private sealed record LicenseView(
             string State, bool Usable, bool InGrace, bool ExpiringSoon, int MaxMajor, long ExpiresAt, string Customer, string LicenseId)
         {
@@ -1195,6 +1221,9 @@ public static class CliApp
                 new(i.State.ToString(), i.Usable, i.InGrace, i.ExpiringSoon, i.MaxMajor, i.ExpiresAt, i.Customer, i.LicenseId);
 
             public static LicenseView Of(FbmpLicenseInfo i) =>
+                new(i.State.ToString(), i.Usable, i.InGrace, i.ExpiringSoon, i.MaxMajor, i.ExpiresAt, i.Customer, i.LicenseId);
+
+            public static LicenseView Of(FbmdrLicenseInfo i) =>
                 new(i.State.ToString(), i.Usable, i.InGrace, i.ExpiringSoon, i.MaxMajor, i.ExpiresAt, i.Customer, i.LicenseId);
         }
 

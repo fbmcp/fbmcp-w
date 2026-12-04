@@ -1,7 +1,7 @@
 # Copyright (c) 2026 Ioannis Brant-Ioannidis
 # SPDX-License-Identifier: MIT
 #
-# Windows x64 version of scripts/package.sh: artifacts\fbmcp-w-<version>-win-x64.zip and its .sha256.
+# Windows x64 version of scripts/package.sh: artifacts\fbmcp-w-<version>-windows-x64.zip and its .sha256.
 # Run scripts\build-native.ps1 first, in a Developer PowerShell for VS 2022 (NativeAOT needs the MSVC linker).
 #
 # NOT YET VERIFIED: fbme and fbmp have not compiled their Windows code yet (docs/features/deployment.md).
@@ -12,16 +12,18 @@ $rid = 'win-x64'
 if (-not (Test-Path (Join-Path $root "native\$rid\versions.json"))) { throw 'run scripts\build-native.ps1 first' }
 
 $version = ([xml](Get-Content (Join-Path $root 'Directory.Build.props'))).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
-$name = "fbmcp-w-$version-$rid"
+$name = "fbmcp-w-$version-windows-x64"
 $artifacts = Join-Path $root 'artifacts'
 $stage = Join-Path $artifacts "stage\$name"
 $publish = Join-Path $artifacts "publish\$rid"
 Remove-Item -Recurse -Force $stage, $publish -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force -Path $stage | Out-Null
 
-Write-Host '==> tests'
-& dotnet test (Join-Path $root 'fbmcp-w.slnx') -c Release | Out-Null
-if ($LASTEXITCODE -ne 0) { throw 'tests failed' }
+if ($env:FBMCP_SKIP_TESTS -ne '1') {
+    Write-Host '==> tests'
+    & dotnet test (Join-Path $root 'fbmcp-w.slnx') -c Release | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'tests failed' }
+}
 
 Write-Host '==> publish (NativeAOT)'
 & dotnet publish (Join-Path $root 'src\Fbmcp.Cli') -c Release -r $rid -p:FbmcpAot=true `

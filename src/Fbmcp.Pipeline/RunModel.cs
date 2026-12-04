@@ -43,6 +43,8 @@ public sealed record RunRequest
     public string? FbmeLicensePath { get; init; }
 
     public string? FbmpLicensePath { get; init; }
+
+    public string? FbmdrLicensePath { get; init; }
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter<RunStatus>))]

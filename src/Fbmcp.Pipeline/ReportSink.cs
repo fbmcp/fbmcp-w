@@ -36,9 +36,11 @@ internal sealed class ReportSink : IDisposable
     /// <param name="fbmdrConfig">The fbmdr config of the other destinations, or null when there are none.</param>
     /// <param name="segments">fbmcp-c's segment endpoint, or null when no row goes to fbmcp-c.</param>
     /// <param name="attributes">The attributes a row keeps (<c>report.attributes</c>).</param>
+    /// <param name="fbmdrLicensePath">fbmdr's license file, or null to let fbmdr find its own.</param>
     public ReportSink(
         string? fbmdrConfig, BridgeConfig bridge, RowContext? row = null, SummaryAggregator? summary = null,
-        SegmentTarget? segments = null, IReadOnlyList<string>? attributes = null, CategoryAggregator? categories = null)
+        SegmentTarget? segments = null, IReadOnlyList<string>? attributes = null, CategoryAggregator? categories = null,
+        string? fbmdrLicensePath = null)
     {
         _summary = summary;
         _categories = categories;
@@ -65,7 +67,7 @@ internal sealed class ReportSink : IDisposable
             return;
         }
         _pipe = new ChunkPipe();
-        _context = FbmdrContext.FromConfig(fbmdrConfig);
+        _context = FbmdrContexts.Create(fbmdrConfig, fbmdrLicensePath);
         _writer = new NdjsonRecordWriter(bridge, row);
         FbmdrContext context = _context;
         ChunkPipe pipe = _pipe;

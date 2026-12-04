@@ -56,6 +56,9 @@ public sealed record LicenseConfig
 
     [Description("Explicit path to fbmp's license file. Overrides license.dir and FBMP_LICENSE*.")]
     public string? FbmpPath { get; set; }
+
+    [Description("Explicit path to fbmdr's license file. Overrides license.dir and FBMDR_LICENSE*.")]
+    public string? FbmdrPath { get; set; }
 }
 
 public sealed record BackupConfig

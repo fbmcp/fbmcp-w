@@ -14,7 +14,7 @@
 scripts/build-native.sh && scripts/package.sh
 ```
 
-This writes `artifacts/fbmcp-w-<version>-<rid>.tar.gz` and its `.sha256`. The package holds:
+This writes `artifacts/fbmcp-w-<version>-<platform>.tar.gz` (`macos-arm64`, `linux-x64` or `linux-arm64`; `windows-x64.zip` from `package.ps1`) and its `.sha256`. The package holds:
 
 - `fbmcp`, a NativeAOT binary: no .NET is needed to run it;
 - `runtimes/<rid>/native/` with the three libraries;
@@ -31,7 +31,7 @@ On macOS the binary is not signed with a Developer ID or notarized. Remove the q
 3. Set `backup.dir` and `backup.mode`. For scheduled cycles set `cycle.inputDir` and `cycle.intervalSec`.
 4. Put the audit key in the environment, never in the file: `FBMCP_AUDIT_KEY`, 32 or more random characters (`openssl rand -hex 32`). Keep it safe; without it the trail cannot be verified.
 5. For fbmcp-c: set `remote.enabled`, `remote.baseUrl`, `remote.workflows`, `runtime.allowedInputRoots`, and the agent token in `FBMCP_API_TOKEN`.
-6. Put the license files in `license.dir` (default `./licenses`): `fbmcp-w.lic`, `fbme.lic`, `fbmp.lic`. Check them with `fbmcp license status`.
+6. Put the license files in `license.dir` (default `./licenses`): `fbmcp-w.lic`, `fbme.lic`, `fbmp.lic`, `fbmdr.lic`. Check them with `fbmcp license status`.
 7. Check it: `fbmcp validate -c /path/to/fbmcp.json`.
 
 Run fbmcp-w as a dedicated user that can read the input folders and write its own folder.

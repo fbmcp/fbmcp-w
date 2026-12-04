@@ -8,5 +8,6 @@ internal static class ProductionLicensePublicKeys
 {
     public static IReadOnlyDictionary<string, byte[]> Keys { get; } = new Dictionary<string, byte[]>(StringComparer.Ordinal)
     {
+        ["2026-01"] = Convert.FromHexString("b79a052d177ac7d0dfaf33207f3bccaaa1dd1f79caeab1443018b8e8b577e9fa"),
     };
 }
