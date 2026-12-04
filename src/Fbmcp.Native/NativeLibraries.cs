@@ -102,7 +102,11 @@ public static class NativeLibraries
     /// </summary>
     public static NativeVersions? ExpectedVersions()
     {
-        using Stream? s = typeof(NativeLibraries).Assembly.GetManifestResourceStream($"native-versions/{RuntimeIdentifier}/versions.json");
+        // MSBuild names the resource after the folder, with a backslash on Windows (win-x64\versions.json).
+        System.Reflection.Assembly assembly = typeof(NativeLibraries).Assembly;
+        string wanted = $"native-versions/{RuntimeIdentifier}/versions.json";
+        string? name = assembly.GetManifestResourceNames().FirstOrDefault(n => n.Replace('\\', '/') == wanted);
+        using Stream? s = name is null ? null : assembly.GetManifestResourceStream(name);
         if (s is null) return null;
         using var doc = System.Text.Json.JsonDocument.Parse(s);
         System.Text.Json.JsonElement root = doc.RootElement;

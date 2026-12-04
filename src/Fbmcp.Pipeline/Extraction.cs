@@ -12,10 +12,20 @@ using Fbmp;
 
 namespace Fbmcp.Pipeline;
 
+/// <summary>
+/// fbme reports archive paths with forward slashes on every platform. fbmcp-w keeps them as
+/// Path.GetFullPath gives them (backslashes on Windows), so the two compare equal.
+/// </summary>
+internal static class ArchivePath
+{
+    public static string Local(string fbmePath) =>
+        System.IO.Path.DirectorySeparatorChar == '\\' ? fbmePath.Replace('/', '\\') : fbmePath;
+}
+
 /// <summary>Identifies a file across fbme requests: its archive, its inner archive, its path.</summary>
 internal readonly record struct FileKey(string Archive, string InnerArchive, string Path)
 {
-    public static FileKey Of(FbmeFileRecord f) => new(f.SourceFile, f.InnerArchive, f.Path);
+    public static FileKey Of(FbmeFileRecord f) => new(ArchivePath.Local(f.SourceFile), f.InnerArchive, f.Path);
 
     public FileSource Source => new(Archive, InnerArchive, Path);
 }
@@ -271,7 +281,7 @@ internal sealed class Extraction
         {
             return FbmeCallbackAction.StopAll;
         }
-        var key = new FileKey(c.SourceFile, c.InnerArchive, c.Path);
+        var key = new FileKey(ArchivePath.Local(c.SourceFile), c.InnerArchive, c.Path);
         if (only is not null && !only.Contains(key))
         {
             return FbmeCallbackAction.SkipRestOfFile;
@@ -362,13 +372,13 @@ internal sealed class Extraction
         // fbmp reports a bad input (for example a CRC mismatch) in the input's status, while the
         // overall status can stay Ok, so both are checked.
         FbmpStatus status = overallStatus != FbmpStatus.Ok ? overallStatus : input?.Status ?? FbmpStatus.Ok;
-        FileSource source = FileKey.Of(f).Source with { Terminal = _terminalOf(f.SourceFile) };
+        FileSource source = FileKey.Of(f).Source with { Terminal = _terminalOf(ArchivePath.Local(f.SourceFile)) };
         bool written = status == FbmpStatus.Ok && (batches is not null
             ? _sink.Write(results, batches, source)
             : _sink.Write(results, source));
         _onFile(new FileResult
         {
-            Archive = f.SourceFile,
+            Archive = ArchivePath.Local(f.SourceFile),
             InnerArchive = f.InnerArchive,
             Path = f.Path,
             Size = f.UncompressedSize,
@@ -393,7 +403,7 @@ internal sealed class Extraction
 
     internal static FileResult Failed(FbmeFileRecord f, FileRoute route, string? error) => new()
     {
-        Archive = f.SourceFile,
+        Archive = ArchivePath.Local(f.SourceFile),
         InnerArchive = f.InnerArchive,
         Path = f.Path,
         Size = f.UncompressedSize,

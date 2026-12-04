@@ -127,7 +127,8 @@ public sealed class FbmeTests : IDisposable
         Assert.All(files, f =>
         {
             Assert.True(f.Ok, f.Status.ToString());
-            Assert.StartsWith(dir.Path, f.DiskPath, StringComparison.Ordinal);
+            // fbme reports paths with forward slashes on every platform.
+            Assert.StartsWith(dir.Path.Replace('\\', '/'), f.DiskPath.Replace('\\', '/'), StringComparison.Ordinal);
             Assert.Equal(ReadWithDotNet(archive, f.Path), File.ReadAllBytes(f.DiskPath));
         });
     }

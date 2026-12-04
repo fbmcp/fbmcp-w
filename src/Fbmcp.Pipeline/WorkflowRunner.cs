@@ -167,7 +167,7 @@ public static class WorkflowRunner
                     Sha256 = hashes[p],
                     Size = new FileInfo(p).Length,
                     Status = terminalOf[p] is null ? "TerminalNotFound"
-                        : archiveRecords.FirstOrDefault(a => a.SourceFile == p)?.Status.ToString() ?? "Ok",
+                        : archiveRecords.FirstOrDefault(a => ArchivePath.Local(a.SourceFile) == p)?.Status.ToString() ?? "Ok",
                     Files = files.Count(f => f.Archive == p),
                     Terminal = terminalOf[p],
                 }));

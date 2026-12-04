@@ -16,7 +16,8 @@ public class SchemaTests
         string expected = file == ConfigSchema.InstanceFileName ? ConfigSchema.Instance() : ConfigSchema.Workflow();
         string path = Path.Combine(TestFiles.RepoRoot, "docs", "schema", file);
 
-        Assert.True(File.Exists(path) && File.ReadAllText(path) == expected,
+        // Line endings aside: git may check the file out with CRLF on Windows.
+        Assert.True(File.Exists(path) && File.ReadAllText(path).ReplaceLineEndings("\n") == expected.ReplaceLineEndings("\n"),
             $"{path} is out of date. Regenerate it: dotnet run --project src/Fbmcp.Cli -- config schema {(file == ConfigSchema.InstanceFileName ? "instance" : "workflow")} > docs/schema/{file}");
     }
 

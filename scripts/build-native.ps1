@@ -30,8 +30,12 @@ $out = Join-Path $root "native\$rid"
 $work = Join-Path $root 'native\build'
 New-Item -ItemType Directory -Force -Path (Join-Path $out 'test-plugins') | Out-Null
 
-$vcpkg = if ($env:VCPKG_ROOT) { $env:VCPKG_ROOT } elseif ($env:VCPKG_INSTALLATION_ROOT) { $env:VCPKG_INSTALLATION_ROOT } else { $null }
 $triplet = 'x64-windows-static-md'
+# The first vcpkg that has the triplet installed. VCPKG_ROOT can name another vcpkg than the one the
+# packages went to: a Developer PowerShell (and CI's msvc-dev-cmd) sets it to Visual Studio's own copy.
+$roots = @($env:VCPKG_ROOT, $env:VCPKG_INSTALLATION_ROOT) | Where-Object { $_ }
+$vcpkg = $roots | Where-Object { Test-Path (Join-Path $_ "installed\$triplet") } | Select-Object -First 1
+if (-not $vcpkg) { $vcpkg = $roots | Select-Object -First 1 }
 $toolchain = @()
 if ($vcpkg) {
     $toolchain = @("-DCMAKE_TOOLCHAIN_FILE=$vcpkg\scripts\buildsystems\vcpkg.cmake", "-DVCPKG_TARGET_TRIPLET=$triplet")
