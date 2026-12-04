@@ -163,18 +163,25 @@ jobs:
         shell: pwsh
         run: scripts/build-native.ps1
 
+      # msvc-dev-cmd sets Platform=x64, and dotnet would then look for a "Release|x64" solution
+      # configuration, which does not exist. The .NET steps run without it.
       - name: Build
         working-directory: fbmcp-w
+        env:
+          Platform: ""
         run: dotnet build -c Release
 
       - name: Test
         working-directory: fbmcp-w
+        env:
+          Platform: ""
         run: dotnet test -c Release --no-build
 
       - name: Package
         working-directory: fbmcp-w
         shell: pwsh
         env:
+          Platform: ""
           FBMCP_SKIP_TESTS: "1"
         run: scripts/package.ps1
 
