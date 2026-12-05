@@ -93,6 +93,55 @@ public sealed class SegmentTests : IDisposable
     }
 
     [Fact]
+    public void Rule_step_lines_are_not_sent_as_segment_rows()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        var bodies = new List<byte[]>();
+        Task server = Task.Run(() => Serve(listener, bodies));
+
+        // The main filter keeps ERROR lines; the rule's step keeps WARN lines too, for the rule only.
+        string zip = _fx.Zip("rules.zip", ("logs/a.log", Fixture.LogLines(600), false));
+        RunResult r = _fx.Run(_fx.Workflow(
+            parse: $$"""{ "parser": "pattern", "settings": { "pattern": "{{Fixture.Pattern}}" }, "filter": { "attribute": "level", "equals": "ERROR" } }""",
+            reporters: $$"""[ { "type": "http", "url": "http://127.0.0.1:{{port}}/ingest/rows" } ]""",
+            extra: """
+                , "schemaVersion": 3,
+                "rules": { "entries": [ { "name": "warns", "kind": "duration", "rows": false,
+                  "steps": [ { "filter": { "attribute": "level", "equals": "WARN" } }, { "filter": { "contains": "never there" } } ] } ] }
+                """), [zip]);
+        listener.Stop();
+
+        Assert.Equal(RunStatus.Succeeded, r.Status);
+        Assert.Equal(200UL, r.Files.Single().RecordsMatched);
+        Assert.Equal(200UL, r.Report!.RowsOut);
+        Assert.Equal(80, r.Rules!.Rules.Single().Hits); // i % 5 == 0 and not i % 3 == 0.
+        long rows = 0;
+        lock (bodies)
+        {
+            foreach (byte[] body in bodies)
+            {
+                int at = 4;
+                at += 4 + (int)BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(at));
+                int count = (int)BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(at));
+                at += 4;
+                for (int s = 0; s < count; s++)
+                {
+                    at += 4 + (int)BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(at));
+                    int rawLen = (int)BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(at));
+                    int dataLen = (int)BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(at + 4));
+                    byte[] columns = new byte[rawLen];
+                    Zstd.Decompress(body.AsSpan(at + 8, dataLen), columns);
+                    at += 8 + dataLen;
+                    rows += columns[0] < 0x80 ? columns[0] : (columns[0] & 0x7F) | (columns[1] << 7);
+                }
+            }
+        }
+        Assert.Equal(200, rows);
+    }
+
+    [Fact]
     public void A_category_value_is_a_row_attribute_in_the_segment()
     {
         using var listener = new TcpListener(IPAddress.Loopback, 0);
@@ -137,6 +186,149 @@ public sealed class SegmentTests : IDisposable
         }
         Assert.True(sawName, "the category is a row attribute in the segment");
         Assert.True(sawValue, "the derived value is in the attribute's value set");
+    }
+
+    [Fact]
+    public void Rule_rows_are_sent_as_rule_segments_with_their_statistics()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        var bodies = new List<byte[]>();
+        Task server = Task.Run(() => Serve(listener, bodies));
+
+        static string Line(string time, string msg, string txn, string level = "INFO") =>
+            "{\"time\":\"2026-11-29T" + time + "Z\",\"level\":\"" + level + "\",\"msg\":\"" + msg + "\",\"txn\":\"" + txn + "\"}\n";
+        string log = Line("10:00:00", "PAY START", "7") + Line("10:00:01", "PAY START", "8")
+            + Line("10:00:03", "jam", "8", "ERROR") + Line("10:00:04", "PAY END", "8") + Line("10:00:05", "PAY END", "7");
+        string zip = _fx.Zip("pay.zip", ("logs/app.log", log, false));
+        RunResult r = _fx.Run(_fx.Workflow(
+            parse: """{ "parser": "jsonl", "filter": { "attribute": "level", "equals": "ERROR" } }""",
+            reporters: $$"""[ { "type": "http", "url": "http://127.0.0.1:{{port}}/ingest/rows" } ]""",
+            extra: """
+                , "schemaVersion": 3,
+                "rules": { "entries": [ { "name": "pay", "kind": "sequence", "by": [ "attrs.txn" ],
+                  "steps": [ { "name": "start", "filter": { "contains": "PAY START" } },
+                             { "name": "error", "filter": { "attribute": "level", "equals": "ERROR" }, "mode": "forbidden" },
+                             { "name": "end", "filter": { "contains": "PAY END" } } ] } ] }
+                """), [zip]);
+        listener.Stop();
+
+        Assert.True(r.Status == RunStatus.Succeeded, r.Error);
+        Assert.Equal(2UL, r.Rules!.Segments!.RowsWritten);
+        Assert.Equal(1UL, r.Report!.RowsOut); // The match rows are the ERROR line only.
+
+        var outcomes = new List<string>();
+        long durations = 0, durationSum = 0, rows = 0;
+        lock (bodies)
+        {
+            foreach (byte[] body in bodies)
+            {
+                int at = 4;
+                int headerLen = (int)BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(at));
+                JsonObject header = JsonNode.Parse(body.AsSpan(at + 4, headerLen))!.AsObject();
+                at += 4 + headerLen;
+                int count = (int)BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(at));
+                at += 4;
+                for (int s = 0; s < count; s++)
+                {
+                    int metaLen = (int)BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(at));
+                    byte[] meta = body.AsSpan(at + 4, metaLen).ToArray();
+                    at += 4 + metaLen;
+                    at += 8 + (int)BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(at + 4));
+                    if ((string?)header["rule"] != "pay") continue;
+                    var m = new MetaReader(meta);
+                    for (int k = 0; k < 4; k++) m.Str(); // terminal, archive, inner archive, file
+                    long n = m.Var();
+                    rows += n;
+                    Assert.Equal(n, m.Var()); // every rule row has a time
+                    m.Zig();
+                    m.Zig();
+                    long attrs = m.Var();
+                    var names = new List<string>();
+                    for (long a = 0; a < attrs; a++)
+                    {
+                        names.Add(m.Str());
+                        if (m.Byte() == 0) continue;
+                        long values = m.Var();
+                        for (long v = 0; v < values; v++)
+                        {
+                            if (m.Byte() == 1) m.Str();
+                        }
+                    }
+                    Assert.Equal(["outcome", "failed_step", "end_ts", "duration_ms", "start_ms", "start_file", "start_line", "start_raw",
+                                  "error_ms", "error_file", "error_line", "error_raw", "end_ms", "end_file", "end_line", "end_raw"], names);
+                    for (long minutes = m.Var(), i = 0; i < minutes; i++)
+                    {
+                        m.Zig();
+                        m.Var();
+                    }
+                    for (long numbers = m.Var(), i = 0; i < numbers; i++)
+                    {
+                        m.Var(); m.Zig(); m.Var(); m.Skip(24); m.Zig(); m.Var(); m.Skip(8); m.Zig(); m.Var(); m.Skip(8);
+                    }
+                    for (long stats = m.Var(), i = 0; i < stats; i++)
+                    {
+                        m.Zig();
+                        outcomes.Add(m.Str());
+                        m.Var();
+                        long durN = m.Var();
+                        durations += durN;
+                        durationSum += m.Zig();
+                        m.Zig();
+                        m.Zig();
+                        long inSketch = 0;
+                        for (long buckets = m.Var(), b = 0; b < buckets; b++)
+                        {
+                            m.Zig();
+                            inSketch += m.Var();
+                        }
+                        Assert.Equal(durN, inSketch);
+                    }
+                    Assert.True(m.AtEnd, "the rule section ends the metadata");
+                }
+            }
+        }
+        Assert.Equal(2, rows);
+        Assert.Equal(["completed", "failed"], outcomes.Order(StringComparer.Ordinal));
+        Assert.Equal((2L, 5000L + 3000L), (durations, durationSum));
+    }
+
+    /// <summary>Reads segment metadata: varints, zig-zag varints, strings (a varint length, then UTF-8).</summary>
+    private sealed class MetaReader(byte[] data)
+    {
+        private int _at;
+
+        public bool AtEnd => _at == data.Length;
+
+        public byte Byte() => data[_at++];
+
+        public long Var()
+        {
+            ulong v = 0;
+            for (int shift = 0; ; shift += 7)
+            {
+                byte b = data[_at++];
+                v |= (ulong)(b & 0x7F) << shift;
+                if (b < 0x80) return (long)v;
+            }
+        }
+
+        public long Zig()
+        {
+            ulong v = (ulong)Var();
+            return (long)(v >> 1) ^ -(long)(v & 1);
+        }
+
+        public string Str()
+        {
+            int n = (int)Var();
+            string s = Encoding.UTF8.GetString(data, _at, n);
+            _at += n;
+            return s;
+        }
+
+        public void Skip(int n) => _at += n;
     }
 
     /// <summary>A minimal HTTP/1.1 server: reads each request body, answers 204.</summary>

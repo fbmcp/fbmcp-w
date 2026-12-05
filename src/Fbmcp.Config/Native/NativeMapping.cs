@@ -164,6 +164,35 @@ public static class NativeMapping
     /// <summary>Builds the fbmp filter. Null means keep every record. The caller disposes the result.</summary>
     public static FbmpFilter? CompileFilter(FilterNode? node) => node is null ? null : Compile(node);
 
+    /// <summary>
+    /// Builds the fbmp tags of a workflow's rule steps, in config order: rule 0's steps, then rule 1's, ….
+    /// Tag k is mask bit k + 1 (bit 0 is parse.filter). Empty without rules. The caller disposes the result.
+    /// </summary>
+    public static RuleTags CompileRuleTags(RulesConfig? rules)
+    {
+        var tags = new RuleTags();
+        if (rules is null)
+        {
+            return tags;
+        }
+        try
+        {
+            for (int r = 0; r < rules.Entries.Count; r++)
+            {
+                for (int s = 0; s < rules.Entries[r].Steps.Count; s++)
+                {
+                    tags.Add(Compile(rules.Entries[r].Steps[s].Filter), r, s);
+                }
+            }
+        }
+        catch
+        {
+            tags.Dispose();
+            throw;
+        }
+        return tags;
+    }
+
     private static FbmpFilter Compile(FilterNode f)
     {
         IReadOnlyList<string> ops = f.Operators();
@@ -276,4 +305,32 @@ public static class NativeMapping
     }
 
     private static string? NullIfEmpty(string? s) => string.IsNullOrEmpty(s) ? null : s;
+}
+
+/// <summary>The compiled step filters of a workflow's rules, and which rule and step each one is.</summary>
+public sealed class RuleTags : IDisposable
+{
+    private readonly List<FbmpFilter> _filters = [];
+    private readonly List<(int Rule, int Step)> _owners = [];
+
+    /// <summary>The fbmp tags, for <see cref="FbmpSession"/>; null when there are none.</summary>
+    public IReadOnlyList<FbmpFilter>? Filters => _filters.Count == 0 ? null : _filters;
+
+    /// <summary>The rule and step of tag <c>k</c> (mask bit <c>k + 1</c>).</summary>
+    public IReadOnlyList<(int Rule, int Step)> Owners => _owners;
+
+    internal void Add(FbmpFilter filter, int rule, int step)
+    {
+        _filters.Add(filter);
+        _owners.Add((rule, step));
+    }
+
+    public void Dispose()
+    {
+        foreach (FbmpFilter f in _filters)
+        {
+            f.Dispose();
+        }
+        _filters.Clear();
+    }
 }

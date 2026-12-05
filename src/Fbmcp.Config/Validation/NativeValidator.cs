@@ -52,7 +52,7 @@ public static class NativeValidator
                     issues.Add(ConfigIssue.Error(src, $"parse.plugins[{i}]", ex.Message));
                 }
             }
-            ValidateParse(src, w.Parse, issues, fbmpLicensePath);
+            ValidateParse(src, w.Parse, w.Rules, issues, fbmpLicensePath);
         }
         finally
         {
@@ -142,7 +142,7 @@ public static class NativeValidator
         return issues;
     }
 
-    private static void ValidateParse(string src, ParseConfig p, List<ConfigIssue> issues, string? fbmpLicensePath)
+    private static void ValidateParse(string src, ParseConfig p, RulesConfig? rules, List<ConfigIssue> issues, string? fbmpLicensePath)
     {
         if (!FbmpSession.ParserExists(p.Parser))
         {
@@ -161,18 +161,64 @@ public static class NativeValidator
             return;
         }
 
+        if (rules is { } && rules.Entries.Sum(e => e.Steps.Count) > ConfigValidator.MaxRuleSteps)
+        {
+            filter?.Dispose();
+            return; // Reported by ValidateWorkflow.
+        }
+
+        RuleTags? tags = null;
+        FbmpContext? ctx = null;
         try
         {
-            using var ctx = new FbmpContext(NativeMapping.ToFbmpContextOptions(p.Context), fbmpLicensePath);
-            using var session = new FbmpSession(ctx, p.Parser, p.Settings, filter, NativeMapping.ToFbmpSessionOptions(p.Options));
+            tags = NativeMapping.CompileRuleTags(rules);
+            ctx = new FbmpContext(NativeMapping.ToFbmpContextOptions(p.Context), fbmpLicensePath);
+            try
+            {
+                using var session = new FbmpSession(ctx, p.Parser, p.Settings, filter, NativeMapping.ToFbmpSessionOptions(p.Options), tags.Filters);
+            }
+            catch (FbmpException) when (tags.Filters is not null && StepErrors(src, ctx, p, rules!, issues))
+            {
+                // A step filter fbmp rejects (a bad regex, say), reported at its step.
+            }
         }
-        catch (FbmpException ex)
+        catch (Exception ex) when (ex is FbmpException or ArgumentException)
         {
-            issues.Add(ConfigIssue.Error(src, "parse.settings", $"fbmp rejects the '{p.Parser}' parser settings: {ex.Message}"));
+            issues.Add(ConfigIssue.Error(src, ex is ArgumentException ? "rules" : "parse.settings",
+                ex is ArgumentException ? ex.Message : $"fbmp rejects the '{p.Parser}' parser settings: {ex.Message}"));
         }
         finally
         {
             filter?.Dispose();
+            tags?.Dispose();
+            ctx?.Dispose();
         }
+    }
+
+    /// <summary>
+    /// Tries each step filter alone as a session's filter and reports those fbmp rejects. False when none fails, so
+    /// the error was not a step's.
+    /// </summary>
+    private static bool StepErrors(string src, FbmpContext ctx, ParseConfig p, RulesConfig rules, List<ConfigIssue> issues)
+    {
+        bool found = false;
+        for (int r = 0; r < rules.Entries.Count; r++)
+        {
+            for (int s = 0; s < rules.Entries[r].Steps.Count; s++)
+            {
+                string path = $"rules.entries[{r}].steps[{s}].filter";
+                try
+                {
+                    using FbmpFilter step = NativeMapping.CompileFilter(rules.Entries[r].Steps[s].Filter)!;
+                    using var session = new FbmpSession(ctx, p.Parser, p.Settings, step, NativeMapping.ToFbmpSessionOptions(p.Options));
+                }
+                catch (Exception ex) when (ex is FbmpException or ArgumentException)
+                {
+                    issues.Add(ConfigIssue.Error(src, path, $"fbmp rejects the step filter: {ex.Message}"));
+                    found = true;
+                }
+            }
+        }
+        return found;
     }
 }

@@ -133,3 +133,42 @@ public enum TerminalFileEncoding
     [JsonStringEnumMemberName("utf16be")] Utf16Be,
     [JsonStringEnumMemberName("latin1")] Latin1,
 }
+
+/// <summary>
+/// What a business rule measures (docs/features/rules.md). Counting lines is not a rule: the main filter, the summary
+/// and the categories already count.
+/// </summary>
+[JsonConverter(typeof(JsonStringEnumConverter<RuleKind>))]
+public enum RuleKind
+{
+    [JsonStringEnumMemberName("duration")] Duration,
+    [JsonStringEnumMemberName("sequence")] Sequence,
+}
+
+/// <summary>What a rule does when step 1 comes again while an instance is open for the same key.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<RuleRestart>))]
+public enum RuleRestart
+{
+    /// <summary>The open instance ends as abandoned; a new one starts.</summary>
+    [JsonStringEnumMemberName("restart")] Restart,
+
+    /// <summary>Both stay open; the next step goes to the oldest open instance.</summary>
+    [JsonStringEnumMemberName("parallel")] Parallel,
+
+    /// <summary>The new start is ignored.</summary>
+    [JsonStringEnumMemberName("ignore")] Ignore,
+}
+
+/// <summary>How a rule step's line counts.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<RuleStepMode>))]
+public enum RuleStepMode
+{
+    /// <summary>The instance waits for this line.</summary>
+    [JsonStringEnumMemberName("required")] Required,
+
+    /// <summary>Missing when the next required step comes: the instance fails.</summary>
+    [JsonStringEnumMemberName("expected")] Expected,
+
+    /// <summary>Seen before the next required step: the instance fails.</summary>
+    [JsonStringEnumMemberName("forbidden")] Forbidden,
+}

@@ -6,6 +6,7 @@ using System.Text.Json.Nodes;
 using Fbmcp.Config.Json;
 using Fbmcp.Config.Model;
 using Fbmcp.Config.Native;
+using Fbmcp.Pipeline.Rules;
 using Fbme;
 using Fbmp;
 using Fbmdr;
@@ -40,6 +41,7 @@ public static class WorkflowRunner
         var terminals = new List<TerminalResult>();
         IReadOnlyList<SummaryRow> summary = [];
         IReadOnlyList<CategoryRow> categories = [];
+        RulesResult? rules = null;
         ReportResult? report = null;
         ReportResult? summaryReport = null;
         ReportResult? categoriesReport = null;
@@ -108,8 +110,10 @@ public static class WorkflowRunner
                 using var cancel = new FbmeCancelToken();
                 FbmpContext fbmp = SharedContexts.ForFbmp(NativeMapping.ToFbmpContextOptions(workflow.Parse.Context), request.FbmpLicensePath);
                 using FbmpFilter? filter = NativeMapping.CompileFilter(workflow.Parse.Filter);
+                // Rule steps are fbmp tags, tested next to the filter (docs/features/rules.md).
+                using RuleTags ruleTags = NativeMapping.CompileRuleTags(workflow.Rules);
                 using var session = new FbmpSession(fbmp, workflow.Parse.Parser, workflow.Parse.Settings, filter,
-                    NativeMapping.ToFbmpSessionOptions(workflow.Parse.Options));
+                    NativeMapping.ToFbmpSessionOptions(workflow.Parse.Options), ruleTags.Filters);
 
                 // Each archive's terminal first: an archive without one may be left out (terminal.onMissing).
                 var resolver = new TerminalResolver(workflow, fbme, cancel, request.AllowedInputRoots);
@@ -135,11 +139,16 @@ public static class WorkflowRunner
                 if (otherReporters is not null) CreateOutputFolders(otherReporters);
                 if (summaryConfig is not null) CreateOutputFolders(summaryConfig);
                 if (categoriesConfig is not null) CreateOutputFolders(categoriesConfig);
-                using OutputLocks locks = OutputLocks.Acquire([otherReporters, summaryConfig, categoriesConfig]);
+                string? ruleRowsConfig = ReportColumns.RuleRowsFbmdrConfig(workflow, request.Workflow.ResolvePath);
+                string? ruleSummaryConfig = ReportColumns.RuleSummaryFbmdrConfig(workflow, request.Workflow.ResolvePath);
+                if (ruleRowsConfig is not null) CreateOutputFolders(ruleRowsConfig);
+                if (ruleSummaryConfig is not null) CreateOutputFolders(ruleSummaryConfig);
+                using OutputLocks locks = OutputLocks.Acquire([otherReporters, summaryConfig, categoriesConfig, ruleRowsConfig, ruleSummaryConfig]);
                 var aggregator = new SummaryAggregator(workflow.Summary.GroupBy);
                 var categoryAggregator = new CategoryAggregator(workflow.Categories.Entries);
+                RuleCollector? ruleCollector = workflow.Rules is { Entries.Count: > 0 } ruleConfig ? new RuleCollector(ruleConfig) : null;
                 using var sink = new ReportSink(otherReporters, workflow.Bridge, row, aggregator, segmentTarget,
-                    ReportColumns.Attributes(workflow.Report), categoryAggregator, request.FbmdrLicensePath);
+                    ReportColumns.Attributes(workflow.Report), categoryAggregator, request.FbmdrLicensePath, ruleCollector);
                 using CancellationTokenRegistration onCancel = cancellationToken.Register(() =>
                 {
                     cancel.Cancel();
@@ -198,6 +207,24 @@ public static class WorkflowRunner
                 if (categoriesConfig is not null)
                 {
                     categoriesReport = ToReportResult(CategoryReport.Write(categoriesConfig, row, categories, request.FbmdrLicensePath));
+                }
+                if (ruleCollector is not null)
+                {
+                    // Rules see every step line only now: instances never span runs (docs/features/rules.md).
+                    RuleOutputs ruleOutputs = RuleOutputs.Evaluate(ruleCollector);
+                    rules = new RulesResult
+                    {
+                        Rules = ruleOutputs.Counters,
+                        Summary = ruleOutputs.Summary,
+                        RowsReport = ruleRowsConfig is null ? null
+                            : ToReportResult(RuleReport.WriteRows(ruleRowsConfig, row, ruleOutputs.Instances, request.FbmdrLicensePath)),
+                        SummaryReport = ruleSummaryConfig is null ? null
+                            : ToReportResult(RuleReport.WriteSummary(ruleSummaryConfig, row, ruleOutputs.Summary, request.FbmdrLicensePath)),
+                        // Rule rows go to fbmcp-c with the match rows, as rule segments (docs/features/rules.md).
+                        Segments = segmentTarget is null || ruleOutputs.Instances.Count == 0 ? null
+                            : ToReporterResult("fbmcp-c rule segments",
+                                Segments.RuleSegmentEncoder.Send(segmentTarget, row, ruleOutputs.Instances)),
+                    };
                 }
                 if (toRead.Count == 0)
                 {
@@ -270,6 +297,7 @@ public static class WorkflowRunner
             SummaryReport = summaryReport,
             Categories = categories,
             CategoriesReport = categoriesReport,
+            Rules = rules,
             Error = error ?? (status == RunStatus.Failed ? "every file failed" : null),
             Warnings = warnings,
         };
@@ -319,6 +347,15 @@ public static class WorkflowRunner
             Requests = r.Stats.Requests,
             Failures = r.Stats.Failures,
         }).ToList(),
+    };
+
+    private static ReporterResult ToReporterResult(string name, Fbmdr.ReporterStats s) => new()
+    {
+        Name = name,
+        RowsWritten = s.RowsWritten,
+        BytesWritten = s.BytesWritten,
+        Requests = s.Requests,
+        Failures = s.Failures,
     };
 
     private static void WriteRunRecord(RunRequest request, RunResult result, string runDir)

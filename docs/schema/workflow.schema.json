@@ -12,7 +12,7 @@
     },
     "schemaVersion": {
       "type": "integer",
-      "description": "The config format version. Must be 1 or 2 (2 adds categories)."
+      "description": "The config format version. Must be 1, 2 (adds categories) or 3 (adds rules)."
     },
     "id": {
       "type": "string",
@@ -801,6 +801,218 @@
       },
       "additionalProperties": false,
       "description": "Workflow-defined categories of findings: a value derived per row is counted per UTC day and reported apart from the rows."
+    },
+    "rules": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "entries": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "description": "Unique within the workflow: lower-case letters, digits, '_' and '-', at most 64, starting with a letter."
+              },
+              "kind": {
+                "enum": [
+                  "duration",
+                  "sequence"
+                ],
+                "description": "duration: the time from a start step to an end step. sequence: 2-32 steps in order."
+              },
+              "description": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Shown in the portal."
+              },
+              "by": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "The correlation key: which lines belong to the same instance. terminal, archive, file, or attrs.<key>. A line without an attrs key is not used (counted as unkeyed)."
+              },
+              "within": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The longest an instance may stay open, for example \"30s\" or \"5m\" (units ms, s, m, h). Past it, the instance ends as timeout. Null: no limit."
+              },
+              "onRestart": {
+                "enum": [
+                  "restart",
+                  "parallel",
+                  "ignore"
+                ],
+                "description": "When step 1 comes again while an instance is open for the same key. restart: the open one is abandoned. parallel: both stay open; the next step goes to the oldest. ignore: the new start is ignored."
+              },
+              "steps": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "Unique within the rule; same pattern as rule names. Default: step1, step2, …."
+                    },
+                    "filter": {
+                      "type": "object",
+                      "properties": {
+                        "all": {
+                          "type": [
+                            "boolean",
+                            "null"
+                          ],
+                          "description": "true: keep every record."
+                        },
+                        "none": {
+                          "type": [
+                            "boolean",
+                            "null"
+                          ],
+                          "description": "true: keep no record."
+                        },
+                        "timeRange": {
+                          "$ref": "#/properties/parse/properties/filter/properties/timeRange",
+                          "description": "Records with a time in [from, to). ISO 8601 strings or nanoseconds since 1970.",
+                          "additionalProperties": false
+                        },
+                        "contains": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "equals": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "prefix": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "exists": {
+                          "type": [
+                            "boolean",
+                            "null"
+                          ],
+                          "description": "true: the attribute exists. Needs attribute."
+                        },
+                        "regex": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "description": "A PCRE2 regular expression."
+                        },
+                        "and": {
+                          "$ref": "#/properties/parse/properties/filter/properties/and"
+                        },
+                        "or": {
+                          "$ref": "#/properties/parse/properties/filter/properties/and/items/properties/or"
+                        },
+                        "not": {
+                          "$ref": "#/properties/parse/properties/filter/properties/and/items/properties/not",
+                          "additionalProperties": false
+                        },
+                        "attribute": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "description": "For contains, equals, prefix, exists, regex: the attribute to test. Left out: the raw record."
+                        },
+                        "caseInsensitive": {
+                          "type": "boolean",
+                          "description": "For contains, equals, prefix, regex."
+                        }
+                      },
+                      "additionalProperties": false,
+                      "description": "The fbmp filter of the step's line, in the same format as parse.filter."
+                    },
+                    "mode": {
+                      "enum": [
+                        "required",
+                        "expected",
+                        "forbidden"
+                      ],
+                      "description": "required: the instance waits for this line. expected: missing when the next required step comes → failed. forbidden: seen before the next required step → failed."
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "description": "The steps, in order. The first and the last must be required."
+              },
+              "capture": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "step": {
+                      "type": "string",
+                      "description": "The step whose line the attribute is read from."
+                    },
+                    "attr": {
+                      "type": "string",
+                      "description": "The parsed attribute to copy."
+                    },
+                    "as": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "The column name. Default: <step>_<attr>."
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "description": "Attributes copied from a step's line into the rule row."
+              },
+              "rows": {
+                "type": [
+                  "boolean",
+                  "null"
+                ],
+                "description": "Whether each instance becomes a rule row. Null: true."
+              },
+              "keepStepText": {
+                "type": "boolean",
+                "description": "Whether the rule row keeps each step line's text (at most 512 characters each)."
+              },
+              "maxHits": {
+                "type": "integer",
+                "description": "The most step lines kept for this rule in one run. Past it, further lines are dropped and the result says truncated."
+              }
+            },
+            "additionalProperties": false
+          },
+          "description": "The rules. Each rule's steps are fbmp filters tested on every line next to parse.filter."
+        },
+        "rowReporters": {
+          "type": "array",
+          "description": "fbmdr reporters for the rule rows (one per instance), in fbmdr's own schema. Empty: no rule rows are reported."
+        },
+        "summaryReporters": {
+          "type": "array",
+          "description": "fbmdr reporters for the rule summaries, in fbmdr's own schema. Empty: the summaries are only in the run result."
+        }
+      },
+      "additionalProperties": false,
+      "description": "Business rules: counts, durations and sequences of step lines, found next to parse.filter. Requires schemaVersion 3."
     },
     "audit": {
       "type": "object",

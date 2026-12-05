@@ -145,6 +145,85 @@ public sealed record CategoryRow
     public long? LastTs { get; init; }
 }
 
+/// <summary>
+/// One rule's instances with one outcome, on one terminal and UTC day (docs/features/rules.md). Durations are whole
+/// milliseconds; they are set only for outcomes that have a duration (completed, failed).
+/// </summary>
+public sealed record RuleSummaryRow
+{
+    public string Rule { get; init; } = "";
+
+    /// <summary>completed, failed, timeout or abandoned.</summary>
+    public string Outcome { get; init; } = "";
+    public string Terminal { get; init; } = "";
+
+    /// <summary>The UTC day of the instances' first step, <c>yyyy-MM-dd</c>.</summary>
+    public string Day { get; init; } = "";
+    public long Count { get; init; }
+    public long DurCount { get; init; }
+    public long DurSumMs { get; init; }
+    public long? DurMinMs { get; init; }
+    public long? DurMaxMs { get; init; }
+
+    /// <summary>Percentiles read from <see cref="DurSketch"/>, within 1% and inside [min, max].</summary>
+    public long? DurP50Ms { get; init; }
+    public long? DurP95Ms { get; init; }
+    public long? DurP99Ms { get; init; }
+
+    /// <summary>The duration histogram, for merging percentiles across rows; null without durations.</summary>
+    public RuleSketch? DurSketch { get; init; }
+
+    /// <summary>The first and last instance start (epoch ns).</summary>
+    public long FirstTs { get; init; }
+    public long LastTs { get; init; }
+}
+
+/// <summary>A sparse duration histogram: bucket indexes ascending and their counts (docs/features/rules.md).</summary>
+public sealed record RuleSketch(IReadOnlyList<int> B, IReadOnlyList<long> N);
+
+/// <summary>One rule's counters for a run.</summary>
+public sealed record RuleCounters
+{
+    public string Name { get; init; } = "";
+
+    /// <summary>count, duration or sequence.</summary>
+    public string Kind { get; init; } = "";
+
+    /// <summary>Step lines buffered.</summary>
+    public long Hits { get; init; }
+
+    /// <summary>Instances that ended (the sum of the summary rows' counts).</summary>
+    public long Instances { get; init; }
+
+    /// <summary>Instances still open when the run ended, before their <c>within</c> passed. Never rows.</summary>
+    public long Dropped { get; init; }
+
+    /// <summary>Step lines without a time, not used.</summary>
+    public long Untimed { get; init; }
+
+    /// <summary>Step lines without an <c>attrs.</c> key of <c>by</c>, not used.</summary>
+    public long Unkeyed { get; init; }
+
+    /// <summary>Step lines past <c>maxHits</c>, not used.</summary>
+    public long Truncated { get; init; }
+}
+
+/// <summary>The rules' results of a run (docs/features/rules.md).</summary>
+public sealed record RulesResult
+{
+    public IReadOnlyList<RuleCounters> Rules { get; init; } = [];
+    public IReadOnlyList<RuleSummaryRow> Summary { get; init; } = [];
+
+    /// <summary>The rule row reporters' stats, when the workflow has some.</summary>
+    public ReportResult? RowsReport { get; init; }
+
+    /// <summary>The rule summary reporters' stats, when the workflow has some.</summary>
+    public ReportResult? SummaryReport { get; init; }
+
+    /// <summary>The rule rows sent to fbmcp-c as rule segments, when the report goes to fbmcp-c.</summary>
+    public ReporterResult? Segments { get; init; }
+}
+
 public sealed record FileResult
 {
     public string Archive { get; init; } = "";
@@ -238,6 +317,9 @@ public sealed record RunResult
 
     /// <summary>The category reporters' stats, when the workflow has category reporters.</summary>
     public ReportResult? CategoriesReport { get; init; }
+
+    /// <summary>The rules' summaries and counters; null when the workflow has no rules.</summary>
+    public RulesResult? Rules { get; init; }
 
     /// <summary>Why the run failed, if it did.</summary>
     public string? Error { get; init; }

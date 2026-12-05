@@ -124,7 +124,7 @@ public static partial class ConfigValidator
         }
 
         string fileId = Path.GetFileNameWithoutExtension(loaded.Source);
-        if (c.SchemaVersion is not (1 or 2)) v.Error("schemaVersion", "must be 1 or 2");
+        if (c.SchemaVersion is not (1 or 2 or 3)) v.Error("schemaVersion", "must be 1, 2 or 3");
         if (!WorkflowStore.IdPattern().IsMatch(c.Id))
             v.Error("id", "must be lower-case letters, digits, '-' and '_', at most 64, starting with a letter or digit");
         else if (c.Id != fileId)
@@ -137,6 +137,11 @@ public static partial class ConfigValidator
         ValidateTerminal(v, c.Terminal);
         ValidateSummary(v, c.Summary);
         ValidateCategories(v, c.Categories, ReportColumns.Attributes(c.Report));
+        if (c.Rules is { } rules)
+        {
+            if (c.SchemaVersion < 3) v.Error("rules", "needs schemaVersion 3");
+            ValidateRules(v, rules);
+        }
         return v.Issues;
     }
 
@@ -475,6 +480,139 @@ public static partial class ConfigValidator
                 v.Error($"categories.reporters[{i}]", "must be an object with a string \"type\"");
         }
     }
+
+    private static void ValidateRules(Collector v, RulesConfig rules)
+    {
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        // Columns of the shared rule-row report: what each name is, so two rules cannot give one
+        // column two meanings (a step time in one rule, a captured text in another).
+        var columns = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (ReportColumns.Column col in ReportColumns.Standard)
+        {
+            columns[col.Name] = "a standard column";
+        }
+        foreach (string col in ReportColumns.RuleRowValues)
+        {
+            columns[col] = "a rule row column";
+        }
+        int filters = 0;
+        for (int i = 0; i < rules.Entries.Count; i++)
+        {
+            RuleConfig r = rules.Entries[i];
+            string path = $"rules.entries[{i}]";
+            if (!RuleName().IsMatch(r.Name))
+                v.Error($"{path}.name", $"'{r.Name}' must be lower-case letters, digits, '_' and '-', at most 64, starting with a letter");
+            else if (!names.Add(r.Name))
+                v.Error($"{path}.name", $"rule '{r.Name}' appears twice");
+
+            ValidateRuleBy(v, path, r.By);
+            if (r.Within is not null && !RuleDuration.TryParse(r.Within, out _))
+                v.Error($"{path}.within", $"'{r.Within}' is not a positive duration such as 500ms, 30s, 5m or 2h");
+            if (r.MaxHits < 1) v.Error($"{path}.maxHits", "must be at least 1");
+
+            filters += r.Steps.Count;
+            ValidateRuleSteps(v, path, r);
+
+            var stepNames = new HashSet<string>(StringComparer.Ordinal);
+            for (int s = 0; s < r.Steps.Count; s++)
+            {
+                string step = r.StepName(s);
+                if (!stepNames.Add(step)) continue; // Reported by ValidateRuleSteps.
+                foreach (string suffix in ReportColumns.RuleStepSuffixes)
+                {
+                    string col = step + suffix;
+                    if (columns.TryGetValue(col, out string? what) && what != "a step column")
+                        v.Error($"{path}.steps[{s}].name", $"its column '{col}' clashes with {what}");
+                    columns[col] = "a step column";
+                }
+            }
+            var captured = new HashSet<string>(StringComparer.Ordinal);
+            for (int k = 0; k < r.Capture.Count; k++)
+            {
+                RuleCaptureConfig cap = r.Capture[k];
+                string cpath = $"{path}.capture[{k}]";
+                if (!stepNames.Contains(cap.Step))
+                    v.Error($"{cpath}.step", $"'{cap.Step}' is not a step of rule '{r.Name}'");
+                if (string.IsNullOrWhiteSpace(cap.Attr))
+                    v.Error($"{cpath}.attr", "must name a parsed attribute");
+                string col = r.CaptureName(k);
+                if (!AttributeName().IsMatch(col))
+                    v.Error($"{cpath}.as", $"'{col}' must be 1-128 letters, digits, '_', '.' or '-'");
+                else if (columns.TryGetValue(col, out string? what) && what != "a captured attribute")
+                    v.Error($"{cpath}.as", $"column '{col}' clashes with {what}");
+                else if (!captured.Add(col))
+                    v.Error($"{cpath}.as", $"column '{col}' is captured twice by rule '{r.Name}'");
+                else
+                    columns[col] = "a captured attribute";
+            }
+        }
+        if (filters > MaxRuleSteps)
+            v.Error("rules.entries", $"has {filters} steps in all; fbmp allows at most {MaxRuleSteps} step filters per workflow");
+        for (int i = 0; i < rules.RowReporters.Count; i++)
+        {
+            if (rules.RowReporters[i] is not JsonObject rep || rep["type"]?.GetValueKind() != JsonValueKind.String)
+                v.Error($"rules.rowReporters[{i}]", "must be an object with a string \"type\"");
+        }
+        for (int i = 0; i < rules.SummaryReporters.Count; i++)
+        {
+            if (rules.SummaryReporters[i] is not JsonObject rep || rep["type"]?.GetValueKind() != JsonValueKind.String)
+                v.Error($"rules.summaryReporters[{i}]", "must be an object with a string \"type\"");
+        }
+        if (rules.RowReporters.Count > 0 && rules.Entries.Count > 0 && !rules.Entries.Any(r => r.WritesRows))
+            v.Warning("rules.rowReporters", "no rule writes rows (rows is false for every rule)");
+    }
+
+    /// <summary>Step filters a workflow may have in all: one fbmp tag each (fbmp's kMaxTags).</summary>
+    public const int MaxRuleSteps = 63;
+
+    private static void ValidateRuleBy(Collector v, string path, IReadOnlyList<string> by)
+    {
+        if (by.Count == 0) v.Error($"{path}.by", "must list at least one key");
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        for (int i = 0; i < by.Count; i++)
+        {
+            string key = by[i];
+            bool attr = key.StartsWith("attrs.", StringComparison.Ordinal) && key.Length > "attrs.".Length;
+            if (!attr && key is not ("terminal" or "archive" or "file"))
+                v.Error($"{path}.by[{i}]", $"'{key}' is not a key (terminal, archive, file, attrs.<key>)");
+            else if (!seen.Add(key))
+                v.Error($"{path}.by[{i}]", $"'{key}' appears twice");
+        }
+    }
+
+    private static void ValidateRuleSteps(Collector v, string path, RuleConfig r)
+    {
+        int n = r.Steps.Count;
+        int required = r.Steps.Count(s => s.Mode == RuleStepMode.Required);
+        switch (r.Kind)
+        {
+            case RuleKind.Duration when required != 2:
+                v.Error($"{path}.steps", "a duration rule has exactly 2 required steps (a start and an end)");
+                break;
+            case RuleKind.Sequence when n is < 2 or > 32:
+                v.Error($"{path}.steps", "a sequence rule has 2-32 steps");
+                break;
+            case RuleKind.Sequence when required < 2:
+                v.Error($"{path}.steps", "a sequence rule has at least 2 required steps");
+                break;
+        }
+        if (n > 0 && (r.Steps[0].Mode != RuleStepMode.Required || r.Steps[^1].Mode != RuleStepMode.Required))
+            v.Error($"{path}.steps", "the first and the last step must be required");
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        for (int s = 0; s < n; s++)
+        {
+            RuleStepConfig step = r.Steps[s];
+            string spath = $"{path}.steps[{s}]";
+            if (step.Name is not null && !RuleName().IsMatch(step.Name))
+                v.Error($"{spath}.name", $"'{step.Name}' must be lower-case letters, digits, '_' and '-', at most 64, starting with a letter");
+            else if (!seen.Add(r.StepName(s)))
+                v.Error($"{spath}.name", $"step '{r.StepName(s)}' appears twice");
+            ValidateFilter(v, $"{spath}.filter", step.Filter);
+        }
+    }
+
+    [GeneratedRegex("^[a-z][a-z0-9_-]{0,63}$")]
+    private static partial Regex RuleName();
 
     private static void CheckRegex(Collector v, string path, string pattern)
     {

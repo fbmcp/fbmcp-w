@@ -51,6 +51,12 @@ public static class ReportColumns
     /// <summary>The summary's own value columns, after the group columns.</summary>
     public static IReadOnlyList<string> SummaryValues { get; } = ["matched", "first_ts", "last_ts"];
 
+    /// <summary>A rule row's own value columns, after the standard columns (docs/features/rules.md).</summary>
+    public static IReadOnlyList<string> RuleRowValues { get; } = ["rule", "outcome", "failed_step", "end_ts", "duration_ms"];
+
+    /// <summary>The columns each step of a rule adds to its rows: <c>&lt;step&gt;_ms</c>, …</summary>
+    public static IReadOnlyList<string> RuleStepSuffixes { get; } = ["_ms", "_file", "_line", "_raw"];
+
     /// <summary>The column name of a group key: <c>attrs.level</c> becomes <c>level</c>.</summary>
     public static string GroupColumn(string key) =>
         key.StartsWith("attrs.", StringComparison.Ordinal) ? key["attrs.".Length..] : key;
@@ -133,6 +139,109 @@ public static class ReportColumns
         {
             ["input"] = new JsonObject { ["fields"] = fields },
             ["reporters"] = workflow.Categories.Reporters.DeepClone(),
+        };
+        if (workflow.Report["runtime"] is JsonObject runtime)
+        {
+            report["runtime"] = runtime.DeepClone();
+        }
+        return NativeMapping.ToFbmdrConfig(report, resolvePath, standardColumns: false);
+    }
+
+    /// <summary>
+    /// The per-rule columns of the rule rows, over every rule that writes rows, in config order: each step's
+    /// <c>&lt;step&gt;_ms</c>, <c>_file</c>, <c>_line</c> (and <c>_raw</c> with keepStepText), then the captures.
+    /// Values are under <c>$.attrs</c>; a rule leaves the other rules' columns empty.
+    /// </summary>
+    public static IReadOnlyList<(string Name, string Type)> RuleRowColumns(RulesConfig rules)
+    {
+        ArgumentNullException.ThrowIfNull(rules);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var result = new List<(string, string)>();
+        foreach (RuleConfig r in rules.Entries.Where(r => r.WritesRows))
+        {
+            for (int s = 0; s < r.Steps.Count; s++)
+            {
+                string step = r.StepName(s);
+                Add(step + "_ms", "int64");
+                Add(step + "_file", "string");
+                Add(step + "_line", "int64");
+                if (r.KeepStepText) Add(step + "_raw", "string");
+            }
+            for (int c = 0; c < r.Capture.Count; c++)
+            {
+                Add(r.CaptureName(c), "string");
+            }
+        }
+        return result;
+
+        void Add(string name, string type)
+        {
+            if (seen.Add(name)) result.Add((name, type));
+        }
+    }
+
+    /// <summary>
+    /// The fbmdr config text of a workflow's rule rows, or null when it has no rule row reporters. A rule row is a
+    /// detail row of the instance's first step (<see cref="Standard"/>), then <see cref="RuleRowValues"/>, then
+    /// <see cref="RuleRowColumns"/>.
+    /// </summary>
+    public static string? RuleRowsFbmdrConfig(WorkflowConfig workflow, Func<string, string>? resolvePath = null)
+    {
+        ArgumentNullException.ThrowIfNull(workflow);
+        if (workflow.Rules is not { RowReporters.Count: > 0 } rules)
+        {
+            return null;
+        }
+        var fields = new JsonArray(Standard.Select(c => (JsonNode?)Field(c.Name, c.Path, c.Type)).ToArray());
+        fields.Add((JsonNode)Field("rule", "$.rule", "string"));
+        fields.Add((JsonNode)Field("outcome", "$.outcome", "string"));
+        fields.Add((JsonNode)Field("failed_step", "$.failed_step", "string"));
+        fields.Add((JsonNode)Field("end_ts", "$.end_ts", "int64"));
+        fields.Add((JsonNode)Field("duration_ms", "$.duration_ms", "int64"));
+        foreach (var (name, type) in RuleRowColumns(rules))
+        {
+            fields.Add((JsonNode)Field(name, $"$.attrs['{name}']", type));
+        }
+        return Wrap(workflow, fields, rules.RowReporters, resolvePath);
+    }
+
+    /// <summary>The rule summary's columns after the run's, in order.</summary>
+    public static IReadOnlyList<string> RuleSummaryValues { get; } =
+    [
+        "rule", "outcome", "terminal", "day", "count", "dur_count", "dur_sum_ms", "dur_min_ms", "dur_max_ms",
+        "dur_p50_ms", "dur_p95_ms", "dur_p99_ms", "dur_sketch", "first_ts", "last_ts",
+    ];
+
+    /// <summary>
+    /// The fbmdr config text of a workflow's rule summaries, or null when it has no rule summary reporters. The record
+    /// is <c>{"run":{…},"rule":…,"outcome":…,…,"dur_sketch":"{\"b\":[…],\"n\":[…]}","first_ts":ns,"last_ts":ns}</c>.
+    /// </summary>
+    public static string? RuleSummaryFbmdrConfig(WorkflowConfig workflow, Func<string, string>? resolvePath = null)
+    {
+        ArgumentNullException.ThrowIfNull(workflow);
+        if (workflow.Rules is not { SummaryReporters.Count: > 0 } rules)
+        {
+            return null;
+        }
+        var fields = new JsonArray(Run.Select(c => (JsonNode?)Field(c.Name, c.Path, c.Type)).ToArray());
+        foreach (string name in RuleSummaryValues)
+        {
+            fields.Add((JsonNode)(name switch
+            {
+                "first_ts" or "last_ts" => TimeField(name, "$." + name),
+                "rule" or "outcome" or "terminal" or "day" or "dur_sketch" => Field(name, "$." + name, "string"),
+                _ => Field(name, "$." + name, "int64"),
+            }));
+        }
+        return Wrap(workflow, fields, rules.SummaryReporters, resolvePath);
+    }
+
+    private static string Wrap(WorkflowConfig workflow, JsonArray fields, JsonArray reporters, Func<string, string>? resolvePath)
+    {
+        var report = new JsonObject
+        {
+            ["input"] = new JsonObject { ["fields"] = fields },
+            ["reporters"] = reporters.DeepClone(),
         };
         if (workflow.Report["runtime"] is JsonObject runtime)
         {

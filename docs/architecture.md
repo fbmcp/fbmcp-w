@@ -44,7 +44,8 @@ WorkflowRunner
      ├─ SegmentEncoder → SegmentSender   rows for fbmcp-c, binary over HTTP
      ├─ NdjsonRecordWriter → ChunkPipe → fbmdr   rows for every other reporter
      ├─ SummaryAggregator → SummaryReport → fbmdr   the summary rows
-     └─ CategoryAggregator → CategoryReport → fbmdr   the category rows
+     ├─ CategoryAggregator → CategoryReport → fbmdr   the category rows
+     └─ RuleCollector → RuleEngine → RuleReport → fbmdr   rule rows and rule summaries
 ```
 
 A run reports what happens through one interface, `IRunObserver` (`src/Fbmcp.Pipeline/RunEvents.cs:24`). Two observers exist:

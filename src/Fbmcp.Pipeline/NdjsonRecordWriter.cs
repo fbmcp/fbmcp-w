@@ -51,7 +51,7 @@ public sealed record RowContext
 /// <summary>
 /// Writes fbmp records as NDJSON lines for fbmdr (docs/features/bridge.md):
 /// <code>{"ts":…,"has_time":…,"date":…,"time":…,"line":…,"offset":…,"raw":…,"run":{…},"source":{…},"attrs":{…}}</code>
-/// <c>flags</c> is added when fbmp set any. <c>date</c> and <c>time</c> are the timestamp's
+/// <c>flags</c> is added when fbmp set any. Records kept only for a rule step (tag mask bit 0 clear) are skipped. <c>date</c> and <c>time</c> are the timestamp's
 /// wall-clock date and time (docs/features/bridge.md). Text that is not valid UTF-8 is written with
 /// replacement characters instead of failing the run.
 /// </summary>
@@ -177,6 +177,7 @@ internal sealed class NdjsonRecordWriter : IDisposable
             }
         }
 
+        int[] chunkKept = new int[workers];
         for (int waveStart = 0; waveStart < chunks.Count; waveStart += workers)
         {
             int numChunks = Math.Min(workers, chunks.Count - waveStart);
@@ -199,13 +200,21 @@ internal sealed class NdjsonRecordWriter : IDisposable
 
                     Utf8JsonWriter w = state.RecordWriter;
                     w.Reset(buf);
+                    bool tagged = batch.HasTags;
+                    int kept = 0;
                     for (int i = start; i < end; i++)
                     {
+                        if (tagged && (batch.TagMask(i) & 1) == 0)
+                        {
+                            continue; // A rule step line only: not a row.
+                        }
                         WriteRecord(w, in batch, i, source, state, localSummary, localCategories);
                         w.Flush();
                         buf.Write("\n"u8);
                         w.Reset(buf);
+                        kept++;
                     }
+                    chunkKept[c] = kept;
                     return state;
                 },
                 state => _workerPool.Add(state));
@@ -234,8 +243,7 @@ internal sealed class NdjsonRecordWriter : IDisposable
                 {
                     categories!.Merge(chunkCategories[c]);
                 }
-                (_, int start, int end) = chunks[waveStart + c];
-                written += end - start;
+                written += chunkKept[c];
                 if (buf.Capacity > (8 << 20))
                 {
                     waveBuffers[c] = new ArrayBufferWriter<byte>(chunkSize * 512);
@@ -262,8 +270,13 @@ internal sealed class NdjsonRecordWriter : IDisposable
             {
                 FbmpBatchView batch = batches[b];
                 int count = batch.Count;
+                bool tagged = batch.HasTags;
                 for (int i = 0; i < count; i++)
                 {
+                    if (tagged && (batch.TagMask(i) & 1) == 0)
+                    {
+                        continue; // A rule step line only: not a row.
+                    }
                     WriteRecord(w, in batch, i, source, state, localSummary, localCategories);
                     w.Flush();
                     output.Write("\n"u8);

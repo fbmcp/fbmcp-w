@@ -56,22 +56,27 @@ internal sealed class SegmentSender : IDisposable
 
     private readonly SegmentTarget _target;
     private readonly RowContext _run;
+    private readonly string _rule;
+    private readonly System.Runtime.CompilerServices.StrongBox<long> _request;
     private readonly object _gate = new();
     private readonly List<Task<byte[]>> _pending = [];
     private readonly SemaphoreSlim _queued = new(4, 4);
     private readonly List<Task> _inFlight = [];
     private readonly CancellationTokenSource _cancel = new();
     private readonly Timer _timer;
-    private long _request;
     private long _firstPendingAt;
     private Exception? _failure;
     private long _rows, _requests, _bytes, _failures, _segments;
     private readonly Stopwatch _clock = Stopwatch.StartNew();
 
-    public SegmentSender(SegmentTarget target, RowContext run)
+    /// <param name="rule">For rule segments, the rule whose rows they hold; '' for match rows.</param>
+    /// <param name="requests">The request counter, shared by the senders of a run's rule segments.</param>
+    public SegmentSender(SegmentTarget target, RowContext run, string rule = "", System.Runtime.CompilerServices.StrongBox<long>? requests = null)
     {
         _target = target;
         _run = run;
+        _rule = rule;
+        _request = requests ?? new();
         _timer = new Timer(_ => FlushIfOld(), null, FlushAfter, FlushAfter);
     }
 
@@ -195,7 +200,7 @@ internal sealed class SegmentSender : IDisposable
             return;
         }
         // Numbered only once it will be sent: a number is never reused, or fbmcp-c would drop it as a repeat.
-        long request = Interlocked.Increment(ref _request);
+        long request = Interlocked.Increment(ref _request.Value);
         Task t = Task.Run(async () =>
         {
             try
@@ -248,6 +253,7 @@ internal sealed class SegmentSender : IDisposable
             if (_run.Revision is { } r) j.WriteNumber("revision"u8, r);
             else j.WriteNull("revision"u8);
             j.WriteString("config_hash"u8, _run.ConfigHash);
+            if (_rule.Length > 0) j.WriteString("rule"u8, _rule);
             j.WriteEndObject();
         }
         return buffer.WrittenSpan.ToArray();

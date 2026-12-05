@@ -126,6 +126,7 @@ After the last file, `ReportSink.Complete` waits for fbmdr and returns its stati
 | Archive paths | Report rows in every configured reporter, or segments to fbmcp-c |
 | | Summary rows, if `summary.reporters` is set |
 | | Category rows, if `categories.entries` is set ([categories.md](features/categories.md)) |
+| | Rule rows and rule summaries, if `rules.entries` is set ([rules.md](features/rules.md)) |
 | | Audit entries in `audit/<yyyy-MM-dd>.ndjson` and `audit/runs/<runId>.files.ndjson` |
 | | A history revision in `workflows/history/<id>/` |
 

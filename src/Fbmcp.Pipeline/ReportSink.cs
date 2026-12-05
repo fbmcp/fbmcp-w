@@ -4,6 +4,7 @@
 using System.Diagnostics;
 using Fbmcp.Config.Model;
 using Fbmp;
+using Fbmcp.Pipeline.Rules;
 using Fbmcp.Pipeline.Segments;
 using Fbmdr;
 
@@ -28,6 +29,7 @@ internal sealed class ReportSink : IDisposable
     private readonly CategoryAggregator? _categories;
     private readonly CategoryRows? _categoryRows;
     private readonly string?[]? _categoryValues;
+    private readonly RuleCollector? _rules;
     private readonly object _gate = new();
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private long _bytesIn;
@@ -37,12 +39,15 @@ internal sealed class ReportSink : IDisposable
     /// <param name="segments">fbmcp-c's segment endpoint, or null when no row goes to fbmcp-c.</param>
     /// <param name="attributes">The attributes a row keeps (<c>report.attributes</c>).</param>
     /// <param name="fbmdrLicensePath">fbmdr's license file, or null to let fbmdr find its own.</param>
+    /// <param name="rules">Buffers the rule step lines, when the workflow has rules. Records kept only for a rule step
+    /// (tag mask bit 0 clear) go only there: they are not rows and are not counted (docs/features/rules.md).</param>
     public ReportSink(
         string? fbmdrConfig, BridgeConfig bridge, RowContext? row = null, SummaryAggregator? summary = null,
         SegmentTarget? segments = null, IReadOnlyList<string>? attributes = null, CategoryAggregator? categories = null,
-        string? fbmdrLicensePath = null)
+        string? fbmdrLicensePath = null, RuleCollector? rules = null)
     {
         _summary = summary;
+        _rules = rules;
         _categories = categories;
         if (categories is { Count: > 0 })
         {
@@ -113,14 +118,20 @@ internal sealed class ReportSink : IDisposable
                 return false;
             }
             bool ok = true;
+            _rules?.Add(batches, source);
             if (_encoder is not null)
             {
                 for (int b = 0; b < batches.Count; b++)
                 {
                     FbmpBatchView batch = batches[b];
                     int n = batch.Count;
+                    bool tagged = batch.HasTags;
                     for (int i = 0; i < n; i++)
                     {
+                        if (tagged && (batch.TagMask(i) & 1) == 0)
+                        {
+                            continue; // A rule step line only.
+                        }
                         if (_categoryRows is not null)
                         {
                             _categoryRows.Add(_categories!, _categoryValues!, in batch, i, source);

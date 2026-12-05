@@ -18,7 +18,7 @@ public sealed record WorkflowConfig
     [Description("Optional link to the JSON Schema, for editors. Ignored by fbmcp-w.")]
     public string? Schema { get; set; }
 
-    [Description("The config format version. Must be 1 or 2 (2 adds categories).")]
+    [Description("The config format version. Must be 1, 2 (adds categories) or 3 (adds rules).")]
     public int SchemaVersion { get; set; } = 1;
 
     [Description("The workflow id. Must match the file name.")]
@@ -49,6 +49,9 @@ public sealed record WorkflowConfig
 
     [Description("Workflow-defined categories of findings: a value derived per row is counted per UTC day and reported apart from the rows.")]
     public CategoriesConfig Categories { get; set; } = new();
+
+    [Description("Business rules: counts, durations and sequences of step lines, found next to parse.filter. Requires schemaVersion 3.")]
+    public RulesConfig? Rules { get; set; }
 
     public WorkflowAuditConfig Audit { get; set; } = new();
 }
