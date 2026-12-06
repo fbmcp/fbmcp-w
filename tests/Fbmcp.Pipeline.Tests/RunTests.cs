@@ -351,13 +351,20 @@ public sealed class RunTests : IDisposable
         var observer = new CollectingObserver();
         RunResult r = _fx.Run(_fx.Workflow(), [TwoLogZip()], observer: observer);
 
-        var types = observer.Events.Select(e => e.Type).ToList();
+        Assert.Contains(observer.Events, e => e.Type == ResourceSampler.EventType && e.Data["ramBytes"] is not null);
+        Assert.NotNull(r.Stats);
+        Assert.Equal(2, r.Stats.Files);
+        Assert.Equal(r.Report!.RowsOut, r.Stats.Rows);
+        Assert.Equal(r.Archives.Sum(a => a.Size), r.Stats.Bytes);
+        Assert.NotNull(r.Stats.RamPeakBytes);
+
+        var types = observer.Events.Where(e => e.Type != ResourceSampler.EventType).Select(e => e.Type).ToList();
         Assert.Equal(RunEventTypes.RunStarted, types[0]);
         Assert.Equal(RunEventTypes.ArchiveChecked, types[1]);
         Assert.Equal(RunEventTypes.RunFinished, types[^1]);
         Assert.Equal(2, types.Count(t => t == RunEventTypes.FileFinished));
         Assert.All(observer.Events, e => Assert.Equal(r.RunId, e.RunId));
-        Assert.Equal(r.Archives[0].Sha256, observer.Events[1].Data["sha256"]!.ToString());
+        Assert.Equal(r.Archives[0].Sha256, observer.Events.First(e => e.Type == RunEventTypes.ArchiveChecked).Data["sha256"]!.ToString());
     }
 
     /// <summary>Counts the lines of every file in an archive, as fbme decodes them.</summary>

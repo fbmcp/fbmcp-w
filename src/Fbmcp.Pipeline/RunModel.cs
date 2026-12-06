@@ -303,6 +303,9 @@ public sealed record RunResult
     public IReadOnlyList<FileResult> Files { get; init; } = [];
     public ReportResult? Report { get; init; }
 
+    /// <summary>What the run cost: files, records, size, rows, time, rows per second, CPU and memory (docs/features/run-stats.md).</summary>
+    public RunStats? Stats { get; init; }
+
     /// <summary>Each archive's terminal and where it came from.</summary>
     public IReadOnlyList<TerminalResult> Terminals { get; init; } = [];
 

@@ -76,3 +76,81 @@ public class UnitTests
         Assert.False(await writer.WaitAsync(TimeSpan.FromSeconds(5)));
     }
 }
+
+public sealed class RunStatsAndBackupStoreTests : IDisposable
+{
+    private readonly string _dir = Path.Combine(Path.GetTempPath(), "fbmcp-store-" + Guid.NewGuid().ToString("N"));
+
+    public RunStatsAndBackupStoreTests() => Directory.CreateDirectory(_dir);
+
+    public void Dispose() => Directory.Delete(_dir, recursive: true);
+
+    private void Put(string relative, int bytes)
+    {
+        string path = Path.Combine(_dir, relative);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllBytes(path, new byte[bytes]);
+    }
+
+    [Fact]
+    public void Measure_counts_the_files_and_their_size_but_not_unfinished_copies()
+    {
+        Put("2026-12-01/c1/a.cab", 100);
+        Put("failed/2026-12-01/c1/b.cab", 50);
+        Put("2026-12-02/c2/c.cab.partial", 999);
+        BackupUsage u = BackupStore.Measure(_dir);
+        Assert.Equal(2, u.Archives);
+        Assert.Equal(150, u.Bytes);
+        Assert.Equal(new BackupUsage(0, 0), BackupStore.Measure(Path.Combine(_dir, "none")));
+    }
+
+    [Fact]
+    public void Prune_removes_only_day_folders_older_than_the_retention()
+    {
+        Put("2026-11-01/c/old.cab", 1);
+        Put("2026-12-05/c/new.cab", 1);
+        Put("failed/2026-11-02/c/old.cab", 1);
+        Put("notes/2020-01-01.txt", 1);
+        Put("2020-01-01-backup/c/x.cab", 1);
+        var now = new DateTimeOffset(2026, 12, 7, 12, 0, 0, TimeSpan.Zero);
+
+        Assert.Empty(BackupStore.Prune(_dir, null, now));
+        Assert.Empty(BackupStore.Prune(_dir, 0, now));
+        Assert.Equal(2, BackupStore.Prune(_dir, 30, now).Count);
+
+        Assert.False(Directory.Exists(Path.Combine(_dir, "2026-11-01")));
+        Assert.False(Directory.Exists(Path.Combine(_dir, "failed", "2026-11-02")));
+        Assert.True(Directory.Exists(Path.Combine(_dir, "2026-12-05")));
+        Assert.True(File.Exists(Path.Combine(_dir, "notes", "2020-01-01.txt")));
+        Assert.True(Directory.Exists(Path.Combine(_dir, "2020-01-01-backup")));
+    }
+
+    [Fact]
+    public void The_sampler_reports_cpu_and_memory_and_their_average_and_peak()
+    {
+        var events = new List<System.Text.Json.Nodes.JsonObject>();
+        DateTimeOffset t = new(2026, 12, 7, 0, 0, 0, TimeSpan.Zero);
+        TimeSpan cpu = TimeSpan.Zero;
+        long ram = 100;
+        using var sampler = new ResourceSampler(events.Add, TimeSpan.Zero, () => (cpu, ram), () => t);
+        int cores = Environment.ProcessorCount;
+
+        t = t.AddSeconds(2);
+        cpu += TimeSpan.FromSeconds(1) * cores / 2; // half of all cores busy
+        ram = 300;
+        sampler.Sample();
+        t = t.AddSeconds(2);
+        cpu += TimeSpan.FromSeconds(2) * cores; // all cores
+        ram = 200;
+        sampler.Sample();
+
+        Assert.Equal(3, events.Count);
+        Assert.Null(events[0]["cpuPct"]);
+        Assert.Equal(25.0, events[1]["cpuPct"]!.GetValue<double>());
+        Assert.Equal(100.0, events[2]["cpuPct"]!.GetValue<double>());
+        (double? avg, double? peak, long? ramPeak) = sampler.Summary();
+        Assert.Equal(62.5, avg);
+        Assert.Equal(100.0, peak);
+        Assert.Equal(300, ramPeak);
+    }
+}

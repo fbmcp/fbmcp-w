@@ -29,6 +29,8 @@ public sealed class AuditObserver : IRunObserver, IDisposable
     public void OnEvent(RunEvent e)
     {
         ArgumentNullException.ThrowIfNull(e);
+        // CPU and memory readings are telemetry for the portal, every few seconds: not facts to keep in a signed trail.
+        if (e.Type == ResourceSampler.EventType) return;
         lock (_gate)
         {
             if (e.Type == RunEventTypes.FileFinished)

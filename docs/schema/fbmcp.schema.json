@@ -164,6 +164,13 @@
             "move"
           ],
           "description": "copy keeps the archives where they are; move deletes them after the copy is checked."
+        },
+        "retentionDays": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Delete the backup's day folders (<dir>/<yyyy-MM-dd>, <dir>/failed/<yyyy-MM-dd>) older than this many UTC days, after each cycle. Null: keep everything. The agent reports it to fbmcp-c."
         }
       },
       "additionalProperties": false,

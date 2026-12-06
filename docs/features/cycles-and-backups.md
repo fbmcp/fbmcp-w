@@ -27,6 +27,18 @@ An archive in `cycle.inputDir` is ready when its name matches `cycle.patterns` (
 
 In copy mode the archives stay in the input folder. `<workDir>/cycles/processed.tsv` remembers each backed-up archive (path, size, time, hash) so the next scan skips it.
 
+## Retention and storage
+
+`backup.retentionDays` (optional, 1 to 36500) deletes old backups: after each cycle's backups are made, the day folders
+`<backup>/<yyyy-MM-dd>` and `<backup>/failed/<yyyy-MM-dd>` that are more than that many UTC days old are removed with
+everything in them (a `backup.pruned` event lists them). Only folders named like a date are touched, never today's, never
+anything else in the backup folder. Left out, nothing is ever deleted. Pruning runs only at the end of a cycle that was not
+cancelled.
+
+`fbmcp serve` tells fbmcp-c what the backup folder holds (files and bytes, not counting unfinished `.partial` copies)
+and the retention, every 10 minutes, as `native.storage` in the agent registration ([remote-agent.md](remote-agent.md)).
+The portal's Coverage page shows it. A run of `fbmcp cycle` also prunes, but only a running agent reports.
+
 ## Status
 
 | Status | When |

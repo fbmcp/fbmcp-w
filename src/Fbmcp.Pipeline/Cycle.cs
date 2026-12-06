@@ -21,6 +21,7 @@ public static class CycleEventTypes
     public const string CycleStarted = "cycle.started";
     public const string ArchiveBackedUp = "archive.backed_up";
     public const string ArchiveBackupFailed = "archive.backup.failed";
+    public const string BackupPruned = "backup.pruned";
     public const string CycleFinished = "cycle.finished";
 }
 
@@ -36,6 +37,9 @@ public sealed record CycleRequest
     public required string BackupDir { get; init; }
 
     public BackupMode BackupMode { get; init; } = BackupMode.Copy;
+
+    /// <summary>Day folders of the backup older than this many UTC days are deleted after the backups are made. Null: keep everything.</summary>
+    public int? BackupRetentionDays { get; init; }
 
     /// <summary>Every workflow of the cycle, validated; they run one after another.</summary>
     public required IReadOnlyList<CycleWorkflow> Workflows { get; init; }
@@ -177,6 +181,15 @@ public static class CycleRunner
                 backups.Add(b);
                 Emit(request, cycleId, b.Destination is null ? CycleEventTypes.ArchiveBackupFailed : CycleEventTypes.ArchiveBackedUp,
                     (JsonObject)JsonSerializer.SerializeToNode(b, CycleJsonContext.Default.BackupResult)!);
+            }
+            IReadOnlyList<string> pruned = BackupStore.Prune(request.BackupDir, request.BackupRetentionDays, day);
+            if (pruned.Count > 0)
+            {
+                Emit(request, cycleId, CycleEventTypes.BackupPruned, new JsonObject
+                {
+                    ["retentionDays"] = request.BackupRetentionDays,
+                    ["folders"] = new JsonArray([.. pruned.Select(f => (JsonNode?)Path.GetFileName(f))]),
+                });
             }
         }
 
@@ -428,6 +441,7 @@ public static class CycleService
             InstanceId = r.InstanceId!,
             BackupDir = instance.ResolvePath(r.Backup.Dir),
             BackupMode = r.Backup.Mode,
+            BackupRetentionDays = r.Backup.RetentionDays,
             Workflows = plan.Workflows,
             Archives = archives,
             WorkDir = instance.ResolvePath(r.Runtime.WorkDir),

@@ -41,7 +41,7 @@ The folder is created readable only by its owner (0700 on macOS and Linux, `Priv
 |---|---|
 | Commands | `command.started`, `command.finished`, `audit.unsigned` |
 | Config | `config.validated`, `workflow.revision.recorded`, `config.pushed`, `config.pulled`, `config.conflict`, `config.pull.rejected`, `config.sync.failed` |
-| Runs | `run.started`, `archive.checked`, `terminal.resolved`, `stage.started`, `stage.finished`, `run.files`, `run.finished` (and one line per file in the run file) |
+| Runs | `run.started`, `archive.checked`, `terminal.resolved`, `stage.started`, `stage.finished`, `run.files`, `run.finished` (and one line per file in the run file). `run.resources` is sent to fbmcp-c but not recorded here ([run-stats.md](run-stats.md)) |
 | Cycles | `cycle.started`, `archive.backed_up`, `archive.backup.failed`, `cycle.finished` |
 | Agent | `agent.started`, `agent.stopped`, `agent.duplicate`, `work.claimed`, `work.skipped`, `work.duplicate`, `work.lease.lost`, `work.cancel.requested`, `work.finished` |
 | API | `remote.unreachable`, `remote.reachable`, `remote.auth.failed` |

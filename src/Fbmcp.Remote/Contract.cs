@@ -34,6 +34,22 @@ public sealed record NativeVersionsDto
     public string? Fbmp { get; set; }
     public string? Fbmdr { get; set; }
     public string? FbmdrFeatures { get; set; }
+
+    /// <summary>What the agent keeps (docs/features/remote-agent.md): the portal's Coverage page shows it.</summary>
+    public AgentStorageDto? Storage { get; set; }
+}
+
+/// <summary>The agent's archive store, which is its backup folder.</summary>
+public sealed record AgentStorageDto
+{
+    /// <summary>Days a backup is kept (<c>backup.retentionDays</c>); null when backups are kept for ever.</summary>
+    public int? RetentionDays { get; set; }
+
+    /// <summary>Bytes in the backup folder.</summary>
+    public long StorageBytes { get; set; }
+
+    /// <summary>Archives in the backup folder.</summary>
+    public int Archives { get; set; }
 }
 
 public sealed record ModuleLicenseDto

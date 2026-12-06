@@ -33,6 +33,9 @@ public sealed record AgentOptions
 
     public TimeSpan AuditShipInterval { get; init; } = TimeSpan.FromMinutes(1);
 
+    /// <summary>How often the agent tells the API how much its backup folder holds.</summary>
+    public TimeSpan StorageReportInterval { get; init; } = TimeSpan.FromMinutes(10);
+
     public TimeSpan EventFlushInterval { get; init; } = TimeSpan.FromSeconds(1);
 
     /// <summary>How long a finished run may take to deliver its events and result.</summary>
@@ -169,6 +172,7 @@ public sealed class AgentService : IDisposable
             [
                 PeriodicAsync(SyncAllAsync, _ctx.Options.SyncInterval ?? TimeSpan.FromSeconds(_instance.Remote.Sync.IntervalSec), token),
                 PeriodicAsync(ShipAuditAsync, _ctx.Options.AuditShipInterval, token),
+                PeriodicAsync(ReportStorageAsync, _ctx.Options.StorageReportInterval, token),
                 CyclesAsync(token),
             ];
 
@@ -584,19 +588,52 @@ public sealed class AgentService : IDisposable
         }
     }
 
-    private async Task RegisterAsync(CancellationToken ct)
+    /// <summary>What the backup folder holds, for the registration. A folder that cannot be read reports nothing.</summary>
+    private async Task<AgentStorageDto?> StorageAsync(CancellationToken ct)
     {
-        var registration = new AgentRegistration
+        try
+        {
+            string dir = _ctx.Instance.ResolvePath(_instance.Backup.Dir);
+            BackupUsage usage = await Task.Run(() => BackupStore.Measure(dir), ct).ConfigureAwait(false);
+            return new AgentStorageDto { RetentionDays = _instance.Backup.RetentionDays, StorageBytes = usage.Bytes, Archives = usage.Archives };
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Sends the registration again with the current storage numbers; the same session, so the API keeps the agent as it is.</summary>
+    private async Task ReportStorageAsync(CancellationToken ct)
+    {
+        try
+        {
+            await _ctx.Api.RegisterAsync(await BuildRegistrationAsync(ct).ConfigureAwait(false), ct).ConfigureAwait(false);
+        }
+        catch (RemoteApiException ex)
+        {
+            Log($"storage report: {ex.Message}");
+        }
+    }
+
+    private async Task<AgentRegistration> BuildRegistrationAsync(CancellationToken ct) =>
+        new()
         {
             AgentId = AgentId,
             SessionId = SessionId,
             Host = System.Environment.MachineName,
             FbmcpVersion = typeof(AgentService).Assembly.GetName().Version?.ToString(),
-            Native = _ctx.Versions is { } v ? new NativeVersionsDto { Fbme = v.Fbme, Fbmp = v.Fbmp, Fbmdr = v.Fbmdr, FbmdrFeatures = v.FbmdrFeatures } : null,
+            Native = _ctx.Versions is { } v
+                ? new NativeVersionsDto { Fbme = v.Fbme, Fbmp = v.Fbmp, Fbmdr = v.Fbmdr, FbmdrFeatures = v.FbmdrFeatures, Storage = await StorageAsync(ct).ConfigureAwait(false) }
+                : new NativeVersionsDto { Storage = await StorageAsync(ct).ConfigureAwait(false) },
             Workflows = _instance.Remote.Workflows,
             MaxConcurrentRuns = _instance.Runtime.MaxConcurrentRuns,
             Licenses = _ctx.GetLicenses?.Invoke(),
         };
+
+    private async Task RegisterAsync(CancellationToken ct)
+    {
+        AgentRegistration registration = await BuildRegistrationAsync(ct).ConfigureAwait(false);
         TimeSpan delay = _ctx.Options.ErrorDelay;
         while (true)
         {

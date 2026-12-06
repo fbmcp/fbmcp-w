@@ -24,6 +24,9 @@ public static class WorkflowRunner
 {
     public const string RunFileName = "run.json";
 
+    /// <summary>How often a run reads the process's CPU and memory.</summary>
+    public static readonly TimeSpan ResourceInterval = TimeSpan.FromSeconds(3);
+
     public static RunResult Run(RunRequest request, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -67,6 +70,7 @@ public static class WorkflowRunner
             ["configHash"] = request.Workflow.Hash,
             ["archives"] = new JsonArray(request.Archives.Select(a => (JsonNode?)a).ToArray()),
         });
+        using var resources = new ResourceSampler(d => events.Emit(ResourceSampler.EventType, d), ResourceInterval);
 
         void OnFile(FileResult f)
         {
@@ -276,6 +280,9 @@ public static class WorkflowRunner
             : fileList.Any(f => !f.Ok) || archives.Any(a => a.Status != "Ok") ? RunStatus.PartiallySucceeded
             : RunStatus.Succeeded;
 
+        resources.Sample();
+        resources.Dispose();
+        DateTimeOffset finished = DateTimeOffset.UtcNow;
         var result = new RunResult
         {
             RunId = runId,
@@ -287,11 +294,12 @@ public static class WorkflowRunner
             ConfigHash = request.Workflow.Hash ?? "",
             Status = status,
             StartedAt = started,
-            FinishedAt = DateTimeOffset.UtcNow,
+            FinishedAt = finished,
             RunDirectory = runDir,
             Archives = archives,
             Files = fileList,
             Report = report,
+            Stats = StatsOf(fileList, archives, report, finished - started, resources),
             Terminals = terminals,
             Summary = summary,
             SummaryReport = summaryReport,
@@ -311,6 +319,26 @@ public static class WorkflowRunner
             ["error"] = result.Error,
         });
         return result;
+    }
+
+    private static RunStats StatsOf(List<FileResult> files, List<ArchiveResult> archives, ReportResult? report, TimeSpan took, ResourceSampler resources)
+    {
+        (double? cpuAvg, double? cpuPeak, long? ramPeak) = resources.Summary();
+        ulong rows = report?.RowsOut ?? 0;
+        return new RunStats
+        {
+            Files = files.Count,
+            FilesFailed = files.Count(f => !f.Ok),
+            Records = files.Aggregate(0UL, (n, f) => n + f.RecordsSeen),
+            Bytes = archives.Sum(a => a.Size),
+            Rows = rows,
+            Rejected = report?.RowsRejected ?? 0,
+            DurationMs = (long)took.TotalMilliseconds,
+            RowsPerSec = rows > 0 && took >= TimeSpan.FromSeconds(1) ? Math.Round(rows / took.TotalSeconds, 1) : null,
+            CpuAvgPct = cpuAvg,
+            CpuPeakPct = cpuPeak,
+            RamPeakBytes = ramPeak,
+        };
     }
 
     /// <summary>fbmdr does not create folders for its output files.</summary>

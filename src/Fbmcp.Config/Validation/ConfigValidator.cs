@@ -34,6 +34,7 @@ public static partial class ConfigValidator
         else if (!InstanceIdPattern().IsMatch(r.InstanceId ?? ""))
             v.Error("instanceId", "must be 1-128 letters, digits, '.', '_' or '-'");
         if (string.IsNullOrWhiteSpace(c.Backup.Dir)) v.Error("backup.dir", "must not be empty");
+        if (c.Backup.RetentionDays is < 1 or > 36500) v.Error("backup.retentionDays", "must be 1-36500 days, or left out to keep everything");
         ValidateCycle(v, loaded, c.Cycle, r.Cycle);
         if (c.Runtime.MaxConcurrentRuns < 1) v.Error("runtime.maxConcurrentRuns", "must be at least 1");
         if (string.IsNullOrWhiteSpace(c.Runtime.WorkDir)) v.Error("runtime.workDir", "must not be empty");

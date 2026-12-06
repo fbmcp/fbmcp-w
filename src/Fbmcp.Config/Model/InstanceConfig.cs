@@ -68,6 +68,9 @@ public sealed record BackupConfig
 
     [Description("copy keeps the archives where they are; move deletes them after the copy is checked.")]
     public BackupMode Mode { get; set; } = BackupMode.Copy;
+
+    [Description("Delete the backup's day folders (<dir>/<yyyy-MM-dd>, <dir>/failed/<yyyy-MM-dd>) older than this many UTC days, after each cycle. Null: keep everything. The agent reports it to fbmcp-c.")]
+    public int? RetentionDays { get; set; }
 }
 
 public sealed record CycleConfig
