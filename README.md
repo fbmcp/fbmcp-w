@@ -30,11 +30,11 @@ Exit codes: 0 succeeded, 1 failed, 2 invalid config, 3 partially succeeded, 4 li
 
 fbmcp-w, fbme, fbmp and fbmdr each need a license file in `licenses/` (`fbmcp license status` shows them).
 
-Platforms: macOS ARM64 (macOS 15+), Linux x64 and ARM64. Windows x64 is prepared but not verified.
+Platforms: macOS ARM64 (macOS 15+), Linux x64 and ARM64. Windows x64 is built and tested in CI ([deployment.md](docs/features/deployment.md)).
 
 ## Documentation
 
-- [docs/system.md](docs/system.md): the six fbmcp repositories and how they talk
+- [docs/system.md](docs/system.md): the fbmcp system seen from fbmcp-w; the whole system is in daph's docs/system.md
 - [docs/architecture.md](docs/architecture.md): the projects of this repository and how they connect
 - [docs/data-flow.md](docs/data-flow.md): one log line from archive to report, step by step
 - Features
@@ -45,8 +45,12 @@ Platforms: macOS ARM64 (macOS 15+), Linux x64 and ARM64. Windows x64 is prepared
   - [segments.md](docs/features/segments.md): rows for fbmcp-c as binary segments
   - [terminals.md](docs/features/terminals.md): finding each archive's terminal
   - [summaries.md](docs/features/summaries.md): matched rows per group
+  - [categories.md](docs/features/categories.md): counting findings per category and day
+  - [rules.md](docs/features/rules.md): business rules: durations and sequences across log lines
   - [cycles-and-backups.md](docs/features/cycles-and-backups.md): all workflows on a set of archives, then backup
   - [remote-agent.md](docs/features/remote-agent.md): `fbmcp serve` and the agent API
+  - [run-stats.md](docs/features/run-stats.md): what each run cost: time, CPU, memory
+  - [sandbox.md](docs/features/sandbox.md): `fbmcp sandbox`, one config on one input for the portal's sandbox
   - [config-sync.md](docs/features/config-sync.md): keeping configs in step with fbmcp-c
   - [audit-trail.md](docs/features/audit-trail.md): the signed, hash-chained trail
   - [safety.md](docs/features/safety.md): input roots, instance ids, secrets

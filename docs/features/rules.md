@@ -10,7 +10,7 @@ Counting lines is not a rule: that is what a workflow does without rules. The ma
 summary and the categories count them.
 
 Rules run in the agent, in the same pass that parses and filters. They need `schemaVersion` 3. The code is
-`src/Fbmcp.Pipeline/Rules/`. The plan across all repositories is in daph's `docs/plans/workflow-rules.md`.
+`src/Fbmcp.Pipeline/Rules/`.
 
 ## How a line reaches a rule
 
