@@ -11,6 +11,9 @@
   <ItemGroup>
     <ProjectReference Include="../Fbmcp.Config/Fbmcp.Config.csproj" />
     <ProjectReference Include="../Fbmcp.Audit/Fbmcp.Audit.csproj" />
+    <ProjectReference Include="../Fbmcp.Config.Integrity.Generators/Fbmcp.Config.Integrity.Generators.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false" />
   </ItemGroup>
 
   <ItemGroup>

@@ -31,7 +31,11 @@ if [ "${FBMCP_SKIP_TESTS:-0}" != "1" ]; then
 fi
 
 echo "==> publish (NativeAOT)"
+key_json="$(node "$root/scripts/harden.mjs" --print-pubkey)"
+int_kid="$(node -e 'console.log(JSON.parse(process.argv[1]).kid)' "$key_json")"
+int_pub="$(node -e 'console.log(JSON.parse(process.argv[1]).publicKeyHex)' "$key_json")"
 dotnet publish "$root/src/Fbmcp.Cli" -c Release -r "$rid" -p:FbmcpAot=true \
+  -p:FbmcpIntegrityEnforce=true -p:FbmcpIntegrityKeyId="$int_kid" -p:FbmcpIntegrityPublicKeyHex="$int_pub" \
   -p:CopyOutputSymbolsToPublishDirectory=false -p:PublishDocumentationFiles=false -p:PublishReferencesDocumentationFiles=false \
   -o "$root/artifacts/publish/$rid" >/dev/null
 
@@ -50,6 +54,10 @@ else
   sed -i 's#"\.\./docs/schema/#"../schema/#; s#"\.\./\.\./docs/schema/#"../../schema/#' "$stage/examples/fbmcp.json" "$stage/examples/workflows/"*.json
 fi
 cp "$root/LICENSE" "$root/README.md" "$stage/"
+
+echo "==> harden & sign"
+node "$root/scripts/harden.mjs" --dir "$stage" --version "$version"
+node "$root/scripts/verify-dist.mjs" --dir "$stage"
 
 echo "==> smoke test"
 "$stage/fbmcp" version >/dev/null

@@ -3,6 +3,8 @@
 
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
 
 namespace Fbmcp.Native;
 
@@ -87,7 +89,86 @@ public static class NativeLibraries
                     throw new InvalidOperationException(mismatch);
                 }
             }
+
+            if (VerifyNativeAttestation(fbme, FbmeName, "fbme_attest", ReadVersion(fbme, "fbme_version")) is { } fbmeAttestErr)
+            {
+                _failure = fbmeAttestErr;
+                throw new InvalidOperationException(fbmeAttestErr);
+            }
+            if (VerifyNativeAttestation(fbmp, FbmpName, "fbmp_attest", ReadVersion(fbmp, "fbmp_version")) is { } fbmpAttestErr)
+            {
+                _failure = fbmpAttestErr;
+                throw new InvalidOperationException(fbmpAttestErr);
+            }
+            if (VerifyNativeAttestation(fbmdr, FbmdrName, "fbmdr_attest", ReadVersion(fbmdr, "fbmdr_version")) is { } fbmdrAttestErr)
+            {
+                _failure = fbmdrAttestErr;
+                throw new InvalidOperationException(fbmdrAttestErr);
+            }
         }
+    }
+
+    private static unsafe string? VerifyNativeAttestation(nint library, string libName, string symbol, string version)
+    {
+        if (!NativeLibrary.TryGetExport(library, symbol, out nint addr))
+        {
+            return $"Native library '{libName}' is missing required attestation export '{symbol}'.";
+        }
+
+        var fn = (delegate* unmanaged[Cdecl]<byte*, byte*, int>)addr;
+        byte[] mac1 = new byte[64];
+        fixed (byte* pMac1 = mac1)
+        {
+            if (fn(null, pMac1) == 0)
+            {
+                return $"Native attestation probe for '{libName}' unexpectedly accepted a null nonce.";
+            }
+        }
+
+        byte[] nonce1 = new byte[32];
+        byte[] nonce2 = new byte[32];
+        RandomNumberGenerator.Fill(nonce1);
+        RandomNumberGenerator.Fill(nonce2);
+        if (CryptographicOperations.FixedTimeEquals(nonce1, nonce2))
+        {
+            nonce2[0] ^= 0xff;
+        }
+
+        byte[] mac2 = new byte[64];
+        byte[] mac1Repeat = new byte[64];
+        fixed (byte* pN1 = nonce1)
+        fixed (byte* pN2 = nonce2)
+        fixed (byte* pM1 = mac1)
+        fixed (byte* pM2 = mac2)
+        fixed (byte* pM1r = mac1Repeat)
+        {
+            if (fn(pN1, pM1) != 0 || fn(pN2, pM2) != 0 || fn(pN1, pM1r) != 0)
+            {
+                return $"Native attestation call failed for '{libName}'.";
+            }
+        }
+
+        if (CryptographicOperations.FixedTimeEquals(mac1, mac2) ||
+            !CryptographicOperations.FixedTimeEquals(mac1, mac1Repeat))
+        {
+            return $"Native attestation output failed consistency check for '{libName}'.";
+        }
+
+        if (NativeKeyVault.TryGetPrimaryKey(libName, out byte[] expectedKey))
+        {
+            byte[] tag = Encoding.UTF8.GetBytes($"FBMATTEST1|{libName}|{version}|");
+            byte[] input = new byte[tag.Length + nonce1.Length + expectedKey.Length];
+            tag.CopyTo(input, 0);
+            nonce1.CopyTo(input, tag.Length);
+            expectedKey.CopyTo(input, tag.Length + nonce1.Length);
+            byte[] expectedMac = SHA512.HashData(input);
+            if (!CryptographicOperations.FixedTimeEquals(mac1, expectedMac))
+            {
+                return $"Native attestation key binding mismatch for '{libName}'.";
+            }
+        }
+
+        return null;
     }
 
     private static unsafe string ReadVersion(nint library, string symbol)

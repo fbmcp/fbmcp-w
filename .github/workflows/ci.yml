@@ -105,6 +105,9 @@ jobs:
         working-directory: fbmcp-w
         env:
           FBMCP_SKIP_TESTS: "1"
+          INTEGRITY_SIGNING_KEY: ${{ secrets.INTEGRITY_SIGNING_KEY }}
+          INTEGRITY_KEY_ID: ${{ secrets.INTEGRITY_KEY_ID }}
+          REQUIRE_INTEGRITY_KEY: "true"
         run: |
           scripts/package.sh
           test -f "artifacts/fbmcp-w-${{ inputs.version }}-${{ matrix.platform }}.tar.gz"
@@ -180,6 +183,9 @@ jobs:
         env:
           Platform: ""
           FBMCP_SKIP_TESTS: "1"
+          INTEGRITY_SIGNING_KEY: ${{ secrets.INTEGRITY_SIGNING_KEY }}
+          INTEGRITY_KEY_ID: ${{ secrets.INTEGRITY_KEY_ID }}
+          REQUIRE_INTEGRITY_KEY: "true"
         run: scripts/package.ps1
 
       - uses: actions/upload-artifact@v5

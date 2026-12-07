@@ -12,7 +12,18 @@
     <Copyright>Copyright (c) 2026 Ioannis Brant-Ioannidis</Copyright>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <FbmcpBuildEpoch Condition="'$(FbmcpBuildEpoch)' == ''">$([System.DateTimeOffset]::UtcNow.ToUnixTimeSeconds())</FbmcpBuildEpoch>
+    <FbmcpIntegrityEnforce Condition="'$(FbmcpIntegrityEnforce)' == ''">false</FbmcpIntegrityEnforce>
     <!-- The sibling repos with the native libraries and the fbmdr C# binding. -->
     <FbmcpSrc Condition="'$(FbmcpSrc)' == ''">$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..'))</FbmcpSrc>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)' == 'Release' and '$(FbmcpIntegrityEnforce)' == 'true'">
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+  </PropertyGroup>
+  <ItemGroup>
+    <CompilerVisibleProperty Include="FbmcpBuildEpoch" />
+    <CompilerVisibleProperty Include="FbmcpIntegrityEnforce" />
+    <CompilerVisibleProperty Include="FbmcpIntegrityKeyId" />
+    <CompilerVisibleProperty Include="FbmcpIntegrityPublicKeyHex" />
+  </ItemGroup>
 </Project>

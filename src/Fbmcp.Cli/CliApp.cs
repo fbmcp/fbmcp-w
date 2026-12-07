@@ -12,6 +12,7 @@ using Fbmcp.Config.Licensing;
 using Fbmcp.Config.Loading;
 using Fbmcp.Config.Model;
 using Fbmcp.Config.Native;
+using Fbmcp.Config.Runtime;
 using Fbmcp.Config.Schema;
 using Fbmcp.Config.Store;
 using Fbmcp.Config.Validation;
@@ -44,6 +45,16 @@ public static class CliApp
         HttpMessageHandler? remoteHandler, AgentOptions? agentOptions, CancellationToken cancellationToken,
         TextReader? input = null)
     {
+        try
+        {
+            StartupIntegrity.VerifyOnStartup();
+        }
+        catch (InvalidOperationException ex)
+        {
+            error.WriteLine($"error: integrity check failed: {ex.Message}");
+            return ExitCodes.Failed;
+        }
+
         var app = new Commands(output, error, environment, remoteHandler, agentOptions, input ?? Console.In);
         ParseResult parsed = app.Root.Parse(args);
         // Ctrl+C or SIGTERM cancels the command; serve then needs time to report running work and
@@ -1193,6 +1204,11 @@ public static class CliApp
                     ["licenseId"] = res.Payload?.Jti,
                     ["reason"] = res.Reason,
                 });
+                return false;
+            }
+            if (res.Proof is null || !RuntimeSeal.VerifyProof(res.Proof, res) || !EntitlementPolicy.Evaluate(res).CommercialTier)
+            {
+                _err.WriteLine("error: license runtime proof verification failed.");
                 return false;
             }
 

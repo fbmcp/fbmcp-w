@@ -20,6 +20,18 @@
     <InternalsVisibleTo Include="Fbmcp.Native.Tests" />
   </ItemGroup>
 
+  <ItemGroup>
+    <ProjectReference Include="../Fbmcp.Config.Integrity.Generators/Fbmcp.Config.Integrity.Generators.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false" />
+    <AdditionalFiles Include="$(FbmcpSrc)/fbme/src/license/pubkeys.generated.h"
+                     Condition="Exists('$(FbmcpSrc)/fbme/src/license/pubkeys.generated.h')" />
+    <AdditionalFiles Include="$(FbmcpSrc)/fbmp/src/license/pubkeys.generated.h"
+                     Condition="Exists('$(FbmcpSrc)/fbmp/src/license/pubkeys.generated.h')" />
+    <AdditionalFiles Include="$(FbmcpSrc)/fbmdr/src/license/pubkeys.generated.h"
+                     Condition="Exists('$(FbmcpSrc)/fbmdr/src/license/pubkeys.generated.h')" />
+  </ItemGroup>
+
   <!-- The versions the native libraries reported at build time, checked at startup. -->
   <ItemGroup>
     <EmbeddedResource Include="$(MSBuildThisFileDirectory)../../native/**/versions.json"

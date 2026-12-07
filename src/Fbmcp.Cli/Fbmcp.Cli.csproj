@@ -25,6 +25,12 @@
     <FbmcpRuntimePatch Condition="'$(FbmcpRuntimePatch)' == ''">10.0.15</FbmcpRuntimePatch>
     <RuntimeFrameworkVersion>$(FbmcpRuntimePatch)</RuntimeFrameworkVersion>
     <InvariantGlobalization>true</InvariantGlobalization>
+    <StripSymbols>true</StripSymbols>
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+    <OptimizationPreference>Speed</OptimizationPreference>
+    <StackTraceSupport>false</StackTraceSupport>
+    <FbmcpIntegrityEnforce>true</FbmcpIntegrityEnforce>
   </PropertyGroup>
   <ItemGroup Condition="'$(FbmcpAot)' == 'true'">
     <PackageReference Include="Microsoft.DotNet.ILCompiler" Version="$(FbmcpRuntimePatch)" />
@@ -32,6 +38,9 @@
 
   <ItemGroup>
     <ProjectReference Include="../Fbmcp.Remote/Fbmcp.Remote.csproj" />
+    <ProjectReference Include="../Fbmcp.Config.Integrity.Generators/Fbmcp.Config.Integrity.Generators.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false" />
   </ItemGroup>
 
   <ItemGroup>

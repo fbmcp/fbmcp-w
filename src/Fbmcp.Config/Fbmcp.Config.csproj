@@ -10,14 +10,23 @@
 
   <ItemGroup>
     <AssemblyMetadata Include="FbmcpBuildEpoch" Value="$(FbmcpBuildEpoch)" />
+    <AdditionalFiles Include="Licensing/PubKeys.Generated.cs" />
+    <Compile Remove="Licensing/PubKeys.Generated.cs" Condition="'$(FbmcpIntegrityEnforce)' == 'true'" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="../Fbmcp.Native/Fbmcp.Native.csproj" />
+    <ProjectReference Include="../Fbmcp.Config.Integrity.Generators/Fbmcp.Config.Integrity.Generators.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false" />
   </ItemGroup>
 
   <ItemGroup>
     <InternalsVisibleTo Include="Fbmcp.Config.Tests" />
+    <InternalsVisibleTo Include="Fbmcp.Pipeline" />
+    <InternalsVisibleTo Include="Fbmcp.Remote" />
+    <InternalsVisibleTo Include="Fbmcp.Cli" />
+    <InternalsVisibleTo Include="fbmcp" />
   </ItemGroup>
 
 </Project>

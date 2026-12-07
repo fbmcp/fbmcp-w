@@ -3,6 +3,7 @@
     <Project Path="src/Fbmcp.Audit/Fbmcp.Audit.csproj" />
     <Project Path="src/Fbmcp.Cli/Fbmcp.Cli.csproj" />
     <Project Path="src/Fbmcp.Config/Fbmcp.Config.csproj" />
+    <Project Path="src/Fbmcp.Config.Integrity.Generators/Fbmcp.Config.Integrity.Generators.csproj" />
     <Project Path="src/Fbmcp.Native/Fbmcp.Native.csproj" />
     <Project Path="src/Fbmcp.Pipeline/Fbmcp.Pipeline.csproj" />
     <Project Path="src/Fbmcp.Remote/Fbmcp.Remote.csproj" />

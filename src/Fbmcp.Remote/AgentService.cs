@@ -153,6 +153,7 @@ public sealed class AgentService : IDisposable
     /// <summary>Runs until <paramref name="ct"/> is cancelled. Running work is cancelled and reported first.</summary>
     public async Task RunAsync(CancellationToken ct)
     {
+        Fbmcp.Config.Runtime.RuntimeSeal.VerifyExecutionEnvironment("Fbmcp.Remote");
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct, _fatal.Token);
         CancellationToken token = stop.Token;
         var running = new List<Task>();
@@ -179,19 +180,29 @@ public sealed class AgentService : IDisposable
             TimeSpan errorDelay = _ctx.Options.ErrorDelay;
             while (!token.IsCancellationRequested)
             {
-                if (_ctx.CheckWorkerLicense?.Invoke() is { IsUsable: false } lic)
+                if (_ctx.CheckWorkerLicense?.Invoke() is { } lic)
                 {
-                    _ctx.Trail.Append("license.rejected", new JsonObject
+                    if (!lic.IsUsable)
                     {
-                        ["product"] = LicenseVerifier.ProductName,
-                        ["state"] = lic.State.ToString(),
-                        ["licenseId"] = lic.Payload?.Jti,
-                        ["reason"] = lic.Reason,
-                    });
-                    Log($"stopping: license is no longer usable: {lic.Reason}");
-                    _fatalError = new LicenseRejectedException(lic.Reason);
-                    _fatal.Cancel();
-                    break;
+                        _ctx.Trail.Append("license.rejected", new JsonObject
+                        {
+                            ["product"] = LicenseVerifier.ProductName,
+                            ["state"] = lic.State.ToString(),
+                            ["licenseId"] = lic.Payload?.Jti,
+                            ["reason"] = lic.Reason,
+                        });
+                        Log($"stopping: license is no longer usable: {lic.Reason}");
+                        _fatalError = new LicenseRejectedException(lic.Reason);
+                        _fatal.Cancel();
+                        break;
+                    }
+                    if (!EntitlementPolicy.Evaluate(lic).CommercialTier ||
+                        (lic.Proof is not null && !Fbmcp.Config.Runtime.RuntimeSeal.VerifyProof(lic.Proof, lic)))
+                    {
+                        _fatalError = new LicenseRejectedException("Invalid worker license runtime proof.");
+                        _fatal.Cancel();
+                        break;
+                    }
                 }
                 await _slots.WaitAsync(token).ConfigureAwait(false);
                 WorkItem? item;
@@ -284,6 +295,7 @@ public sealed class AgentService : IDisposable
     public async Task<RunResult?> HandleAsync(WorkItem item, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(item);
+        Fbmcp.Config.Runtime.RuntimeSeal.VerifyExecutionEnvironment("Fbmcp.Remote");
         return await ClaimAsync(item, ct).ConfigureAwait(false) is { } claim
             ? await RunClaimedAsync(claim, ct).ConfigureAwait(false)
             : null;

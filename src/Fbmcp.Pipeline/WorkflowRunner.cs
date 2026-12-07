@@ -6,6 +6,7 @@ using System.Text.Json.Nodes;
 using Fbmcp.Config.Json;
 using Fbmcp.Config.Model;
 using Fbmcp.Config.Native;
+using Fbmcp.Config.Runtime;
 using Fbmcp.Pipeline.Rules;
 using Fbme;
 using Fbmp;
@@ -30,6 +31,7 @@ public static class WorkflowRunner
     public static RunResult Run(RunRequest request, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
+        RuntimeSeal.VerifyExecutionEnvironment("Fbmcp.Pipeline");
         WorkflowConfig workflow = request.Workflow.Resolved is { } r && !request.Workflow.HasErrors
             ? r
             : throw new ArgumentException("The workflow has config errors; validate it first.", nameof(request));

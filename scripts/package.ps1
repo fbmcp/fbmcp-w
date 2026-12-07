@@ -26,7 +26,10 @@ if ($env:FBMCP_SKIP_TESTS -ne '1') {
 }
 
 Write-Host '==> publish (NativeAOT)'
+$keyInfo = (& node (Join-Path $root 'scripts\harden.mjs') --print-pubkey | ConvertFrom-Json)
+if ($LASTEXITCODE -ne 0) { throw 'harden --print-pubkey failed' }
 & dotnet publish (Join-Path $root 'src\Fbmcp.Cli') -c Release -r $rid -p:FbmcpAot=true `
+    -p:FbmcpIntegrityEnforce=true "-p:FbmcpIntegrityKeyId=$($keyInfo.kid)" "-p:FbmcpIntegrityPublicKeyHex=$($keyInfo.publicKeyHex)" `
     -p:CopyOutputSymbolsToPublishDirectory=false -p:PublishDocumentationFiles=false -p:PublishReferencesDocumentationFiles=false `
     -o $publish | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'publish failed' }
@@ -44,6 +47,12 @@ Get-ChildItem -Recurse (Join-Path $stage 'examples') -Filter *.json | ForEach-Ob
         Set-Content -NoNewline -Encoding utf8NoBOM $_.FullName
 }
 Copy-Item (Join-Path $root 'LICENSE'), (Join-Path $root 'README.md') $stage
+
+Write-Host '==> harden & sign'
+& node (Join-Path $root 'scripts\harden.mjs') --dir $stage --version $version
+if ($LASTEXITCODE -ne 0) { throw 'harden failed' }
+& node (Join-Path $root 'scripts\verify-dist.mjs') --dir $stage
+if ($LASTEXITCODE -ne 0) { throw 'verify-dist failed' }
 
 Write-Host '==> smoke test'
 & (Join-Path $stage 'fbmcp.exe') version | Out-Null

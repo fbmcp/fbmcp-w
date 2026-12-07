@@ -68,6 +68,7 @@ public sealed record LicenseVerificationResult(
     long? DaysRemaining = null,
     long? GraceDaysRemaining = null)
 {
+    internal Fbmcp.Config.Runtime.RuntimeSeal.LicenseProof? Proof { get; init; }
     public bool InGrace => State == LicenseState.GracePeriod;
     public bool ExpiringSoon => State == LicenseState.ExpiringSoon;
 }

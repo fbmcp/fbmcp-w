@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Reflection;
 using System.Text;
 using System.Text.Json;
+using Fbmcp.Config.Runtime;
 
 namespace Fbmcp.Config.Licensing;
 
@@ -23,7 +24,8 @@ public static class LicenseVerifier
     public static long BuildEpochUnix { get; } = ReadBuildEpoch();
 
     /// <summary>fbmcp-l's real keys. No build trusts its test keys.</summary>
-    public static IReadOnlyDictionary<string, byte[]> DefaultPublicKeys() => ProductionLicensePublicKeys.Keys;
+    public static IReadOnlyDictionary<string, byte[]> DefaultPublicKeys() =>
+        RuntimeSeal.ResolveProductionKeys(MaskedKeyVault.GetKeys());
 
     public static IReadOnlySet<string> RevokedJtis { get; } = new HashSet<string>(StringComparer.Ordinal);
 
@@ -40,6 +42,7 @@ public static class LicenseVerifier
     {
         ArgumentNullException.ThrowIfNull(expectedProduct);
         ArgumentNullException.ThrowIfNull(publicKeys);
+        RuntimeSeal.VerifyCryptoAndEnvironment(requireAllWitnesses: false);
 
         if (string.IsNullOrWhiteSpace(token))
         {
@@ -149,7 +152,10 @@ public static class LicenseVerifier
 
         if (payload.Exp == 0)
         {
-            return new LicenseVerificationResult(LicenseState.Valid, true, payload, "Perpetual license is valid.", source);
+            return new LicenseVerificationResult(LicenseState.Valid, true, payload, "Perpetual license is valid.", source)
+            {
+                Proof = RuntimeSeal.IssueProof(payload, LicenseState.Valid, source),
+            };
         }
 
         long graceEnd = payload.Exp + (long)payload.GraceDays * SecondsPerDay;
@@ -177,7 +183,10 @@ public static class LicenseVerifier
                 $"License expired on {DateTimeOffset.FromUnixTimeSeconds(payload.Exp):O}; running in grace period ({graceDaysLeft} day(s) left).",
                 source,
                 DaysRemaining: 0,
-                GraceDaysRemaining: graceDaysLeft);
+                GraceDaysRemaining: graceDaysLeft)
+            {
+                Proof = RuntimeSeal.IssueProof(payload, LicenseState.GracePeriod, source),
+            };
         }
 
         long daysLeft = (payload.Exp - nowUnix + SecondsPerDay - 1) / SecondsPerDay;
@@ -189,7 +198,10 @@ public static class LicenseVerifier
                 payload,
                 $"License expires in {daysLeft} day(s) ({DateTimeOffset.FromUnixTimeSeconds(payload.Exp):O}).",
                 source,
-                DaysRemaining: daysLeft);
+                DaysRemaining: daysLeft)
+            {
+                Proof = RuntimeSeal.IssueProof(payload, LicenseState.ExpiringSoon, source),
+            };
         }
 
         return new LicenseVerificationResult(
@@ -198,7 +210,10 @@ public static class LicenseVerifier
             payload,
             $"License is valid ({daysLeft} day(s) remaining).",
             source,
-            DaysRemaining: daysLeft);
+            DaysRemaining: daysLeft)
+        {
+            Proof = RuntimeSeal.IssueProof(payload, LicenseState.Valid, source),
+        };
     }
 
     private static long ReadBuildEpoch()
