@@ -30,6 +30,7 @@ internal sealed class ReportSink : IDisposable
     private readonly CategoryRows? _categoryRows;
     private readonly string?[]? _categoryValues;
     private readonly RuleCollector? _rules;
+    private readonly Sandbox.ExplainCollector? _explain;
     private readonly object _gate = new();
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private long _bytesIn;
@@ -44,8 +45,9 @@ internal sealed class ReportSink : IDisposable
     public ReportSink(
         string? fbmdrConfig, BridgeConfig bridge, RowContext? row = null, SummaryAggregator? summary = null,
         SegmentTarget? segments = null, IReadOnlyList<string>? attributes = null, CategoryAggregator? categories = null,
-        string? fbmdrLicensePath = null, RuleCollector? rules = null)
+        string? fbmdrLicensePath = null, RuleCollector? rules = null, Sandbox.ExplainCollector? explain = null)
     {
+        _explain = explain;
         _summary = summary;
         _rules = rules;
         _categories = categories;
@@ -118,6 +120,9 @@ internal sealed class ReportSink : IDisposable
                 return false;
             }
             bool ok = true;
+            // Explain sessions (the sandbox) also deliver records that passed nothing (mask 0); every path below
+            // skips them, so only the explain collector sees them.
+            _explain?.Add(batches, source);
             _rules?.Add(batches, source);
             if (_encoder is not null)
             {

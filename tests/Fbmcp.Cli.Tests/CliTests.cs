@@ -31,6 +31,54 @@ public sealed class CliTests : IDisposable
     }
 
     [Fact]
+    public void Sandbox_reads_the_config_on_stdin_and_writes_the_result_as_json_without_an_audit_trail()
+    {
+        string dir = Path.Combine(_root, "sb");
+        Directory.CreateDirectory(Path.Combine(dir, "input"));
+        File.WriteAllText(Path.Combine(dir, "input", "paste.log"),
+            "2026-11-29T10:00:01Z [WARN] io db: timeout after 5s\n2026-11-29T10:00:02Z [INFO] io db: fine\n");
+        string workflow = File.ReadAllText(Path.Combine(_root, "workflows", "driver-logs.json"));
+        using var stdin = new StringReader("{ \"workflow\": " + workflow + ", \"machineName\": \"ATM-1\" }");
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+
+        int code = CliApp.Run(["sandbox", "--dir", dir, "--input", "paste.log", "--config", Config], output, error, _env,
+            remoteHandler: null, agentOptions: null, CancellationToken.None, stdin);
+
+        Assert.True(code == ExitCodes.Ok, error.ToString());
+        using JsonDocument doc = JsonDocument.Parse(output.ToString());
+        JsonElement root = doc.RootElement;
+        Assert.Equal("ok", root.GetProperty("status").GetString());
+        Assert.Equal(2, root.GetProperty("lines").GetProperty("total").GetInt64());
+        Assert.True(root.GetProperty("run").GetProperty("files").GetArrayLength() > 0);
+        // No audit trail, no history: the sandbox leaves nothing in the instance's folders.
+        Assert.False(Directory.Exists(Path.Combine(_root, "audit")));
+        Assert.False(Directory.Exists(Path.Combine(_root, "workflows", "history")));
+        // The server's folders are not in the result.
+        Assert.DoesNotContain(Path.GetFullPath(dir), output.ToString(), StringComparison.Ordinal);
+        Assert.Contains("input/wrapped/paste.log.zip", output.ToString(), StringComparison.Ordinal);
+        // The logs never reach stderr.
+        Assert.DoesNotContain("timeout after", error.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Sandbox_rejects_a_request_that_is_not_json_without_quoting_it()
+    {
+        string dir = Path.Combine(_root, "sb2");
+        Directory.CreateDirectory(Path.Combine(dir, "input"));
+        File.WriteAllText(Path.Combine(dir, "input", "a.log"), "x\n");
+        using var stdin = new StringReader("secret-card-4111 not json");
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+
+        int code = CliApp.Run(["sandbox", "--dir", dir, "--input", "a.log", "--config", Config], output, error, _env,
+            remoteHandler: null, agentOptions: null, CancellationToken.None, stdin);
+
+        Assert.Equal(ExitCodes.InvalidConfig, code);
+        Assert.DoesNotContain("4111", error.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Leftovers_of_running_the_examples_in_place_are_not_copied()
     {
         string examples = Path.Combine(_root, "fake-examples");

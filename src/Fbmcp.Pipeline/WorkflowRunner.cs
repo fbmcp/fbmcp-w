@@ -116,11 +116,23 @@ public static class WorkflowRunner
                 using FbmpFilter? filter = NativeMapping.CompileFilter(workflow.Parse.Filter);
                 // Rule steps are fbmp tags, tested next to the filter (docs/features/rules.md).
                 using RuleTags ruleTags = NativeMapping.CompileRuleTags(workflow.Rules);
-                using var session = new FbmpSession(fbmp, workflow.Parse.Parser, workflow.Parse.Settings, filter,
-                    NativeMapping.ToFbmpSessionOptions(workflow.Parse.Options), ruleTags.Filters);
+                // The sandbox runs an explain session: every record kept, one probe per filter condition. Production
+                // never does (RunRequest.Sandbox is internal; docs/features/sandbox.md).
+                using Sandbox.FilterExplainer? explainer = request.Sandbox is null ? null : Sandbox.FilterExplainer.Build(workflow.Parse.Filter);
+                using FbmpSession session = explainer is null
+                    ? new FbmpSession(fbmp, workflow.Parse.Parser, workflow.Parse.Settings, filter,
+                        NativeMapping.ToFbmpSessionOptions(workflow.Parse.Options), ruleTags.Filters)
+                    : FbmpSession.CreateExplain(fbmp, workflow.Parse.Parser, workflow.Parse.Settings, filter,
+                        NativeMapping.ToFbmpSessionOptions(workflow.Parse.Options), ruleTags.Filters, explainer.Probes,
+                        (ulong)request.Sandbox!.Explain.MaxRecords);
+                if (explainer is not null)
+                {
+                    request.Sandbox!.Explain.Bind(explainer, [.. ruleTags.Owners.Select(o =>
+                        $"{workflow.Rules!.Entries[o.Rule].Name} › {workflow.Rules.Entries[o.Rule].StepName(o.Step)}")]);
+                }
 
                 // Each archive's terminal first: an archive without one may be left out (terminal.onMissing).
-                var resolver = new TerminalResolver(workflow, fbme, cancel, request.AllowedInputRoots);
+                var resolver = new TerminalResolver(workflow, fbme, cancel, request.AllowedInputRoots, request.Sandbox?.MachineName);
                 var terminalOf = new Dictionary<string, string?>(StringComparer.Ordinal);
                 foreach (string path in paths)
                 {
@@ -152,7 +164,8 @@ public static class WorkflowRunner
                 var categoryAggregator = new CategoryAggregator(workflow.Categories.Entries);
                 RuleCollector? ruleCollector = workflow.Rules is { Entries.Count: > 0 } ruleConfig ? new RuleCollector(ruleConfig) : null;
                 using var sink = new ReportSink(otherReporters, workflow.Bridge, row, aggregator, segmentTarget,
-                    ReportColumns.Attributes(workflow.Report), categoryAggregator, request.FbmdrLicensePath, ruleCollector);
+                    ReportColumns.Attributes(workflow.Report), categoryAggregator, request.FbmdrLicensePath, ruleCollector,
+                    request.Sandbox?.Explain);
                 using CancellationTokenRegistration onCancel = cancellationToken.Register(() =>
                 {
                     cancel.Cancel();

@@ -20,6 +20,7 @@ using Fbmdr;
 using Fbme;
 using Fbmp;
 using Fbmcp.Pipeline;
+using Fbmcp.Pipeline.Sandbox;
 using Fbmcp.Remote;
 
 namespace Fbmcp.Cli;
@@ -36,12 +37,14 @@ public static class CliApp
         CancellationToken cancellationToken = default) =>
         Run(args, output, error, environment, remoteHandler: null, agentOptions: null, cancellationToken);
 
-    /// <summary>For tests: <paramref name="remoteHandler"/> answers the remote API calls instead of the network.</summary>
+    /// <summary>For tests: <paramref name="remoteHandler"/> answers the remote API calls instead of the network;
+    /// <paramref name="input"/> stands in for stdin (the sandbox command reads its request there).</summary>
     internal static int Run(
         string[] args, TextWriter output, TextWriter error, IReadOnlyDictionary<string, string> environment,
-        HttpMessageHandler? remoteHandler, AgentOptions? agentOptions, CancellationToken cancellationToken)
+        HttpMessageHandler? remoteHandler, AgentOptions? agentOptions, CancellationToken cancellationToken,
+        TextReader? input = null)
     {
-        var app = new Commands(output, error, environment, remoteHandler, agentOptions);
+        var app = new Commands(output, error, environment, remoteHandler, agentOptions, input ?? Console.In);
         ParseResult parsed = app.Root.Parse(args);
         // Ctrl+C or SIGTERM cancels the command; serve then needs time to report running work and
         // send the audit trail (the default is about 2 seconds).
@@ -54,6 +57,7 @@ public static class CliApp
     {
         private readonly TextWriter _out;
         private readonly TextWriter _err;
+        private readonly TextReader _in;
         private readonly IReadOnlyDictionary<string, string> _env;
 
         private readonly Option<string?> _config = new("--config", "-c")
@@ -74,8 +78,9 @@ public static class CliApp
 
         public Commands(
             TextWriter output, TextWriter error, IReadOnlyDictionary<string, string> environment,
-            HttpMessageHandler? remoteHandler, AgentOptions? agentOptions)
+            HttpMessageHandler? remoteHandler, AgentOptions? agentOptions, TextReader input)
         {
+            _in = input;
             _out = output;
             _err = error;
             _env = environment;
@@ -92,6 +97,7 @@ public static class CliApp
             Root.Subcommands.Add(AuditCommand());
             Root.Subcommands.Add(ServeCommand());
             Root.Subcommands.Add(LicenseCommand());
+            Root.Subcommands.Add(SandboxCommand());
         }
 
         public RootCommand Root { get; }
@@ -110,6 +116,82 @@ public static class CliApp
                 _out.WriteLine($"fbmp    {v.Fbmp}");
                 _out.WriteLine($"fbmdr   {v.Fbmdr} ({v.FbmdrFeatures})");
                 return ExitCodes.Ok;
+            });
+            return cmd;
+        }
+
+        /// <summary>The largest sandbox request read from stdin: the config only, never the logs.</summary>
+        private const int MaxSandboxRequest = 1 << 20;
+
+        /// <summary>
+        /// Runs a workflow on one file for the sandbox (docs/features/sandbox.md): the config comes on stdin, the
+        /// file is in &lt;dir&gt;/input/, the result goes to stdout as JSON. Writes nothing outside &lt;dir&gt;: no audit
+        /// trail, no run folder, no reporter of the config. Meant to be started by fbmcp-c, one process per run.
+        /// </summary>
+        private Command SandboxCommand()
+        {
+            var dir = new Option<string>("--dir") { Description = "The run's private folder; the input is in its input/ folder.", Required = true };
+            var input = new Option<string>("--input") { Description = "The input file's name in <dir>/input/.", Required = true };
+            var maxDetail = new Option<int>("--max-detail") { Description = "Lines, rows and rule rows returned in detail.", DefaultValueFactory = _ => 5000 };
+            var maxRecords = new Option<int>("--max-records") { Description = "Records read at most; the rest of the input is not read (0: no limit).", DefaultValueFactory = _ => SandboxRequest.DefaultMaxRecords };
+            var cmd = new Command("sandbox", "Test a workflow on one file without leaving anything behind (for fbmcp-c).");
+            cmd.Options.Add(dir);
+            cmd.Options.Add(input);
+            cmd.Options.Add(maxDetail);
+            cmd.Options.Add(maxRecords);
+            cmd.SetAction((pr, ct) =>
+            {
+                LoadedConfig<InstanceConfig>? instance = LoadInstance(pr, []);
+                if (instance?.Resolved is null) return Task.FromResult(ExitCodes.InvalidConfig);
+                if (!RequireWorkerLicense(instance, trail: null)) return Task.FromResult(ExitCodes.LicenseError);
+                if (!InitNative(instance)) return Task.FromResult(ExitCodes.Failed);
+
+                var buffer = new char[MaxSandboxRequest + 1];
+                int read = _in.ReadBlock(buffer, 0, buffer.Length);
+                if (read > MaxSandboxRequest)
+                {
+                    _err.WriteLine("error: the sandbox request is too large");
+                    return Task.FromResult(ExitCodes.InvalidConfig);
+                }
+                SandboxInput? request;
+                try
+                {
+                    request = JsonSerializer.Deserialize(new string(buffer, 0, read), Fbmcp.Pipeline.Sandbox.SandboxJsonContext.Default.SandboxInput);
+                }
+                catch (JsonException)
+                {
+                    // The message may quote the request: say only where it broke.
+                    _err.WriteLine("error: the sandbox request is not valid JSON");
+                    return Task.FromResult(ExitCodes.InvalidConfig);
+                }
+                if (request is null)
+                {
+                    _err.WriteLine("error: the sandbox request is empty");
+                    return Task.FromResult(ExitCodes.InvalidConfig);
+                }
+                try
+                {
+                    SandboxResult result = SandboxRunner.Run(new SandboxRequest
+                    {
+                        Workflow = request.Workflow,
+                        WorkDir = pr.GetValue(dir)!,
+                        InputName = pr.GetValue(input)!,
+                        MachineName = request.MachineName is { Length: > 0 } m ? m : "sandbox-terminal",
+                        MaxDetail = pr.GetValue(maxDetail),
+                        MaxRecords = pr.GetValue(maxRecords),
+                        FbmeLicensePath = LicenseResolver.ResolveFbmeLicensePath(instance),
+                        FbmpLicensePath = LicenseResolver.ResolveFbmpLicensePath(instance),
+                        FbmdrLicensePath = LicenseResolver.ResolveFbmdrLicensePath(instance),
+                    }, ct);
+                    _out.Write(SandboxRunner.ToJson(result, pr.GetValue(dir)!));
+                    _out.Flush();
+                    return Task.FromResult(ct.IsCancellationRequested ? ExitCodes.Cancelled : ExitCodes.Ok);
+                }
+                catch (ArgumentException ex)
+                {
+                    _err.WriteLine($"error: {ex.Message}");
+                    return Task.FromResult(ExitCodes.InvalidConfig);
+                }
             });
             return cmd;
         }

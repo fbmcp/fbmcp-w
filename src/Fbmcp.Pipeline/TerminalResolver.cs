@@ -25,8 +25,14 @@ internal sealed class TerminalResolver
     private readonly IReadOnlyList<string> _allowedRoots;
     private readonly Dictionary<string, (string? Text, string? File, string? Error)> _files = new(StringComparer.Ordinal);
 
-    public TerminalResolver(WorkflowConfig workflow, FbmeContext fbme, FbmeCancelToken cancel, IReadOnlyList<string> allowedRoots)
+    private readonly string _machineName;
+
+    /// <param name="machineName">The name for terminal.source machineName; null: this computer's. The sandbox
+    /// supplies one, because the server's own name would be wrong there.</param>
+    public TerminalResolver(WorkflowConfig workflow, FbmeContext fbme, FbmeCancelToken cancel, IReadOnlyList<string> allowedRoots,
+        string? machineName = null)
     {
+        _machineName = machineName ?? Environment.MachineName;
         _workflow = workflow;
         _fbme = fbme;
         _cancel = cancel;
@@ -41,7 +47,7 @@ internal sealed class TerminalResolver
         TerminalResult found = Config.Source switch
         {
             TerminalSource.None => new TerminalResult { Archive = archive, Source = source, Terminal = "" },
-            TerminalSource.MachineName => new TerminalResult { Archive = archive, Source = source, Terminal = Environment.MachineName },
+            TerminalSource.MachineName => new TerminalResult { Archive = archive, Source = source, Terminal = _machineName },
             TerminalSource.ArchiveName => FromText(archive, Path.GetFileName(archive), "the archive name"),
             _ => FromFile(archive),
         };

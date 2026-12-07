@@ -97,9 +97,15 @@ internal sealed class RuleCollector
             int n = batch.Count;
             for (int i = 0; i < n; i++)
             {
+                ulong mask = batch.TagMask(i);
+                if (mask == 0)
+                {
+                    // Kept by an explain session only (the sandbox): it passed nothing, so it must not move the
+                    // last time either, or flows would time out differently than in a real run.
+                    continue;
+                }
                 bool hasTime = batch.HasTime(i);
                 if (hasTime && batch.TimestampNs(i) > last) last = batch.TimestampNs(i);
-                ulong mask = batch.TagMask(i);
                 if (mask >> 1 == 0)
                 {
                     continue;

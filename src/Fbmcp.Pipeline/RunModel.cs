@@ -45,7 +45,16 @@ public sealed record RunRequest
     public string? FbmpLicensePath { get; init; }
 
     public string? FbmdrLicensePath { get; init; }
+
+    /// <summary>
+    /// Set by <see cref="Sandbox.SandboxRunner"/> only: an fbmp explain session and a supplied machine name.
+    /// Internal, so no other caller (the CLI's run, the agent) can turn it on (docs/features/sandbox.md).
+    /// </summary>
+    internal SandboxHooks? Sandbox { get; init; }
 }
+
+/// <summary>What a sandbox run changes in <see cref="WorkflowRunner"/>.</summary>
+internal sealed record SandboxHooks(Sandbox.ExplainCollector Explain, string MachineName);
 
 [JsonConverter(typeof(JsonStringEnumConverter<RunStatus>))]
 public enum RunStatus
