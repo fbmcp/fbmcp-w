@@ -211,20 +211,23 @@ public static partial class SandboxRunner
 
     /// <summary>
     /// The result as JSON for stdout, with the run folder taken out of every path (archives, files, terminals,
-    /// warnings, events): the server's folders are not the user's business. <c>input/a.zip</c> stays.
+    /// warnings, events): the server's folders are not the user's business. <c>input/a.zip</c> stays, with '/'
+    /// on every platform.
     /// </summary>
     public static string ToJson(SandboxResult result, string workDir)
     {
         ArgumentNullException.ThrowIfNull(result);
         string json = System.Text.Json.JsonSerializer.Serialize(result, SandboxJsonContext.Default.SandboxResult);
         string dir = Path.GetFullPath(workDir).TrimEnd('/', '\\');
-        foreach (string form in new[] { dir + Path.DirectorySeparatorChar, dir + '/', dir })
-        {
-            // As it appears inside a JSON string.
-            string escaped = System.Text.Json.JsonSerializer.Serialize(form, SandboxJsonContext.Default.String)[1..^1];
-            json = json.Replace(escaped, "", StringComparison.Ordinal);
-        }
-        return json;
+        // The run folder as it appears inside a JSON string (also with '/', as fbme reports paths on Windows), then an
+        // optional separator ('/' or an escaped '\'), then the rest of that JSON string. The rest loses the folder,
+        // and on Windows its '\' become '/'.
+        string forms = string.Join('|', new[] { dir, dir.Replace('\\', '/') }.Distinct()
+            .Select(d => Regex.Escape(System.Text.Json.JsonSerializer.Serialize(d, SandboxJsonContext.Default.String)[1..^1])));
+        var inRunFolder = new Regex("(?:" + forms + @")(?:/|\\\\)?((?:[^""\\]|\\.)*)", RegexOptions.CultureInvariant);
+        return inRunFolder.Replace(json, m => Path.DirectorySeparatorChar == '\\'
+            ? m.Groups[1].Value.Replace(@"\\", "/", StringComparison.Ordinal)
+            : m.Groups[1].Value);
     }
 
     /// <summary>What the sandbox refuses to run, before anything else.</summary>

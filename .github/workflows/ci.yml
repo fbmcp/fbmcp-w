@@ -9,9 +9,7 @@
 # Every build trusts only fbmcp-l's real license keys. The tests use real licenses from the
 # FBME_LICENSE, FBMP_LICENSE and FBMCP_W_LICENSE secrets (docs/features/licensing.md).
 #
-# The Windows job may fail for now: fbme and fbmp have not compiled their Windows code yet
-# (docs/features/deployment.md). A release then has no windows-x64 package. Remove
-# continue-on-error once it passes.
+# Every job must pass, Windows included: fbmcp-c's CI and packages download the windows-x64 package.
 #
 # It runs only as the ci stage of release.yml, when a vX.Y.Z tag is pushed. Nothing else starts it.
 name: ci
@@ -119,7 +117,6 @@ jobs:
 
   windows:
     runs-on: windows-2022
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v5
         with:

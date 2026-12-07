@@ -191,11 +191,13 @@ public sealed class SandboxTests : IDisposable
         JsonObject r = SandboxRunner.Rewrite(wf, "/run/out");
 
         Assert.Null(r["report"]!["runtime"]);
-        Assert.Equal("""[{"type":"json","layout":"ndjson","path":"/run/out/rows.ndjson"}]""", r["report"]!["reporters"]!.ToJsonString());
+        // Paths are built with Path.Combine, so on Windows the separator is '\'.
+        var rows = new JsonObject { ["type"] = "json", ["layout"] = "ndjson", ["path"] = Path.Combine("/run/out", "rows.ndjson") };
+        Assert.Equal(new JsonArray(rows).ToJsonString(), r["report"]!["reporters"]!.ToJsonString());
         Assert.Empty(r["summary"]!["reporters"]!.AsArray());
         Assert.Empty(r["categories"]!["reporters"]!.AsArray());
         Assert.Empty(r["rules"]!["summaryReporters"]!.AsArray());
-        Assert.Equal("/run/out/rule-rows.ndjson", (string)r["rules"]!["rowReporters"]![0]!["path"]!);
+        Assert.Equal(Path.Combine("/run/out", "rule-rows.ndjson"), (string)r["rules"]!["rowReporters"]![0]!["path"]!);
         Assert.True((bool)r["rules"]!["entries"]![0]!["rows"]!);
         // The input is not changed.
         Assert.NotNull(wf["report"]!["runtime"]);

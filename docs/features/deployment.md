@@ -6,7 +6,7 @@
 |---|---|
 | macOS ARM64 (macOS 15+) | Built, tested and packaged in CI (`.github/workflows/ci.yml`). |
 | Linux x64 and ARM64 | Built, tested and packaged in CI. |
-| Windows x64 | Scripts and a CI job exist (`build-native.ps1`, `package.ps1`), but the job may fail: fbme and fbmp have not compiled their Windows code yet. Not verified. |
+| Windows x64 | Built and tested in CI (`build-native.ps1`, `package.ps1`). A release needs the Windows job to pass. |
 
 ## The package
 
