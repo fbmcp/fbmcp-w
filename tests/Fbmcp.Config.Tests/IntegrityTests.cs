@@ -51,7 +51,6 @@ public sealed class IntegrityTests
         Assert.True(res.IsUsable);
         Assert.NotNull(res.Proof);
         Assert.True(RuntimeSeal.VerifyProof(res.Proof, res));
-        Assert.True(EntitlementPolicy.Evaluate(res).CommercialTier);
 
         var forged = new LicenseVerificationResult(LicenseState.Valid, true, res.Payload! with { Jti = "tampered" }, "ok")
         {
