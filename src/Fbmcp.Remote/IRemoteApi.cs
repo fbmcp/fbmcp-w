@@ -12,12 +12,6 @@ public interface IRemoteApi
     /// <summary>One exact revision, or null (404).</summary>
     Task<WorkflowConfigDocument?> GetConfigRevisionAsync(string workflowId, long revision, CancellationToken ct);
 
-    /// <summary>
-    /// Stores a new revision. <paramref name="ifMatch"/> is the ETag it is based on; null creates the
-    /// first revision. Throws <see cref="RemoteConflictException"/> on 412.
-    /// </summary>
-    Task<WorkflowConfigDocument> PutConfigAsync(string workflowId, PutWorkflowConfigRequest request, string? ifMatch, CancellationToken ct);
-
     /// <remarks>Throws <see cref="RemoteConflictException"/> (409) when another instance is active with the same agent id.</remarks>
     Task RegisterAsync(AgentRegistration registration, CancellationToken ct);
 

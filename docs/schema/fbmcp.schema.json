@@ -38,6 +38,34 @@
             "type": "string"
           },
           "description": "Archives must be under one of these folders. Empty means no limit; required in remote mode."
+        },
+        "allowedPlugins": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Remote mode: the only parser plugins, reporter plugins and plugin folders a workflow may load. Empty means none."
+        },
+        "allowedEnv": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Remote mode: the only environment variables a workflow may read with ${env:NAME}. The API token, the audit key and KEYCLOAK_* are never allowed."
+        },
+        "allowedOutputRoots": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Remote mode: reporter files (path, dead_letter_path, ca_file) must be under one of these folders. workDir is always allowed."
+        },
+        "allowedReportHosts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Remote mode: the hosts reporters may send to (url and proxy). The remote API's host is always allowed."
         }
       },
       "additionalProperties": false

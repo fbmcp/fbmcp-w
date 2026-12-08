@@ -7,10 +7,11 @@ A summary counts the matched rows of a run per group. The portal draws its chart
 ```jsonc
 "summary": {
   "groupBy": ["terminal", "day"],                 // the default
-  "reporters": [ { "type": "http", "url": "https://fbmcp-c.example/ingest/summaries",
-                   "auth": { "type": "bearer", "token": "${env:FBMCP_API_TOKEN}" } } ]
+  "reporters": [ { "type": "http", "url": "https://fbmcp-c.example/ingest/summaries" } ]
 }
 ```
+
+fbmcp-w adds the agent's own credential to every http reporter whose URL is on `remote.baseUrl` (same scheme, host and port). A config never names the token; the [workflow policy](workflow-policy.md) refuses `${env:FBMCP_API_TOKEN}`.
 
 Group keys are `terminal`, `archive`, `file`, `day` (the UTC date of the record's time) and `attrs.<key>` (the attribute's first value). The reporters are normal fbmdr reporters. Without reporters, the summary is only in the run result.
 

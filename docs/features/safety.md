@@ -10,6 +10,10 @@ Before a run reads anything, `InputGuard.Check` makes sure each archive exists, 
 - With `remote.enabled: true` the list must not be empty. A remote request cannot make the agent read any file on the machine.
 - When roots are set, `cycle.inputDir` is always allowed too (`Cycle.cs:431`).
 
+## Workflow policy
+
+In remote mode a workflow config comes from fbmcp-c. The instance config lists the plugins, environment variables, output folders and report hosts a workflow may use; anything else is refused before the config is written or run. See [workflow-policy.md](workflow-policy.md).
+
 ## One id per instance
 
 Several instances may run on one machine or on many.

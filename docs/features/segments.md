@@ -8,11 +8,12 @@ A workflow asks for it with a normal fbmdr `http` reporter whose URL path ends i
 
 ```jsonc
 "reporters": [
-  { "type": "http", "url": "https://fbmcp-c.example/ingest/rows",
-    "auth": { "type": "bearer", "token": "${env:FBMCP_API_TOKEN}" } },
+  { "type": "http", "url": "https://fbmcp-c.example/ingest/rows" },
   { "type": "csv", "path": "out/rows.csv" }
 ]
 ```
+
+fbmcp-w adds the agent's own credential to every http reporter whose URL is on `remote.baseUrl` (same scheme, host and port). A config never names the token; the [workflow policy](workflow-policy.md) refuses `${env:FBMCP_API_TOKEN}`.
 
 `SegmentRoute.Split` takes that reporter out of the fbmdr config (`Segments/SegmentRoute.cs:23`). The rows then go to `https://fbmcp-c.example/ingest/segments`, with the reporter's bearer token, expanded from the process environment. The `csv` reporter stays with fbmdr. If several reporters point at `/ingest/rows`, the last one in the list gives the URL and token, and all are removed from fbmdr.
 

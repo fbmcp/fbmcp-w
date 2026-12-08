@@ -72,27 +72,6 @@ public sealed class HttpRemoteApi : IRemoteApi, IDisposable
         return doc;
     }
 
-    public async Task<WorkflowConfigDocument> PutConfigAsync(string workflowId, PutWorkflowConfigRequest request, string? ifMatch, CancellationToken ct)
-    {
-        using HttpResponseMessage r = await SendAsync(() =>
-        {
-            var m = new HttpRequestMessage(HttpMethod.Put, $"workflows/{Esc(workflowId)}/config")
-            {
-                Content = JsonContent.Create(request, RemoteJsonContext.Default.PutWorkflowConfigRequest),
-            };
-            if (ifMatch is null) m.Headers.IfNoneMatch.Add(EntityTagHeaderValue.Any);
-            else m.Headers.IfMatch.Add(EntityTagHeaderValue.Parse(ifMatch));
-            return m;
-        }, ct, HttpStatusCode.PreconditionFailed).ConfigureAwait(false);
-        if (r.StatusCode == HttpStatusCode.PreconditionFailed)
-        {
-            throw new RemoteConflictException(412, $"The remote config of '{workflowId}' changed since the revision the push was based on.");
-        }
-        WorkflowConfigDocument doc = await Read(r, RemoteJsonContext.Default.WorkflowConfigDocument, ct).ConfigureAwait(false);
-        doc.ETag = r.Headers.ETag?.Tag;
-        return doc;
-    }
-
     public async Task RegisterAsync(AgentRegistration registration, CancellationToken ct)
     {
         using HttpResponseMessage r = await SendAsync(() => Post($"agents/{Esc(registration.AgentId)}/register",

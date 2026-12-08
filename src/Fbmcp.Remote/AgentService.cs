@@ -137,7 +137,9 @@ public sealed class AgentService : IDisposable
         AgentId = _instance.InstanceId ?? throw new ArgumentException("instanceId is required.", nameof(context));
         _store = new WorkflowStore(context.Instance.ResolvePath(_instance.WorkflowsDir));
         AuditEvents.RecordRevisions(_store, context.Trail);
-        _sync = new ConfigSync(_store, context.Api, context.Trail, AgentId, "agent:" + AgentId, context.Environment, context.NativeCheck);
+        _sync = new ConfigSync(
+            _store, context.Api, context.Trail, "agent:" + AgentId, context.Environment, WorkflowPolicy.From(context.Instance),
+            context.NativeCheck);
         _ledger = new WorkLedger(context.Instance.ResolvePath(_instance.Runtime.WorkDir));
         _shipper = new AuditShipper(context.Trail.Directory, context.Api, AgentId);
         _slots = new SemaphoreSlim(Math.Max(1, _instance.Runtime.MaxConcurrentRuns));
@@ -421,12 +423,7 @@ public sealed class AgentService : IDisposable
         {
             await _sync.SyncAsync(item.WorkflowId, ct).ConfigureAwait(false); // Latest: catch up first.
             wf = _store.Load(item.WorkflowId, options);
-            var all = wf.Issues.Concat(ConfigValidator.ValidateWorkflow(wf)).ToList();
-            if (_ctx.NativeCheck is not null && !all.Any(i => i.Severity == IssueSeverity.Error))
-            {
-                all.AddRange(_ctx.NativeCheck(wf));
-            }
-            issues = all;
+            issues = _sync.Validate(wf);
         }
         if (wf is not null)
         {
@@ -457,6 +454,7 @@ public sealed class AgentService : IDisposable
             FbmeLicensePath = _ctx.FbmeLicensePath,
             FbmpLicensePath = _ctx.FbmpLicensePath,
             FbmdrLicensePath = _ctx.FbmdrLicensePath,
+            Api = ApiCredential.From(_ctx.Instance),
         };
         return await Task.Run(() => WorkflowRunner.Run(request, ct), CancellationToken.None).ConfigureAwait(false);
     }

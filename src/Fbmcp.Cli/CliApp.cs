@@ -250,11 +250,8 @@ public static class CliApp
             if (wf is null) return ExitCodes.InvalidConfig;
             string? fbmeLic = LicenseResolver.ResolveFbmeLicensePath(instance);
             string? fbmpLic = LicenseResolver.ResolveFbmpLicensePath(instance);
-            var issues = wf.Issues.Concat(ConfigValidator.ValidateWorkflow(wf)).ToList();
-            if (!issues.Any(i => i.Severity == IssueSeverity.Error))
-            {
-                issues.AddRange(NativeValidator.ValidateWorkflow(wf, fbmeLic, fbmpLic));
-            }
+            var issues = ConfigValidator.ValidateWorkflow(
+                wf, WorkflowPolicy.From(instance), w => NativeValidator.ValidateWorkflow(w, fbmeLic, fbmpLic));
             AuditValidated(trail, wf, issues);
             if (issues.Any(i => i.Severity == IssueSeverity.Error)) return Report(issues);
 
@@ -274,6 +271,7 @@ public static class CliApp
                 FbmeLicensePath = fbmeLic,
                 FbmpLicensePath = fbmpLic,
                 FbmdrLicensePath = LicenseResolver.ResolveFbmdrLicensePath(instance),
+                Api = ApiCredential.From(instance),
             };
             RunResult result = await Task.Run(() => WorkflowRunner.Run(request, ct), CancellationToken.None).ConfigureAwait(false);
 
@@ -361,7 +359,7 @@ public static class CliApp
                     AuditRevisions(store, trail);
                     string? fbmeLic = LicenseResolver.ResolveFbmeLicensePath(instance);
                     string? fbmpLic = LicenseResolver.ResolveFbmpLicensePath(instance);
-                    CyclePlan plan = CycleService.Prepare(store, Options([]), trail, Environment.UserName,
+                    CyclePlan plan = CycleService.Prepare(store, Options([]), trail, Environment.UserName, WorkflowPolicy.From(instance),
                         wf => NativeValidator.ValidateWorkflow(wf, fbmeLic, fbmpLic));
                     if (plan.HasErrors) return Report([.. plan.Issues]);
                     IReadOnlyList<string> list = given.Length > 0 ? given : CycleService.ScanInput(instance);
@@ -450,6 +448,7 @@ public static class CliApp
                 bool native = !pr.GetValue(noNative) && InitNative(instance, issues);
                 string? fbmeLic = native ? LicenseResolver.ResolveFbmeLicensePath(instance) : null;
                 string? fbmpLic = native ? LicenseResolver.ResolveFbmpLicensePath(instance) : null;
+                WorkflowPolicy? policy = WorkflowPolicy.From(instance);
                 var store = new WorkflowStore(instance.ResolvePath(instance.Resolved.WorkflowsDir));
                 IReadOnlyList<string> ids = only is null ? store.ListIds() : [only];
                 if (ids.Count == 0)
@@ -471,12 +470,8 @@ public static class CliApp
                         continue;
                     }
                     loadedWorkflows.Add(wf);
-                    issues.AddRange(wf.Issues);
-                    issues.AddRange(ConfigValidator.ValidateWorkflow(wf));
-                    if (native)
-                    {
-                        issues.AddRange(NativeValidator.ValidateWorkflow(wf, fbmeLic, fbmpLic));
-                    }
+                    issues.AddRange(ConfigValidator.ValidateWorkflow(
+                        wf, policy, native ? w => NativeValidator.ValidateWorkflow(w, fbmeLic, fbmpLic) : null));
                 }
                 if (native)
                 {
@@ -541,13 +536,12 @@ public static class CliApp
             });
             cmd.Subcommands.Add(schema);
 
-            foreach (string verb in new[] { "sync", "pull", "push" })
+            foreach (string verb in new[] { "sync", "pull" })
             {
                 var remote = new Command(verb, verb switch
                 {
-                    "sync" => "Sync the workflows with the remote API: push local changes, pull remote ones; when both changed, the remote wins.",
-                    "pull" => "Take the remote configs. Local versions are kept in the history.",
-                    _ => "Push local changes, unless the remote changed since the last sync.",
+                    "sync" => "Take the remote configs that changed. Configs are stored in the portal; the agent never sends one. A local change is kept in the history.",
+                    _ => "Take the remote configs, whatever changed locally. Local versions are kept in the history.",
                 });
                 remote.Options.Add(_workflow);
                 remote.SetAction((pr, ct) => RemoteConfigAsync(pr, verb, ct));
@@ -605,7 +599,7 @@ public static class CliApp
             bool native = InitNative(instance, []);
             string? fbmeLic = native ? LicenseResolver.ResolveFbmeLicensePath(instance) : null;
             string? fbmpLic = native ? LicenseResolver.ResolveFbmpLicensePath(instance) : null;
-            var sync = new ConfigSync(store, api, trail, agentId, Environment.UserName, _env,
+            var sync = new ConfigSync(store, api, trail, Environment.UserName, _env, WorkflowPolicy.From(instance),
                 native ? wf => NativeValidator.ValidateWorkflow(wf, fbmeLic, fbmpLic) : null);
             return new RemoteParts(instance, inst, trail, api, sync, agentId);
         }
@@ -626,15 +620,14 @@ public static class CliApp
                         SyncResult r = verb switch
                         {
                             "sync" => await remote.Sync.SyncAsync(id, ct).ConfigureAwait(false),
-                            "pull" => await remote.Sync.PullAsync(id, ct).ConfigureAwait(false),
-                            _ => await remote.Sync.PushOnlyAsync(id, ct).ConfigureAwait(false),
+                            _ => await remote.Sync.PullAsync(id, ct).ConfigureAwait(false),
                         };
                         _out.WriteLine($"{id}: {r.Outcome.ToString().ToLowerInvariant()}{(r.Message is null ? "" : ": " + r.Message)}");
                         foreach (ConfigIssue issue in r.Issues.Where(i => i.Severity == IssueSeverity.Error))
                         {
                             _err.WriteLine($"  {issue}");
                         }
-                        if (r.Outcome is SyncOutcome.Failed or SyncOutcome.PullRejected or SyncOutcome.Conflict)
+                        if (r.Outcome is SyncOutcome.Failed or SyncOutcome.PullRejected)
                         {
                             code = ExitCodes.Failed;
                         }

@@ -54,6 +54,7 @@ Platforms: macOS ARM64 (macOS 15+), Linux x64 and ARM64. Windows x64 is built an
   - [config-sync.md](docs/features/config-sync.md): keeping configs in step with fbmcp-c
   - [audit-trail.md](docs/features/audit-trail.md): the signed, hash-chained trail
   - [safety.md](docs/features/safety.md): input roots, instance ids, secrets
+  - [workflow-policy.md](docs/features/workflow-policy.md): what a pulled workflow may load, read, write and send to (remote mode)
   - [native-interop.md](docs/features/native-interop.md): building, loading and checking the native libraries
   - [licensing.md](docs/features/licensing.md): offline licenses for fbmcp-w, fbme, fbmp and fbmdr
   - [deployment.md](docs/features/deployment.md): packages, platforms, running as a service

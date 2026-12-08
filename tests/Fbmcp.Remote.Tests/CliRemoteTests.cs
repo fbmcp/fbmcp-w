@@ -35,28 +35,28 @@ public sealed class CliRemoteTests : IDisposable
     private (int Code, string Out, string Err) Run(params string[] args) => Run(CancellationToken.None, args);
 
     [Fact]
-    public void Config_sync_pushes_then_reports_unchanged()
+    public void Config_sync_pulls_then_reports_unchanged()
     {
+        _fx.Api.SetConfig("wf", RemoteFixture.Workflow(parser: "jsonl"));
+
         var first = Run("config", "sync");
         var second = Run("config", "sync", "-w", "wf");
 
         Assert.True(first.Code == ExitCodes.Ok, first.Err);
-        Assert.Contains("wf: pushed", first.Out, StringComparison.Ordinal);
+        // The fixture's local file was never synced, so it counts as a local change: kept in history, remote taken.
+        Assert.Contains("wf: remotewon", first.Out, StringComparison.Ordinal);
+        Assert.Contains("config.pulled", _fx.AuditTypes());
         Assert.Contains("wf: unchanged", second.Out, StringComparison.Ordinal);
         Assert.Contains("command.finished", _fx.AuditTypes());
     }
 
     [Fact]
-    public void Config_push_refuses_a_remote_change_and_exits_1()
+    public void There_is_no_config_push_command()
     {
-        Run("config", "sync");
-        _fx.WriteLocal(RemoteFixture.Workflow(parser: "logfmt"));
-        _fx.Api.SetConfig("wf", RemoteFixture.Workflow(parser: "jsonl"));
+        var (code, _, _) = Run("config", "push");
 
-        var (code, output, _) = Run("config", "push");
-
-        Assert.Equal(ExitCodes.Failed, code);
-        Assert.Contains("wf: conflict", output, StringComparison.Ordinal);
+        Assert.NotEqual(ExitCodes.Ok, code);
+        Assert.DoesNotContain(_fx.Api.Requests, r => r.Method == "PUT");
     }
 
     [Fact]

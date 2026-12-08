@@ -12,7 +12,7 @@ Every feature is reached through one program, `fbmcp` (`src/Fbmcp.Cli/CliApp.cs`
 | `fbmcp validate [-w <id>] [--set k=v] [--no-native]` | Checks the instance config and the workflows. `--no-native` skips the checks that load the libraries. | yes, when the trail can be written |
 | `fbmcp config show [-w <id>] [--set k=v] [--sources]` | Prints the effective config, defaults filled in, `${env:}` references not expanded. `--sources` shows which layer set each value. | no |
 | `fbmcp config schema instance\|workflow` | Prints a JSON Schema. | no |
-| `fbmcp config sync\|pull\|push [-w <id>]` | Syncs workflow configs with fbmcp-c. | yes |
+| `fbmcp config sync\|pull [-w <id>]` | Pulls workflow configs from fbmcp-c. | yes |
 | `fbmcp config diff -w <id>` | Shows how the local config differs from the remote one, secrets hidden. | no, but needs a writable trail |
 | `fbmcp workflow list` | Lists the workflow files with their latest revision and hash. | no |
 | `fbmcp workflow history <id>` | Lists the saved revisions, oldest first. | no |

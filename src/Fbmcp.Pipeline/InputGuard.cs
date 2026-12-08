@@ -69,30 +69,11 @@ public static class InputGuard
         return ArchiveHashes.GetOrAdd(key, k => new Lazy<string>(() => Sha256(k.Path))).Value;
     }
 
-    private static StringComparison PathComparison =>
-        OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+    private static StringComparison PathComparison => Fbmcp.Config.Loading.RealPaths.Comparison;
 
     private static string WithSeparator(string path) =>
         path.EndsWith(Path.DirectorySeparatorChar) ? path : path + Path.DirectorySeparatorChar;
 
     /// <summary>The path with every symbolic link on the way followed.</summary>
-    internal static string RealPath(string full)
-    {
-        string? root = Path.GetPathRoot(full);
-        if (root is null)
-        {
-            return full;
-        }
-        string current = root;
-        foreach (string part in full[root.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
-        {
-            current = Path.Combine(current, part);
-            FileSystemInfo info = Directory.Exists(current) ? new DirectoryInfo(current) : new FileInfo(current);
-            if (info.Exists && info.LinkTarget is not null && info.ResolveLinkTarget(returnFinalTarget: true) is { } target)
-            {
-                current = target.FullName;
-            }
-        }
-        return current;
-    }
+    internal static string RealPath(string full) => Fbmcp.Config.Loading.RealPaths.Of(full);
 }

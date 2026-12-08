@@ -28,7 +28,7 @@ internal sealed class RemoteFixture : IDisposable
         File.WriteAllText(ConfigFile, $$"""
             {
               "instanceId": "agent-1",
-              "runtime": { "maxConcurrentRuns": 2, "allowedInputRoots": [ "./in" ] },
+              "runtime": { "maxConcurrentRuns": 2, "allowedInputRoots": [ "./in" ], "allowedOutputRoots": [ "./workflows/out" ] },
               "audit": { "hmacKey": "${env:FBMCP_AUDIT_KEY}" },
               "remote": { "enabled": true, "baseUrl": "https://api.example.test", "auth": { "token": "${env:FBMCP_API_TOKEN}" }, "workflows": [ {{workflows}} ] }
             }
@@ -60,7 +60,7 @@ internal sealed class RemoteFixture : IDisposable
             new RetryPolicy { MaxAttempts = 3, FirstDelay = TimeSpan.FromMilliseconds(5), MaxDelay = TimeSpan.FromMilliseconds(20) });
 
     public ConfigSync Sync(HttpRemoteApi client, WorkflowStore? store = null, Dictionary<string, string>? env = null) =>
-        new(store ?? Store(), client, Trail(), "agent-1", "tester", env ?? Env, wf => NativeValidator.ValidateWorkflow(wf));
+        new(store ?? Store(), client, Trail(), "tester", env ?? Env, WorkflowPolicy.From(Instance()), wf => NativeValidator.ValidateWorkflow(wf));
 
     public string WorkflowFile(string id = "wf") => Path.Combine(Root, "workflows", id + ".json");
 

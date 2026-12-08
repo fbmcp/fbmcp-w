@@ -58,7 +58,7 @@ native libraries are found and loaded at run time by `Fbmcp.Native` (see [featur
 | Project | Responsibility | Key files |
 |---|---|---|
 | `src/Fbmcp.Native` | Finds and loads the three libraries and libzstd, wraps every native handle in a `SafeHandle`, and checks their versions. The libraries' C# mirrors come from their own repositories as project references, so there is one copy of each. | `NativeLibraries.cs`, `Fbme/FbmeContext.cs`, `Fbmp/FbmpSession.cs`, `Fbmp/FbmpResults.cs`, `Fbmp/FbmpPluginRegistry.cs`, `Zstd.cs`, `Utf8Arena.cs` |
-| `src/Fbmcp.Config` | The two config files as C# models, license verification, loading with layers and `${env:}` references, the canonical hash, the workflow history, validation (own rules and native checks), the JSON Schemas, and the mapping from config keys to native structs and to the fbmdr config. | `Loading/ConfigLoader.cs`, `Loading/ConfigLayers.cs`, `Loading/CanonicalJson.cs`, `Store/WorkflowStore.cs`, `Validation/ConfigValidator.cs`, `Validation/NativeValidator.cs`, `Native/NativeMapping.cs`, `Native/ReportColumns.cs`, `Licensing/*.cs` |
+| `src/Fbmcp.Config` | The two config files as C# models, license verification, loading with layers and `${env:}` references, the canonical hash, the workflow history, validation (own rules, the remote-mode workflow policy and native checks), the JSON Schemas, and the mapping from config keys to native structs and to the fbmdr config. | `Loading/ConfigLoader.cs`, `Loading/ConfigLayers.cs`, `Loading/CanonicalJson.cs`, `Store/WorkflowStore.cs`, `Validation/ConfigValidator.cs`, `Validation/WorkflowPolicy.cs`, `Validation/NativeValidator.cs`, `Native/NativeMapping.cs`, `Native/ReportColumns.cs`, `Licensing/*.cs` |
 | `src/Fbmcp.Audit` | The hash-chained, signed audit trail: the entry format, the locked writer, the verifier and export, and config diffs with secrets hidden. | `AuditEntry.cs`, `AuditTrail.cs`, `AuditVerifier.cs`, `JsonDiff.cs` |
 | `src/Fbmcp.Pipeline` | A run and a cycle. Input checks, terminals, the extract strategies with the fbme-to-fbmp bridge, the report stage (fbmdr and segments), summaries, categories, rules, output locks, results, events, backups, the sandbox. | `WorkflowRunner.cs`, `Extraction.cs`, `ReportSink.cs`, `NdjsonRecordWriter.cs`, `Segments/*.cs`, `Summary.cs`, `Categories.cs`, `Rules/*.cs`, `TerminalResolver.cs`, `Cycle.cs`, `Sandbox/SandboxRunner.cs` |
 | `src/Fbmcp.Remote` | The agent side of fbmcp-c's API: the HTTP client with retries, config sync, the serve loop with claims and leases, the run event stream, the ledger of finished work, audit shipping. | `HttpRemoteApi.cs`, `ConfigSync.cs`, `AgentService.cs`, `RemoteEventsObserver.cs`, `WorkLedger.cs`, `AuditShipper.cs`, `Contract.cs` |
@@ -153,8 +153,9 @@ sequenceDiagram
   A->>H: register (licenses, workflows, version)
   H->>C: POST /agents/{id}/register
   loop forever
-    A->>S: sync workflow configs
+    A->>S: sync workflow configs (pull only)
     S->>C: GET /workflows/{id}/config (ETag)
+    S->>S: validate, WorkflowPolicy, native checks, then write
     A->>H: poll for work
     H->>C: GET /agents/{id}/work?wait=N
     C-->>A: work item
@@ -181,6 +182,10 @@ sequenceDiagram
   `tests/Fbmcp.Native.Tests/AbiTests.cs` compares them with the C# mirrors.
 - **Defaults are the native libraries' defaults.** A key left out behaves as the library does without it.
 - **Outbound only.** The agent never listens on a port. Without TLS it talks only to a loopback address.
+- **Pulled configs are not trusted.** In remote mode, `Validation/WorkflowPolicy.cs` checks every workflow against
+  the instance config's allow-lists (plugins, environment variables, output folders, report hosts) before it is
+  written and before it runs, and before the native checks load any plugin
+  ([features/workflow-policy.md](features/workflow-policy.md)).
 - **Packages are NativeAOT.** Every project is AOT-compatible, and JSON uses source generation. Only the CLI turns AOT
   on (`-p:FbmcpAot=true`).
 

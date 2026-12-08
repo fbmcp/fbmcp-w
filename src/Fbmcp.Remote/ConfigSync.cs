@@ -20,9 +20,6 @@ public enum SyncOutcome
     /// <summary>Neither side has the workflow.</summary>
     Nothing,
 
-    /// <summary>The local change was pushed.</summary>
-    Pushed,
-
     /// <summary>The remote change was pulled.</summary>
     Pulled,
 
@@ -31,9 +28,6 @@ public enum SyncOutcome
 
     /// <summary>The remote config failed validation; the local one was kept.</summary>
     PullRejected,
-
-    /// <summary>A push was refused because the remote changed (push only; sync resolves this).</summary>
-    Conflict,
 
     /// <summary>The API could not be reached or answered with an error.</summary>
     Failed,
@@ -45,13 +39,11 @@ public sealed record SyncResult(string WorkflowId, SyncOutcome Outcome, string? 
 }
 
 /// <summary>
-/// Keeps local workflow files and the remote API in step (docs/features/config-sync.md). Per workflow it
-/// remembers the hash both sides last agreed on (the base, in <c>history/&lt;id&gt;.sync.json</c>):
-/// <list type="bullet">
-/// <item>only local changed → push;</item>
-/// <item>only remote changed → pull;</item>
-/// <item>both changed → the remote wins; the local version is recorded as <c>local-overridden</c>.</item>
-/// </list>
+/// Keeps local workflow files in step with the remote API (docs/features/config-sync.md). The remote is the only
+/// source: configs are stored in the portal, and the agent never sends one (an agent token must not be able to change
+/// what other agents run). Per workflow it remembers the hash it last took (the base, in
+/// <c>history/&lt;id&gt;.sync.json</c>). When the remote differs, it is pulled; a local change since the base is kept
+/// in the history as <c>local-overridden</c>.
 /// A pulled config is validated before it is written; an invalid one is rejected and the local file kept.
 /// Every outcome is recorded in the audit trail. Sync ignores <c>FBMCP__</c> overrides.
 /// </summary>
@@ -60,23 +52,24 @@ public sealed class ConfigSync
     private readonly WorkflowStore _store;
     private readonly IRemoteApi _api;
     private readonly AuditTrail _trail;
-    private readonly string _agentId;
     private readonly string _actor;
     private readonly LoadOptions _options;
+    private readonly WorkflowPolicy? _policy;
     private readonly Func<LoadedConfig<WorkflowConfig>, IReadOnlyList<ConfigIssue>>? _nativeCheck;
 
     /// <param name="environment">For <c>${env:}</c> references while validating. <c>FBMCP__</c> overrides are dropped.</param>
+    /// <param name="policy">What a workflow may do on this instance (WorkflowPolicy); null when it is not in remote mode.</param>
     /// <param name="nativeCheck">Extra checks with the native libraries for pulled configs (NativeValidator), if loaded.</param>
     public ConfigSync(
-        WorkflowStore store, IRemoteApi api, AuditTrail trail, string agentId, string actor,
-        IReadOnlyDictionary<string, string> environment,
+        WorkflowStore store, IRemoteApi api, AuditTrail trail, string actor,
+        IReadOnlyDictionary<string, string> environment, WorkflowPolicy? policy,
         Func<LoadedConfig<WorkflowConfig>, IReadOnlyList<ConfigIssue>>? nativeCheck = null)
     {
         _store = store;
         _api = api;
         _trail = trail;
-        _agentId = agentId;
         _actor = actor;
+        _policy = policy;
         _nativeCheck = nativeCheck;
         _options = new LoadOptions
         {
@@ -91,32 +84,18 @@ public sealed class ConfigSync
     {
         try
         {
-            for (int attempt = 0; ; attempt++)
+            State s = await ReadStateAsync(workflowId, ct).ConfigureAwait(false);
+            if (s.Remote is null)
             {
-                State s = await ReadStateAsync(workflowId, ct).ConfigureAwait(false);
-                if (s.Local is null && s.Remote is null) return new SyncResult(workflowId, SyncOutcome.Nothing, null, null);
-                if (s.LocalHash == s.RemoteHash)
-                {
-                    WriteBase(workflowId, s.LocalHash!, s.Remote!.Revision);
-                    return new SyncResult(workflowId, SyncOutcome.Unchanged, s.LocalHash, s.RemoteHash);
-                }
-                if (s.Local is null)
-                {
-                    return Pull(workflowId, s, conflict: false); // No local file: the remote is all there is.
-                }
-                if (s.Remote is null || s.RemoteHash == s.BaseHash)
-                {
-                    try
-                    {
-                        return await PushAsync(workflowId, s, ct).ConfigureAwait(false);
-                    }
-                    catch (RemoteConflictException) when (attempt == 0)
-                    {
-                        continue; // The remote changed meanwhile: look again, now as a conflict.
-                    }
-                }
-                return Pull(workflowId, s, conflict: s.LocalHash != s.BaseHash);
+                return new SyncResult(workflowId, SyncOutcome.Nothing, s.LocalHash, null,
+                    s.Local is null ? null : "the API has no config for this workflow; the local file is never sent: store the config in the portal");
             }
+            if (s.LocalHash == s.RemoteHash)
+            {
+                WriteBase(workflowId, s.LocalHash!, s.Remote.Revision);
+                return new SyncResult(workflowId, SyncOutcome.Unchanged, s.LocalHash, s.RemoteHash);
+            }
+            return Pull(workflowId, s, conflict: s.Local is not null && s.LocalHash != s.BaseHash);
         }
         catch (RemoteApiException ex)
         {
@@ -133,31 +112,6 @@ public sealed class ConfigSync
             if (s.Remote is null) return new SyncResult(workflowId, SyncOutcome.Nothing, s.LocalHash, null, "the API has no config for this workflow");
             if (s.LocalHash == s.RemoteHash) return new SyncResult(workflowId, SyncOutcome.Unchanged, s.LocalHash, s.RemoteHash);
             return Pull(workflowId, s, conflict: s.Local is not null && s.LocalHash != s.BaseHash);
-        }
-        catch (RemoteApiException ex)
-        {
-            return Failed(workflowId, ex);
-        }
-    }
-
-    /// <summary>Pushes the local config, unless the remote changed since the last sync (then: Conflict, nothing changes).</summary>
-    public async Task<SyncResult> PushOnlyAsync(string workflowId, CancellationToken ct)
-    {
-        try
-        {
-            State s = await ReadStateAsync(workflowId, ct).ConfigureAwait(false);
-            if (s.Local is null) return new SyncResult(workflowId, SyncOutcome.Nothing, null, s.RemoteHash, "there is no local workflow file");
-            if (s.LocalHash == s.RemoteHash) return new SyncResult(workflowId, SyncOutcome.Unchanged, s.LocalHash, s.RemoteHash);
-            if (s.Remote is not null && s.RemoteHash != s.BaseHash)
-            {
-                return new SyncResult(workflowId, SyncOutcome.Conflict, s.LocalHash, s.RemoteHash,
-                    "the remote config changed since the last sync; run 'fbmcp config sync' (the remote wins) or 'fbmcp config diff --remote'");
-            }
-            return await PushAsync(workflowId, s, ct).ConfigureAwait(false);
-        }
-        catch (RemoteConflictException ex)
-        {
-            return new SyncResult(workflowId, SyncOutcome.Conflict, null, null, ex.Message);
         }
         catch (RemoteApiException ex)
         {
@@ -208,28 +162,6 @@ public sealed class ConfigSync
             remoteHash = "unreadable:" + CanonicalJson.HashText(remote!.Config.ToJsonString());
         }
         return new State(local, local?.Hash, remote, remoteLoaded, remoteHash, ReadBase(id));
-    }
-
-    private async Task<SyncResult> PushAsync(string id, State s, CancellationToken ct)
-    {
-        LoadedConfig<WorkflowConfig> local = s.Local!;
-        IReadOnlyList<ConfigIssue> issues = Validate(local);
-        if (issues.Any(i => i.Severity == IssueSeverity.Error))
-        {
-            return new SyncResult(id, SyncOutcome.Failed, s.LocalHash, s.RemoteHash, "the local config has errors; it was not pushed") { Issues = issues };
-        }
-        var request = new PutWorkflowConfigRequest { Config = Model(local), Hash = s.LocalHash, AgentId = _agentId, Actor = _actor };
-        WorkflowConfigDocument stored = await _api.PutConfigAsync(id, request, s.Remote?.ETag, ct).ConfigureAwait(false);
-        WriteBase(id, s.LocalHash!, stored.Revision);
-        _trail.Append("config.pushed", new JsonObject
-        {
-            ["workflowId"] = id,
-            ["hash"] = s.LocalHash,
-            ["remoteRevision"] = stored.Revision,
-            ["previousRemoteHash"] = s.RemoteHash,
-            ["changes"] = JsonDiff.Diff(s.RemoteLoaded?.Config is null ? null : Model(s.RemoteLoaded), Model(local)),
-        }, actor: _actor);
-        return new SyncResult(id, SyncOutcome.Pushed, s.LocalHash, s.LocalHash, $"pushed as remote revision {stored.Revision}");
     }
 
     private SyncResult Pull(string id, State s, bool conflict)
@@ -291,15 +223,8 @@ public sealed class ConfigSync
         return new SyncResult(id, SyncOutcome.Failed, null, null, ex.Message);
     }
 
-    private List<ConfigIssue> Validate(LoadedConfig<WorkflowConfig> wf)
-    {
-        var issues = wf.Issues.Concat(ConfigValidator.ValidateWorkflow(wf)).ToList();
-        if (_nativeCheck is not null && !issues.Any(i => i.Severity == IssueSeverity.Error))
-        {
-            issues.AddRange(_nativeCheck(wf));
-        }
-        return issues;
-    }
+    /// <summary>All checks of a workflow on this instance: its own issues, the validator, the policy, then the native check.</summary>
+    public List<ConfigIssue> Validate(LoadedConfig<WorkflowConfig> wf) => ConfigValidator.ValidateWorkflow(wf, _policy, _nativeCheck);
 
     private static JsonObject WithRevision(WorkflowConfigDocument doc)
     {

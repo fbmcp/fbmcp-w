@@ -20,14 +20,6 @@ public sealed record WorkflowConfigDocument
     public string? ETag { get; set; }
 }
 
-public sealed record PutWorkflowConfigRequest
-{
-    public JsonObject Config { get; set; } = [];
-    public string? Hash { get; set; }
-    public string? AgentId { get; set; }
-    public string? Actor { get; set; }
-}
-
 public sealed record NativeVersionsDto
 {
     public string? Fbme { get; set; }
@@ -149,7 +141,6 @@ public sealed record AuditBatchResult
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     PropertyNameCaseInsensitive = true)]
 [JsonSerializable(typeof(WorkflowConfigDocument))]
-[JsonSerializable(typeof(PutWorkflowConfigRequest))]
 [JsonSerializable(typeof(ModuleLicenseDto))]
 [JsonSerializable(typeof(AgentLicensesDto))]
 [JsonSerializable(typeof(AgentRegistration))]

@@ -15,7 +15,7 @@ siblings in one folder.
 | **daph** | The portal: charts of what was found, the rows, runs, dashboards and settings. | Angular single-page app |
 | **fbmcp-ai** | AI access: fbmcp-assist (daph's AI mode), fbmcp-query and fbmcp-admin beside fbmcp-c, and local MCP servers. fbmcp-w-mcp runs fbmcp-w's pipeline on local archives. | .NET 10, C# MCP SDK |
 | **fbmcp-l** | License keys and issuing. fbmcp-w checks its own license and passes each library its license. | .NET 10 |
-| **fbmcp-docker** | Builds fbmcp-w with the three libraries into an image, and runs a demo agent beside fbmcp-c. | Docker Compose |
+| **fbmcp-docker** | Builds fbmcp-w with the three libraries into an image, and can run one agent beside fbmcp-c. | Docker Compose |
 
 ## How fbmcp-w connects
 
@@ -42,8 +42,10 @@ flowchart LR
   records to fbmdr or to its own segment encoder. See [native-interop.md](features/native-interop.md).
 - **Agent API.** fbmcp-w only makes outbound HTTPS calls to fbmcp-c; nothing connects in. The contract is
   `docs/api/openapi.yaml` in this repository. fbmcp-c keeps a copy of it (`fbmcp-c/docs/api/agent-contract.yaml`) and
-  implements it. It covers config sync, long-polling for work, claims and leases, run events, and audit batches. See
-  [remote-agent.md](features/remote-agent.md).
+  implements it. It covers config pulls, long-polling for work, claims and leases, run events, and audit batches. See
+  [remote-agent.md](features/remote-agent.md). An agent only reads configs, and only of the workflows it registered;
+  configs are stored through daph or fbmcp-admin. Each pulled config must pass the agent's own
+  [workflow policy](features/workflow-policy.md) before it is written or run.
 - **Ingest API.** A workflow reporter of type `http` whose URL ends in `/ingest/rows` is taken out of fbmdr and sent by
   fbmcp-w as compressed binary segments to `/ingest/segments` ([segments.md](features/segments.md)). Summaries,
   categories, rules, and rows when segments are turned off, go through fbmdr's own http reporter as JSON.
@@ -61,7 +63,7 @@ sequenceDiagram
 
   W->>C: register (instance id, workflows, licenses)
   loop
-    W->>C: sync configs
+    W->>C: pull configs (checked by the workflow policy)
     D->>C: an operator starts a run
     W->>C: long-poll, claim
     W->>W: WorkflowRunner.Run

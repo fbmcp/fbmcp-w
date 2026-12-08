@@ -36,6 +36,10 @@ public static class WorkflowRunner
         WorkflowConfig workflow = request.Workflow.Resolved is { } r && !request.Workflow.HasErrors
             ? r
             : throw new ArgumentException("The workflow has config errors; validate it first.", nameof(request));
+        if (request.Api is { } api)
+        {
+            workflow = api.Attach(workflow);
+        }
 
         string runId = request.RunId ?? RunIds.New();
         string runDir = Path.Combine(Path.GetFullPath(request.WorkDir), "runs", runId);

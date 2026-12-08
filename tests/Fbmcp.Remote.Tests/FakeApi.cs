@@ -43,7 +43,6 @@ internal sealed partial class FakeApi : HttpMessageHandler
     public bool Down { get; set; }
 
     /// <summary>Called on a PUT before it is applied (to change the remote "concurrently").</summary>
-    public Action<string>? BeforePut { get; set; }
 
     public List<(string Method, string Path, HttpRequestMessage Request)> Requests { get; } = [];
     public List<AgentRegistration> Registrations { get; } = [];
@@ -162,32 +161,7 @@ internal sealed partial class FakeApi : HttpMessageHandler
                 var latest = Revisions(id).LastOrDefault();
                 return latest is null ? new HttpResponseMessage(HttpStatusCode.NotFound) : Doc(latest);
             }
-            Monitor.Exit(_gate);
-            try
-            {
-                BeforePut?.Invoke(id);
-            }
-            finally
-            {
-                Monitor.Enter(_gate);
-            }
-            var latestNow = Revisions(id).LastOrDefault();
-            string? ifMatch = request.Headers.IfMatch.FirstOrDefault()?.Tag;
-            bool create = request.Headers.IfNoneMatch.Any(t => t == System.Net.Http.Headers.EntityTagHeaderValue.Any);
-            if ((create && latestNow is not null) || (!create && latestNow?.ETag != ifMatch))
-            {
-                return new HttpResponseMessage(HttpStatusCode.PreconditionFailed);
-            }
-            var put = JsonSerializer.Deserialize(body!, RemoteJsonContext.Default.PutWorkflowConfigRequest)!;
-            Monitor.Exit(_gate);
-            try
-            {
-                return Doc(SetConfig(id, put.Config, put.Actor ?? "agent"));
-            }
-            finally
-            {
-                Monitor.Enter(_gate);
-            }
+            return new HttpResponseMessage(HttpStatusCode.MethodNotAllowed); // Agents never store configs.
         }
         if ((m = RegisterPath().Match(path)).Success)
         {

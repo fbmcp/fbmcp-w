@@ -90,23 +90,6 @@ public sealed class ClientTests : IDisposable
     }
 
     [Fact]
-    public async Task Puts_use_if_none_match_to_create_and_if_match_to_update()
-    {
-        using HttpRemoteApi api = _fx.Client();
-        var request = new PutWorkflowConfigRequest { Config = RemoteFixture.Workflow() };
-
-        WorkflowConfigDocument first = await api.PutConfigAsync("wf", request, null, CancellationToken.None);
-        Assert.Equal(1, first.Revision);
-        Assert.NotNull(first.ETag);
-
-        await Assert.ThrowsAsync<RemoteConflictException>(() => api.PutConfigAsync("wf", request, null, CancellationToken.None));
-        await Assert.ThrowsAsync<RemoteConflictException>(() => api.PutConfigAsync("wf", request, "\"stale\"", CancellationToken.None));
-
-        WorkflowConfigDocument second = await api.PutConfigAsync("wf", request, first.ETag, CancellationToken.None);
-        Assert.Equal(2, second.Revision);
-    }
-
-    [Fact]
     public async Task Empty_answers_become_null()
     {
         using HttpRemoteApi api = _fx.Client();

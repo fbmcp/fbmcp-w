@@ -115,6 +115,28 @@ public static partial class ConfigValidator
             v.Warning("cycle.inputDir", $"folder '{dir}' does not exist");
     }
 
+    /// <summary>
+    /// Every check of a workflow before it runs: its load issues, <see cref="ValidateWorkflow(LoadedConfig{WorkflowConfig})"/>,
+    /// the instance's <paramref name="policy"/> (remote mode), then <paramref name="nativeCheck"/> if nothing failed so far.
+    /// The policy goes before the native check because that one loads <c>parse.plugins</c>.
+    /// </summary>
+    public static List<ConfigIssue> ValidateWorkflow(
+        LoadedConfig<WorkflowConfig> loaded, WorkflowPolicy? policy,
+        Func<LoadedConfig<WorkflowConfig>, IReadOnlyList<ConfigIssue>>? nativeCheck)
+    {
+        ArgumentNullException.ThrowIfNull(loaded);
+        var issues = loaded.Issues.Concat(ValidateWorkflow(loaded)).ToList();
+        if (policy is not null)
+        {
+            issues.AddRange(policy.Check(loaded));
+        }
+        if (nativeCheck is not null && !issues.Any(i => i.Severity == IssueSeverity.Error))
+        {
+            issues.AddRange(nativeCheck(loaded));
+        }
+        return issues;
+    }
+
     public static IReadOnlyList<ConfigIssue> ValidateWorkflow(LoadedConfig<WorkflowConfig> loaded)
     {
         ArgumentNullException.ThrowIfNull(loaded);

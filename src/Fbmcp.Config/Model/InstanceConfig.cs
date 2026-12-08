@@ -101,6 +101,18 @@ public sealed record RuntimeConfig
 
     [Description("Archives must be under one of these folders. Empty means no limit; required in remote mode.")]
     public IReadOnlyList<string> AllowedInputRoots { get; set; } = [];
+
+    [Description("Remote mode: the only parser plugins, reporter plugins and plugin folders a workflow may load. Empty means none.")]
+    public IReadOnlyList<string> AllowedPlugins { get; set; } = [];
+
+    [Description("Remote mode: the only environment variables a workflow may read with ${env:NAME}. The API token, the audit key and KEYCLOAK_* are never allowed.")]
+    public IReadOnlyList<string> AllowedEnv { get; set; } = [];
+
+    [Description("Remote mode: reporter files (path, dead_letter_path, ca_file) must be under one of these folders. workDir is always allowed.")]
+    public IReadOnlyList<string> AllowedOutputRoots { get; set; } = [];
+
+    [Description("Remote mode: the hosts reporters may send to (url and proxy). The remote API's host is always allowed.")]
+    public IReadOnlyList<string> AllowedReportHosts { get; set; } = [];
 }
 
 /// <summary>Where the native libraries are. Each value is a file or a folder; null uses the default.</summary>

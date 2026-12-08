@@ -10,10 +10,11 @@ A category counts the findings a workflow cares about, per UTC day, apart from t
     { "name": "exception", "attr": "msg", "regex": "^\\s*(?<value>[\\w.]+Exception)", "fallback": "(none)" },
     { "name": "code", "attr": "code", "maxValues": 20 }
   ],
-  "reporters": [ { "type": "http", "url": "https://fbmcp-c.example/ingest/categories",
-                   "auth": { "type": "bearer", "token": "${env:FBMCP_API_TOKEN}" } } ]
+  "reporters": [ { "type": "http", "url": "https://fbmcp-c.example/ingest/categories" } ]
 }
 ```
+
+fbmcp-w adds the agent's own credential to every http reporter whose URL is on `remote.baseUrl` (same scheme, host and port). A config never names the token; the [workflow policy](workflow-policy.md) refuses `${env:FBMCP_API_TOKEN}`.
 
 | Field | Meaning |
 |---|---|

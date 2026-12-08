@@ -64,6 +64,9 @@ public sealed record CycleRequest
     public string? FbmpLicensePath { get; init; }
 
     public string? FbmdrLicensePath { get; init; }
+
+    /// <summary>In remote mode, the agent's credential for fbmcp-c (<see cref="RunRequest.Api"/>).</summary>
+    public ApiCredential? Api { get; init; }
 }
 
 public sealed record CycleRunSummary
@@ -167,6 +170,7 @@ public static class CycleRunner
                 FbmeLicensePath = request.FbmeLicensePath,
                 FbmpLicensePath = request.FbmpLicensePath,
                 FbmdrLicensePath = request.FbmdrLicensePath,
+                Api = request.Api,
             }));
         }
 
@@ -393,7 +397,7 @@ public static class CycleService
     /// records each as a history revision. One invalid workflow stops the cycle before anything is read.
     /// </summary>
     public static CyclePlan Prepare(
-        WorkflowStore store, LoadOptions options, AuditTrail trail, string actor,
+        WorkflowStore store, LoadOptions options, AuditTrail trail, string actor, WorkflowPolicy? policy,
         Func<LoadedConfig<WorkflowConfig>, IReadOnlyList<ConfigIssue>>? nativeCheck)
     {
         ArgumentNullException.ThrowIfNull(store);
@@ -408,11 +412,7 @@ public static class CycleService
         foreach (string id in ids)
         {
             LoadedConfig<WorkflowConfig> wf = store.Load(id, options);
-            var own = wf.Issues.Concat(ConfigValidator.ValidateWorkflow(wf)).ToList();
-            if (nativeCheck is not null && !own.Any(i => i.Severity == IssueSeverity.Error))
-            {
-                own.AddRange(nativeCheck(wf));
-            }
+            var own = ConfigValidator.ValidateWorkflow(wf, policy, nativeCheck);
             AuditEvents.ConfigValidated(trail, wf, own, actor);
             issues.AddRange(own);
             loaded.Add(wf);
@@ -451,6 +451,7 @@ public static class CycleService
             FbmeLicensePath = LicenseResolver.ResolveFbmeLicensePath(instance),
             FbmpLicensePath = LicenseResolver.ResolveFbmpLicensePath(instance),
             FbmdrLicensePath = LicenseResolver.ResolveFbmdrLicensePath(instance),
+            Api = ApiCredential.From(instance),
         };
     }
 
@@ -518,7 +519,7 @@ public sealed class CycleScheduler
         if (archives.Count == 0) return null;
         var store = new WorkflowStore(_instance.ResolvePath(_instance.Resolved!.WorkflowsDir));
         AuditEvents.RecordRevisions(store, _trail);
-        CyclePlan plan = CycleService.Prepare(store, new LoadOptions { Environment = _environment }, _trail, Actor, _nativeCheck);
+        CyclePlan plan = CycleService.Prepare(store, new LoadOptions { Environment = _environment }, _trail, Actor, WorkflowPolicy.From(_instance), _nativeCheck);
         if (plan.HasErrors)
         {
             Log($"cycle skipped: {archives.Count} archive(s) wait, but the workflows have errors: " +

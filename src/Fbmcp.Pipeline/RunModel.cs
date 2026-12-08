@@ -40,6 +40,12 @@ public sealed record RunRequest
     /// <summary>The instance's backup folder (absolute), reported on every row.</summary>
     public string BackupDir { get; init; } = "";
 
+    /// <summary>
+    /// In remote mode, the agent's credential for fbmcp-c. It is attached to the http reporters that send to fbmcp-c,
+    /// so workflow configs never name the token (docs/features/workflow-policy.md).
+    /// </summary>
+    public ApiCredential? Api { get; init; }
+
     public string? FbmeLicensePath { get; init; }
 
     public string? FbmpLicensePath { get; init; }

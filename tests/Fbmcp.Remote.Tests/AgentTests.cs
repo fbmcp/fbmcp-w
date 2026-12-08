@@ -276,7 +276,7 @@ public sealed class AgentTests : IDisposable
         List<string> audit = _fx.AuditTypes();
         Assert.Equal("agent.stopped", audit[^1]);
         Assert.Equal(audit.Count, _fx.Api.Audit.Count); // Everything was sent, through the last entry.
-        Assert.Equal(1L, _fx.Api.Latest("wf")!.Revision); // The local workflow was pushed at startup.
+        Assert.Null(_fx.Api.Latest("wf")); // The local workflow is never sent.
         _fx.AssertAuditVerifies();
     }
 

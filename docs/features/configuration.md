@@ -78,7 +78,7 @@ Any string may hold `${env:NAME}` or `${env:NAME:-default}` (`Config/Loading/Env
 
 Validation has two passes:
 
-1. **fbmcp-w's rules** (`Config/Validation/ConfigValidator.cs`). Examples: `instanceId` must be 1-128 letters, digits, `.`, `_` or `-`. Remote mode needs `runtime.allowedInputRoots`. An attribute cannot take a standard column's name. A terminal pattern needs a group. Unknown settings of built-in parsers are warnings, because fbmp ignores them silently (`Validation/ParserCatalog.cs`).
+1. **fbmcp-w's rules** (`Config/Validation/ConfigValidator.cs`). Examples: `instanceId` must be 1-128 letters, digits, `.`, `_` or `-`. Remote mode needs `runtime.allowedInputRoots`. In remote mode, the [workflow policy](workflow-policy.md) also checks each workflow against `runtime.allowedPlugins`, `allowedEnv`, `allowedOutputRoots` and `allowedReportHosts`. An attribute cannot take a standard column's name. A terminal pattern needs a group. Unknown settings of built-in parsers are warnings, because fbmp ignores them silently (`Validation/ParserCatalog.cs`).
 2. **The native libraries** (`Config/Validation/NativeValidator.cs`). They build the fbme context, the fbmp session with its filter, and the fbmdr context, exactly as a run would. A wrong parser name, a bad regex or a bad reporter is caught here. Two workflows may not bring different plugins for the same parser name.
 
 A run, a cycle and a pulled config are validated with both passes before anything is read or written.

@@ -24,6 +24,36 @@ public static partial class EnvReferences
         return copy;
     }
 
+    /// <summary>Every reference in <paramref name="root"/>: the key path of the string that holds it and the variable name.</summary>
+    public static IReadOnlyList<(string Path, string Name)> Find(JsonNode root)
+    {
+        var found = new List<(string, string)>();
+        Collect(root, "", found);
+        return found;
+    }
+
+    private static void Collect(JsonNode node, string path, List<(string, string)> found)
+    {
+        switch (node)
+        {
+            case JsonObject obj:
+                foreach (var (key, child) in obj)
+                {
+                    if (child is not null) Collect(child, path.Length == 0 ? key : $"{path}.{key}", found);
+                }
+                break;
+            case JsonArray arr:
+                for (int i = 0; i < arr.Count; i++)
+                {
+                    if (arr[i] is { } child) Collect(child, $"{path}[{i}]", found);
+                }
+                break;
+            case JsonValue v when v.TryGetValue(out string? text):
+                foreach (Match m in Reference().Matches(text)) found.Add((path, m.Groups[1].Value));
+                break;
+        }
+    }
+
     /// <summary>True if the text contains at least one reference.</summary>
     public static bool HasReference(string text) => Reference().IsMatch(text);
 
