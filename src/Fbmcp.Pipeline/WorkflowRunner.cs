@@ -68,6 +68,7 @@ public static class WorkflowRunner
         string? error = null;
         // A snapshot run ends with a commit or an abort to fbmcp-c (docs/features/datasets.md).
         Segments.SegmentTarget? snapshot = null;
+        Segments.SegmentTarget? runReport = null;
         DateTimeOffset started = DateTimeOffset.UtcNow;
 
         events.Emit(RunEventTypes.RunStarted, new JsonObject
@@ -162,6 +163,7 @@ public static class WorkflowRunner
 
                 string fbmdrConfig = NativeMapping.ToFbmdrConfig(workflow.Report, request.Workflow.ResolvePath);
                 // Rows for fbmcp-c travel as segments; fbmdr keeps the other destinations (docs/features/segments.md).
+                if (request.ReportRun && request.Sandbox is null) runReport = Segments.SegmentRoute.Runs(fbmdrConfig);
                 (Segments.SegmentTarget? segmentTarget, string? otherReporters) = Segments.SegmentRoute.Split(fbmdrConfig);
                 if (workflow.Dataset is { Mode: DatasetMode.Snapshot } && request.Sandbox is null)
                 {
@@ -377,6 +379,12 @@ public static class WorkflowRunner
             Warnings = warnings,
         };
         WriteRunRecord(request, result, runDir);
+        if (runReport is not null)
+        {
+            // A failed send is logged, never the run's failure; the run's own result stays as it is.
+            string? failure = Segments.RunReport.Send(runReport, row, result, CancellationToken.None);
+            events.Emit(RunEventTypes.RunReported, new JsonObject { ["error"] = failure });
+        }
         events.Emit(RunEventTypes.RunFinished, new JsonObject
         {
             ["status"] = JsonSerializer.SerializeToNode(status, PipelineJsonContext.Default.RunStatus),

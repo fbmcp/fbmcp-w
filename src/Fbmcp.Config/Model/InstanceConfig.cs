@@ -78,8 +78,8 @@ public sealed record CycleConfig
     [Description("The folder that scheduled cycles and `fbmcp cycle` without --archive take their archives from. Null: only archives passed in.")]
     public string? InputDir { get; set; }
 
-    [Description("File name patterns (* and ?) of the archives in inputDir. Case is ignored.")]
-    public IReadOnlyList<string> Patterns { get; set; } = ["*.cab", "*.zip"];
+    [Description("File name patterns (* and ?) of the files in inputDir. Case is ignored. Programs (by their first bytes or extension) and leftovers (~$ lock files, hidden, .partial and .tmp files) are never read.")]
+    public IReadOnlyList<string> Patterns { get; set; } = ["*"];
 
     [Description("Include the sub-folders of inputDir.")]
     public bool Recursive { get; set; }

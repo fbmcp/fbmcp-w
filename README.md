@@ -51,6 +51,7 @@ Platforms: macOS ARM64 (macOS 15+), Linux x64 and ARM64. Windows x64 is built an
   - [cycles-and-backups.md](docs/features/cycles-and-backups.md): all workflows on a set of archives, then backup
   - [remote-agent.md](docs/features/remote-agent.md): `fbmcp serve` and the agent API
   - [run-stats.md](docs/features/run-stats.md): what each run cost: time, CPU, memory
+  - [run-report.md](docs/features/run-report.md): telling fbmcp-c how cycle and local runs ended
   - [sandbox.md](docs/features/sandbox.md): `fbmcp sandbox`, one config on one input for the portal's sandbox
   - [config-sync.md](docs/features/config-sync.md): keeping configs in step with fbmcp-c
   - [audit-trail.md](docs/features/audit-trail.md): the signed, hash-chained trail

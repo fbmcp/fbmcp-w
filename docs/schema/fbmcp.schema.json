@@ -219,7 +219,7 @@
           "items": {
             "type": "string"
           },
-          "description": "File name patterns (* and ?) of the archives in inputDir. Case is ignored."
+          "description": "File name patterns (* and ?) of the files in inputDir. Case is ignored. Programs (by their first bytes or extension) and leftovers (~$ lock files, hidden, .partial and .tmp files) are never read."
         },
         "recursive": {
           "type": "boolean",

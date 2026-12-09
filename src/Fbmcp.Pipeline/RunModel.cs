@@ -46,6 +46,12 @@ public sealed record RunRequest
     /// </summary>
     public ApiCredential? Api { get; init; }
 
+    /// <summary>
+    /// Send the finished run to fbmcp-c's <c>/ingest/runs</c> (docs/features/run-report.md). For runs that no work item
+    /// started (cycles, <c>fbmcp run</c>): a work item's result goes through <c>run.result</c> instead.
+    /// </summary>
+    public bool ReportRun { get; init; }
+
     public string? FbmeLicensePath { get; init; }
 
     public string? FbmpLicensePath { get; init; }

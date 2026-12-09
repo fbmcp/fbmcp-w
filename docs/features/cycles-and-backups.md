@@ -8,7 +8,12 @@ A cycle runs every workflow in `workflowsDir` on a set of archives, then moves o
 - `fbmcp cycle` takes the ready archives in `cycle.inputDir`.
 - `fbmcp serve` starts a cycle every `cycle.intervalSec` (at least 10) when `cycle.inputDir` is set, with or without fbmcp-c. Each cycle takes one run slot.
 
-An archive in `cycle.inputDir` is ready when its name matches `cycle.patterns` (default `*.cab`, `*.zip`, case ignored), it was not written in the last `cycle.settleSec` seconds (default 30), and it was not backed up before.
+A file in `cycle.inputDir` is ready when its name matches `cycle.patterns` (default `*`: any file, case ignored), it was not written in the last `cycle.settleSec` seconds (default 30), it was not backed up before, and it is not a program or a leftover (`InputFiles.Classify`):
+
+- **Programs** are never read: files that start like a Windows, Linux or macOS program (`MZ`, `ELF`, Mach-O) or a script (`#!`), and the extensions `.exe`, `.dll`, `.so`, `.dylib`, `.msi`, `.bat`, `.cmd`, `.ps1`, `.sh`, `.app`, `.com`, `.scr`, `.vbs` and `.jar`.
+- **Leftovers** are never read: Excel lock files (`~$book.xlsx`, left while a workbook is open), hidden files (a name that starts with `.`, such as `.DS_Store`), `Thumbs.db`, `desktop.ini`, and `.partial`, `.tmp`, `.part` and `.crdownload` files.
+
+Neither is backed up or moved: they stay where they are.
 
 ```jsonc
 "backup": { "dir": "./backup", "mode": "move" },
@@ -18,7 +23,13 @@ An archive in `cycle.inputDir` is ready when its name matches `cycle.patterns` (
 ## Steps
 
 1. **Validate all workflows** with the native checks. One invalid workflow stops the cycle before anything is read or moved. Each workflow is recorded as a history revision.
-2. **Give each workflow its inputs** (`CycleRunner.InputsFor`). A workflow of kind `xlsx` gets the workbooks (`.xlsx`) with a sheet its `extract.sheets` picks; every other kind gets the inputs that are not workbooks. A workflow with no input gets no run (`cycle.workflow.skipped`): an empty run of a snapshot workflow would replace its data with nothing. A workbook that cannot be opened goes to the `xlsx` workflows, so their runs report the error.
+2. **Give each workflow its inputs** (`CycleRunner.InputsFor`). Each file is told apart by its first bytes, not its name: `MSCF` is a CAB, `PK` a ZIP (a workbook when it is named `.xlsx` or `.xlsm`), anything else a plain file. A file that cannot be opened is judged by its name.
+   - `cab`, `cabWithZip` and `cabWithCab` workflows get the CABs; `zip` and `zipWithCab` the ZIPs.
+   - `xlsx` workflows get the workbooks with a sheet their `extract.sheets` picks. A workbook that cannot be opened still goes to them, so their runs report the error.
+   - `file` workflows get the plain files: CSV, logs, JSON lines and so on.
+   - For `file` and `xlsx`, `extract.match` narrows it by the file name: `globs` (`*` and `?`) and `extensions`. Two `file` workflows in one folder need it, or each reads the other's files.
+
+   A workflow with no input gets no run (`cycle.workflow.skipped`): an empty run of a snapshot workflow would replace its data with nothing.
 3. **Run each workflow** one after another, as its own run with its own run id, `run.json` and summary. All runs share one `cycle_id`, which is on every row.
 4. **Back up each archive**, unless the cycle was cancelled:
    - The destination is `<backup>/<yyyy-MM-dd>/<cycleId>/`, or `<backup>/failed/<yyyy-MM-dd>/<cycleId>/` when the archive failed in any workflow (a file failed, it could not be read, or it had no terminal). Dates are UTC.

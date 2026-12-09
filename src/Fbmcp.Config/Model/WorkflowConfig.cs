@@ -309,8 +309,32 @@ public sealed record DatasetConfig
     [Description("How the portal names the source of each row (the terminal column).")]
     public DatasetSourceConfig? Source { get; set; }
 
+    [Description("What the portal calls one row and many rows, for example grade and grades. Without it the portal says event and events.")]
+    public DatasetLabelsConfig? Labels { get; set; }
+
+    [Description("Who or what the rows are about, for example a student. Workflows with the same subject field are linked: the portal shows one subject across all of them.")]
+    public DatasetSubjectConfig? Subject { get; set; }
+
     [Description("The charts the portal shows for this workflow: tile specs in fbmcp-c's dashboard format, without workflow and range (a view follows the portal's range). fbmcp-c checks them when the config is stored; fbmcp-w only keeps them. At most 20.")]
     public JsonArray Views { get; set; } = [];
+}
+
+public sealed record DatasetSubjectConfig
+{
+    [Description("The report attribute that names the subject, for example student_id. Its role must be id or dimension, never personal. It must hold the same values in every linked workflow.")]
+    public string Field { get; set; } = "";
+
+    [Description("What one subject is called, for example Student. 1-32 characters.")]
+    public string Label { get; set; } = "";
+}
+
+public sealed record DatasetLabelsConfig
+{
+    [Description("One row, for example grade. 1-32 characters.")]
+    public string One { get; set; } = "";
+
+    [Description("Many rows, for example grades. 1-32 characters.")]
+    public string Many { get; set; } = "";
 }
 
 public sealed record DatasetSourceConfig

@@ -71,8 +71,17 @@ public sealed class MeasureAggregator
         var inReport = new HashSet<string>(attributes, StringComparer.Ordinal);
         string[] Of(FieldRole role) => [.. dataset.Fields.Where(f => f.Value == role && inReport.Contains(f.Key)).Select(f => f.Key).Order(StringComparer.Ordinal)];
         string[] measures = Of(FieldRole.Measure), dimensions = Of(FieldRole.Dimension);
-        return measures.Length == 0 && dimensions.Length == 0 ? null : new MeasureAggregator(measures, dimensions);
+        // The subject is added up too, so the portal can rank subjects (students by their average grade). It may be an
+        // id, one value per few rows: that is expected, so it gets no "looks unique" warning.
+        string? subject = dataset.Subject?.Field is { Length: > 0 } f && inReport.Contains(f)
+            && dataset.Fields.GetValueOrDefault(f) != FieldRole.Personal ? f : null;
+        if (subject is not null && !dimensions.Contains(subject, StringComparer.Ordinal))
+            dimensions = [.. dimensions.Append(subject).Order(StringComparer.Ordinal)];
+        return measures.Length == 0 && dimensions.Length == 0 ? null : new MeasureAggregator(measures, dimensions) { Subject = subject };
     }
+
+    /// <summary>The subject field, when it is one of the dimensions: never reported as looking unique.</summary>
+    public string? Subject { get; init; }
 
     /// <summary>The estimated memory the groups may use before they are flushed (default 64 MB).</summary>
     public long FlushBytes { get; init; } = 64L * 1024 * 1024;
@@ -196,7 +205,7 @@ public sealed class MeasureAggregator
     /// </summary>
     public IReadOnlyList<string> UniqueDimensions() =>
         [.. Enumerable.Range(0, _dimensions.Length)
-            .Where(d => _distinct[d].Count > UniqueWarning && _distinct[d].Count > 0.9 * _sampled[d])
+            .Where(d => _dimensions[d] != Subject && _distinct[d].Count > UniqueWarning && _distinct[d].Count > 0.9 * _sampled[d])
             .Select(d => _dimensions[d])];
 
     private sealed class Group(int measures)

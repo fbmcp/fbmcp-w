@@ -29,7 +29,7 @@ How a worksheet becomes CSV:
 - Blank rows are left out. The first row left is the header, and shorter rows are padded to its width. Empty cells between filled ones stay empty fields.
 - The CSV uses commas, double quotes and `\n`. fbmcp-w sets the csv parser's `delimiter`, `quote`, `header` and `quoted_newlines` itself, so the config may not set them.
 
-Neither kind needs an fbme license. Both need `parse.parser` to fit the data: `xlsx` needs `csv`. The validator also refuses the settings that only make sense for archives: `format`, `innerFormat`, `folder`, `match`, `nested`, a `strategy` other than `auto`, and the terminal source `archiveFile` (`ConfigValidator.ValidateInputKind`).
+Neither kind needs an fbme license. Both need `parse.parser` to fit the data: `xlsx` needs `csv`. The validator also refuses the settings that only make sense for archives: `format`, `innerFormat`, `folder`, `match.pathGlobs`, `match.recursive`, `nested`, a `strategy` other than `auto`, and the terminal source `archiveFile` (`ConfigValidator.ValidateInputKind`). `match.globs` and `match.extensions` are allowed: in a cycle they pick which files of the input folder the workflow reads, for example `"match": { "globs": ["grades*.csv"] }` ([cycles-and-backups.md](cycles-and-backups.md)).
 
 Written dates, such as `15/09/2025 08:56`, are read by fbmp. Set `parse.settings.date_order` (`dmy`, `mdy` or `ymd`) when day and month could be swapped, and `time_zone` (an IANA name such as `Europe/Lisbon`, or an offset) for times written without one.
 

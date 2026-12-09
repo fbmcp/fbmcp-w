@@ -1078,6 +1078,42 @@
           "additionalProperties": false,
           "description": "How the portal names the source of each row (the terminal column)."
         },
+        "labels": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "one": {
+              "type": "string",
+              "description": "One row, for example grade. 1-32 characters."
+            },
+            "many": {
+              "type": "string",
+              "description": "Many rows, for example grades. 1-32 characters."
+            }
+          },
+          "additionalProperties": false,
+          "description": "What the portal calls one row and many rows, for example grade and grades. Without it the portal says event and events."
+        },
+        "subject": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "field": {
+              "type": "string",
+              "description": "The report attribute that names the subject, for example student_id. Its role must be id or dimension, never personal. It must hold the same values in every linked workflow."
+            },
+            "label": {
+              "type": "string",
+              "description": "What one subject is called, for example Student. 1-32 characters."
+            }
+          },
+          "additionalProperties": false,
+          "description": "Who or what the rows are about, for example a student. Workflows with the same subject field are linked: the portal shows one subject across all of them."
+        },
         "views": {
           "type": "array",
           "description": "The charts the portal shows for this workflow: tile specs in fbmcp-c's dashboard format, without workflow and range (a view follows the portal's range). fbmcp-c checks them when the config is stored; fbmcp-w only keeps them. At most 20."

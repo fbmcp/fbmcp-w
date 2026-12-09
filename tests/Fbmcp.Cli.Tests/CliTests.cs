@@ -437,13 +437,25 @@ public sealed class CliTests : IDisposable
     [Fact]
     public void A_cycle_puts_archives_that_failed_in_one_workflow_into_failed()
     {
-        // always-on-gentrace reads CABs in CABs and needs an ArchMan name: a plain ZIP fails there.
+        // always-on-gentrace reads CABs: a file that starts like a CAB but is not one fails there.
+        string broken = Path.Combine(_root, "broken.cab");
+        File.WriteAllBytes(broken, [.. "MSCF"u8, .. new byte[64]]);
+        var (code, output, error) = Run("cycle", "-a", broken);
+
+        Assert.True(code is ExitCodes.PartialSuccess or ExitCodes.Failed, error + output);
+        string failed = Path.Combine(_root, "backup", "failed", Today);
+        Assert.Single(Directory.EnumerateFiles(failed, "broken.cab", SearchOption.AllDirectories));
+        Assert.Contains("(failed)", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_cycle_gives_an_archive_only_to_the_workflows_of_its_type()
+    {
+        // A ZIP goes to driver-logs (zip) and not to always-on-gentrace (cab), so nothing fails.
         var (code, output, error) = Run("cycle", "-a", LogZip());
 
-        Assert.True(code == ExitCodes.PartialSuccess, error + output);
-        string failed = Path.Combine(_root, "backup", "failed", Today);
-        Assert.Single(Directory.EnumerateFiles(failed, "setup.zip", SearchOption.AllDirectories));
-        Assert.Contains("(failed)", output, StringComparison.Ordinal);
+        Assert.True(code == ExitCodes.Ok, error + output);
+        Assert.Single(Directory.EnumerateFiles(Path.Combine(_root, "backup", Today), "setup.zip", SearchOption.AllDirectories));
     }
 
     [Fact]

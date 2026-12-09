@@ -222,6 +222,19 @@ public static partial class ConfigValidator
 
         if (d.Source is { } source && source.Label.Trim().Length is < 1 or > 32)
             v.Error("dataset.source.label", "must be 1-32 characters");
+        if (d.Subject is { } subject)
+        {
+            if (subject.Label.Trim().Length is < 1 or > 32) v.Error("dataset.subject.label", "must be 1-32 characters");
+            if (!inReport.Contains(subject.Field))
+                v.Error("dataset.subject.field", "must be in report.attributes");
+            else if (d.Fields.TryGetValue(subject.Field, out FieldRole subjectRole) && subjectRole is not (FieldRole.Id or FieldRole.Dimension))
+                v.Error("dataset.subject.field", $"its role is {Name(subjectRole)}; the subject's role must be id or dimension");
+        }
+        if (d.Labels is { } labels)
+        {
+            if (labels.One.Trim().Length is < 1 or > 32) v.Error("dataset.labels.one", "must be 1-32 characters");
+            if (labels.Many.Trim().Length is < 1 or > 32) v.Error("dataset.labels.many", "must be 1-32 characters");
+        }
 
         if (d.Mode == DatasetMode.Snapshot && !(c.Report["reporters"] is System.Text.Json.Nodes.JsonArray rs && rs.OfType<System.Text.Json.Nodes.JsonObject>().Any(IsFbmcpRows)))
             v.Error("dataset.mode", "snapshot needs a report reporter of type http to fbmcp-c's /ingest/rows: fbmcp-c replaces the old runs");
@@ -277,7 +290,9 @@ public static partial class ConfigValidator
         if (!string.IsNullOrEmpty(e.Format)) v.Error("extract.format", $"cannot be used with kind '{kind}'");
         if (!string.IsNullOrEmpty(e.InnerFormat)) v.Error("extract.innerFormat", $"cannot be used with kind '{kind}'");
         if (!string.IsNullOrEmpty(e.Folder)) v.Error("extract.folder", $"cannot be used with kind '{kind}': inputs are not archives");
-        if (!IsEmpty(e.Match)) v.Error("extract.match", $"cannot be used with kind '{kind}': every input is read");
+        // In a cycle, globs and extensions on the input's name pick which files this workflow reads.
+        if (e.Match.PathGlobs.Count > 0) v.Error("extract.match.pathGlobs", $"cannot be used with kind '{kind}': inputs are not archives; use globs");
+        if (e.Match.Recursive) v.Error("extract.match.recursive", $"cannot be used with kind '{kind}': inputs are not archives");
         if (e.Nested != new NestedConfig()) v.Error("extract.nested", $"cannot be used with kind '{kind}'");
         if (e.Strategy != ExtractStrategy.Auto) v.Error("extract.strategy", $"must be 'auto' with kind '{kind}'");
         if (t.Source == TerminalSource.ArchiveFile)
@@ -296,13 +311,6 @@ public static partial class ConfigValidator
             if (string.IsNullOrWhiteSpace(e.Sheets[i])) v.Error($"extract.sheets[{i}]", "must not be empty");
         }
     }
-
-    /// <summary>
-    /// True when nothing is set. Not <c>m == new MatchConfig()</c>: record equality compares the lists by reference,
-    /// so a block read from JSON with empty lists, as fbmcp-w writes a pulled config, would never be equal.
-    /// </summary>
-    private static bool IsEmpty(MatchConfig m) =>
-        m.Extensions.Count == 0 && m.Globs.Count == 0 && m.PathGlobs.Count == 0 && !m.Recursive && !m.CaseSensitive;
 
     private static void ValidateExtract(Collector v, ExtractConfig e)
     {

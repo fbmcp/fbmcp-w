@@ -7,6 +7,7 @@ A dataset's `measure` and `dimension` fields ([datasets.md](datasets.md)) are ad
 The aggregator is `MeasureAggregator` in `src/Fbmcp.Pipeline/Measures/MeasureAggregator.cs`.
 
 - **Fields.** It uses the dataset fields with role `measure` or `dimension` that are also in `report.attributes`. A dataset with neither has no measures. Personal fields have their own role, so they are never counted.
+- **The subject.** `dataset.subject.field` is added up like a dimension, even when its role is `id`, so the portal can rank subjects ("students by their average grade"). It never gets the "looks like an id" warning: one value per few rows is what a subject is.
 - **Groups.** It groups rows by UTC day (`""` for rows without a time) and by the value of one dimension at a time. There is also one group of every row (dimension `""`) and one group per source (dimension `@source`, the row's terminal). Groups are not split by source further.
 - **Per group.**
   - The row count is sent as measure `""`.

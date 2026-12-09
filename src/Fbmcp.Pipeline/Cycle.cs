@@ -134,17 +134,24 @@ public static class CycleRunner
     public const string ProcessedFileName = "processed.tsv";
 
     /// <summary>
-    /// The cycle's inputs that a workflow reads. A workflow of kind <c>xlsx</c> reads the workbooks (<c>.xlsx</c>) that
-    /// have a sheet its <c>extract.sheets</c> picks; every other kind reads the inputs that are not workbooks. So one
-    /// input folder can hold archives and workbooks, and a workbook reaches only the workflows of its sheets.
+    /// The inputs of a cycle that one workflow reads, by what each file is (<see cref="InputFiles"/>): archive kinds get
+    /// archives of their outer type, <c>xlsx</c> gets workbooks that have a sheet its <c>extract.sheets</c> picks, and
+    /// <c>file</c> gets every other file. For <c>file</c> and <c>xlsx</c>, <c>extract.match</c> (globs and extensions on
+    /// the name) narrows it further. Programs and leftovers go to no workflow. So one input folder can hold anything.
     /// </summary>
-    public static List<string> InputsFor(ExtractConfig extract, IReadOnlyList<string> inputs)
+    public static List<string> InputsFor(ExtractConfig extract, IReadOnlyList<string> inputs) =>
+        InputsFor(extract, inputs, inputs.Distinct(StringComparer.Ordinal).ToDictionary(i => i, InputFiles.Classify, StringComparer.Ordinal));
+
+    public static List<string> InputsFor(ExtractConfig extract, IReadOnlyList<string> inputs, IReadOnlyDictionary<string, InputType> types)
     {
         ArgumentNullException.ThrowIfNull(extract);
         ArgumentNullException.ThrowIfNull(inputs);
-        static bool IsWorkbook(string path) => path.EndsWith(".xlsx", StringComparison.OrdinalIgnoreCase);
-        if (extract.Kind != ArchiveKind.Xlsx) return [.. inputs.Where(i => !IsWorkbook(i))];
-        return [.. inputs.Where(i => IsWorkbook(i) && HasSheetFor(extract, i))];
+        ArgumentNullException.ThrowIfNull(types);
+        InputType wanted = InputFiles.ReadBy(extract.Kind);
+        IEnumerable<string> picked = inputs.Where(i => types.TryGetValue(i, out InputType t) && t == wanted);
+        if (!extract.Kind.IsArchive()) picked = picked.Where(i => InputFiles.Matches(extract.Match, i));
+        if (extract.Kind == ArchiveKind.Xlsx) picked = picked.Where(i => HasSheetFor(extract, i));
+        return [.. picked];
     }
 
     private static bool HasSheetFor(ExtractConfig extract, string workbook)
@@ -182,10 +189,11 @@ public static class CycleRunner
         });
 
         var runs = new List<RunResult>();
+        Dictionary<string, InputType> types = archives.ToDictionary(a => a, InputFiles.Classify, StringComparer.Ordinal);
         foreach (CycleWorkflow w in request.Workflows)
         {
             if (cancellationToken.IsCancellationRequested) break;
-            List<string> inputs = InputsFor(w.Workflow.Config!.Extract, archives);
+            List<string> inputs = InputsFor(w.Workflow.Config!.Extract, archives, types);
             if (inputs.Count == 0)
             {
                 // No run at all: a run with nothing to read would commit an empty snapshot over the workflow's data.
@@ -211,6 +219,7 @@ public static class CycleRunner
                 FbmpLicensePath = request.FbmpLicensePath,
                 FbmdrLicensePath = request.FbmdrLicensePath,
                 Api = request.Api,
+                ReportRun = true,
             }));
         }
 
@@ -302,6 +311,8 @@ public static class CycleRunner
             if (!cycle.Patterns.Any(p => FileSystemName.MatchesSimpleExpression(p, name, ignoreCase: true))) continue;
             var info = new FileInfo(path);
             if (info.LastWriteTimeUtc > settled.UtcDateTime) continue;
+            // Programs and leftovers (an Excel lock file, .DS_Store) are never read, and so never backed up or moved.
+            if (InputFiles.Skipped(InputFiles.Classify(path))) continue;
             if (done.Contains(Key(Path.GetFullPath(path), info))) continue;
             found.Add(Path.GetFullPath(path));
         }

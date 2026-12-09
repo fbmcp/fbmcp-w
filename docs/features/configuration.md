@@ -22,7 +22,7 @@ It holds the settings of one machine and process. It is never synced. Relative p
     "workflows": ["driver-logs"]
   },
   "backup": { "dir": "./backup", "mode": "copy" },
-  "cycle": { "inputDir": "/data/inbox", "patterns": ["*.cab", "*.zip"], "settleSec": 30, "intervalSec": 600 },
+  "cycle": { "inputDir": "/data/inbox", "patterns": ["*"], "settleSec": 30, "intervalSec": 600 },
   "license": { "dir": "./licenses" }            // see licensing.md
 }
 ```

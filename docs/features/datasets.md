@@ -21,6 +21,8 @@ Code: `src/Fbmcp.Config/Model/WorkflowConfig.cs` (`DatasetConfig`), `src/Fbmcp.C
     "guardian_email": "personal"
   },
   "source": { "label": "Workbook" },   // what daph calls a terminal here, 1-32 characters
+  "labels": { "one": "student", "many": "students" }, // what daph calls one row and many rows, 1-32 characters each
+  "subject": { "field": "student_id", "label": "Student" }, // who the rows are about; links workflows with the same field
   "views": [                           // the charts the portal shows for this workflow, at most 20
     { "kind": "measures", "title": "Students per school", "dimension": "school", "chart": "donut" }
   ]
@@ -45,6 +47,10 @@ and nothing in a run reads them.
 | `time` | The row's time. At most one. |
 | `text` | Free text. |
 | `personal` | Data about a person. Masked for users who are not admins, and never counted. |
+
+`labels` only change words in daph: "3,132 grades" instead of "3,132 events". Without it daph says event and events.
+
+`subject` says who the rows are about. It is not `key`: in an incident log the key is `incident_id`, but the incidents are about a student, `student_id`. Workflows whose `subject.field` is the same are linked, so daph can show one student's grades, incidents and survey answers together. The field must hold the same values in each of them.
 
 A workflow without `dataset` is an `append` `events` workflow with no roles, as before.
 
@@ -75,6 +81,9 @@ A partial run is aborted, because a snapshot must be whole. A failed commit (aft
 | A `time` field in a `records` dataset. | Warning |
 | `key` not in `report.attributes`, not an `id`, or `personal`. | Error |
 | `source.label` empty or longer than 32 characters. | Error |
+| `labels.one` or `labels.many` empty or longer than 32 characters. | Error |
+| `subject.field` not in `report.attributes`, or its role not `id` or `dimension` (so never `personal`). | Error |
+| `subject.label` empty or longer than 32 characters. | Error |
 | `mode: snapshot` without a report reporter of type `http` to `/ingest/rows`. | Error |
 | A `personal` field in `categories.entries[].attr`, in `summary.groupBy` (`attrs.X`), or captured by a rule. | Error |
 

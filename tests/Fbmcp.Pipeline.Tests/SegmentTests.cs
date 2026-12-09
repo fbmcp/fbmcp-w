@@ -445,6 +445,90 @@ public sealed class SegmentTests : IDisposable
         Assert.Null(SegmentRoute.Snapshot("""{"reporters":[{"type":"csv","path":"x.csv"}]}"""));
     }
 
+    [Fact]
+    public void The_run_report_goes_next_to_the_rows_reporter_and_needs_a_token()
+    {
+        SegmentTarget t = SegmentRoute.Runs("""{"reporters":[{"type":"http","url":"https://c.example/api/ingest/rows","auth":{"type":"bearer","token":"t1"}}]}""")!;
+        Assert.Equal("https://c.example/api/ingest/runs", t.Url.ToString());
+        Assert.Equal("t1", t.Token);
+        Assert.Null(SegmentRoute.Runs("""{"reporters":[{"type":"http","url":"https://c.example/api/ingest/rows"}]}"""));
+        Assert.Null(SegmentRoute.Runs("""{"reporters":[{"type":"csv","path":"x.csv"}]}"""));
+    }
+
+    [Fact]
+    public void The_run_report_body_has_the_contract_fields()
+    {
+        var run = new RowContext { RunId = "01R", Instance = "agent-1", Workflow = "wf" };
+        var result = new RunResult
+        {
+            Status = RunStatus.Failed,
+            StartedAt = new DateTimeOffset(2026, 12, 1, 8, 0, 0, TimeSpan.FromHours(2)),
+            FinishedAt = new DateTimeOffset(2026, 12, 1, 8, 0, 5, TimeSpan.FromHours(2)),
+            Error = "snapshot commit rejected (400)",
+            Stats = new RunStats { Files = 2, FilesFailed = 1, Records = 9, Bytes = 10, Rows = 7, Rejected = 1, DurationMs = 5000, RowsPerSec = 1.4 },
+        };
+        JsonObject b = JsonNode.Parse(RunReport.Body(run, result))!.AsObject();
+        Assert.Equal("01R", (string?)b["run_id"]);
+        Assert.Equal("agent-1", (string?)b["instance"]);
+        Assert.Equal("wf", (string?)b["workflow"]);
+        Assert.Equal("failed", (string?)b["status"]);
+        Assert.Equal("2026-12-01T06:00:00.000Z", (string?)b["started_at"]);
+        Assert.Equal("2026-12-01T06:00:05.000Z", (string?)b["finished_at"]);
+        Assert.Equal("snapshot commit rejected (400)", (string?)b["error"]);
+        Assert.Equal(1, (int)b["stats"]!["filesFailed"]!);
+        Assert.Equal(7, (long)b["stats"]!["rows"]!);
+        Assert.Equal(5000, (long)b["stats"]!["durationMs"]!);
+        Assert.Equal(1.4, (double)b["stats"]!["rowsPerSec"]!);
+        Assert.Equal("succeeded", (string?)JsonNode.Parse(RunReport.Body(run, result with { Status = RunStatus.PartiallySucceeded, Error = null }))!["status"]);
+    }
+
+    [Fact]
+    public void A_run_reports_its_result_once_when_asked_to_and_only_with_a_token()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        var bodies = new List<byte[]>();
+        Task server = Task.Run(() => Serve(listener, bodies));
+        string zip = _fx.Zip("rep.zip", ("logs/a.txt", Fixture.LogLines(10), false));
+
+        string withToken = $$"""[ { "type": "http", "url": "http://127.0.0.1:{{port}}/ingest/rows", "auth": { "type": "bearer", "token": "t" } } ]""";
+        RunResult asWork = _fx.Run(_fx.Workflow(reporters: withToken), [zip]);
+        RunResult noToken = _fx.Run(_fx.Workflow(reporters: $$"""[ { "type": "http", "url": "http://127.0.0.1:{{port}}/ingest/rows" } ]"""), [zip], reportRun: true);
+        Assert.DoesNotContain(Reports(bodies), _ => true);
+
+        var observer = new CollectingObserver();
+        RunResult r = _fx.Run(_fx.Workflow(reporters: withToken), [zip], observer, reportRun: true);
+        listener.Stop();
+
+        JsonObject report = Assert.Single(Reports(bodies));
+        Assert.Equal(r.RunId, (string?)report["run_id"]);
+        Assert.Equal("succeeded", (string?)report["status"]);
+        Assert.Equal((long)r.Stats!.Rows, (long)report["stats"]!["rows"]!);
+        Assert.Null((string?)Assert.Single(observer.Events, e => e.Type == RunEventTypes.RunReported).Data["error"]);
+        Assert.NotEqual(RunStatus.Failed, asWork.Status);
+        Assert.NotEqual(RunStatus.Failed, noToken.Status);
+    }
+
+    [Fact]
+    public void A_run_report_that_cannot_be_sent_returns_why_instead_of_throwing()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        listener.Stop(); // Nothing listens: every attempt is refused.
+        string? failure = RunReport.Send(new SegmentTarget(new Uri($"http://127.0.0.1:{port}/ingest/runs"), "t"), new RowContext(), new RunResult());
+        Assert.Contains("run report", failure);
+    }
+
+    private static List<JsonObject> Reports(List<byte[]> bodies)
+    {
+        lock (bodies)
+        {
+            return [.. bodies.Where(b => b.Length > 0 && b[0] == (byte)'{').Select(b => JsonNode.Parse(b)!.AsObject()).Where(o => o["stats"] is not null)];
+        }
+    }
+
     private static async Task Serve(TcpListener listener, List<byte[]> bodies)
     {
         while (true)

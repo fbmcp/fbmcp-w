@@ -272,6 +272,7 @@ public static class CliApp
                 FbmpLicensePath = fbmpLic,
                 FbmdrLicensePath = LicenseResolver.ResolveFbmdrLicensePath(instance),
                 Api = ApiCredential.From(instance),
+                ReportRun = true,
             };
             RunResult result = await Task.Run(() => WorkflowRunner.Run(request, ct), CancellationToken.None).ConfigureAwait(false);
 

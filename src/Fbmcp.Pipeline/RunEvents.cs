@@ -18,6 +18,9 @@ public static class RunEventTypes
 
     /// <summary>A snapshot run told fbmcp-c to keep it (commit) or drop it (abort) (docs/features/datasets.md).</summary>
     public const string SnapshotEnded = "snapshot.ended";
+
+    /// <summary>A run not started from a work item reported its result to fbmcp-c; <c>error</c> is set when that failed (docs/features/run-report.md).</summary>
+    public const string RunReported = "run.reported";
 }
 
 /// <summary>One thing that happened in a run. <see cref="Data"/> never holds secrets.</summary>

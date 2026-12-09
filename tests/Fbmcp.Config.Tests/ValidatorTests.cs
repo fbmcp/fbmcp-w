@@ -134,10 +134,15 @@ public sealed class ValidatorTests : IDisposable
             """)), i => i.Path == "extract.match");
 
     [Fact]
-    public void A_match_with_values_is_refused_for_a_workbook() =>
-        HasError(Workflow(TestFiles.MinimalWorkflow(parse: """{ "parser": "csv" }""", extra: """
-            , "extract": { "kind": "xlsx", "match": { "globs": [ "*.xlsx" ] } }
-            """)), "extract.match", "every input is read");
+    public void A_workbook_picks_its_inputs_by_name_but_not_by_path()
+    {
+        var issues = Workflow(TestFiles.MinimalWorkflow(parse: """{ "parser": "csv" }""", extra: """
+            , "extract": { "kind": "xlsx", "match": { "globs": [ "grades*.xlsx" ], "pathGlobs": [ "a/*" ], "recursive": true } }
+            """));
+        Assert.DoesNotContain(issues, i => i.Path == "extract.match.globs");
+        HasError(issues, "extract.match.pathGlobs", "use globs");
+        HasError(issues, "extract.match.recursive", "not archives");
+    }
 
     [Fact]
     public void The_report_needs_reporters() =>
@@ -269,7 +274,8 @@ public sealed class ValidatorTests : IDisposable
         var issues = Workflow(StudentWorkflow("""
             { "shape": "records", "key": "school",
               "fields": { "school": "dimension", "phone": "personal", "notes": "text", "enrolled": "time", "left": "time" },
-              "source": { "label": "" } }
+              "source": { "label": "" }, "labels": { "one": "student", "many": "" },
+              "subject": { "field": "phone", "label": "" } }
             """));
         HasError(issues, "dataset.key", "must be id");
         HasError(issues, "dataset.fields.phone", "report.attributes");
@@ -277,6 +283,10 @@ public sealed class ValidatorTests : IDisposable
         HasError(issues, "dataset.fields", "at most one time field");
         HasWarning(issues, "dataset.fields", "no time axis");
         HasError(issues, "dataset.source.label");
+        HasError(issues, "dataset.labels.many");
+        HasError(issues, "dataset.subject.label");
+        HasError(Workflow(StudentWorkflow("""{ "subject": { "field": "Missing", "label": "Student" } }""")), "dataset.subject.field", "report.attributes");
+        Assert.DoesNotContain(issues, i => i.Path == "dataset.labels.one");
 
         HasWarning(Workflow(StudentWorkflow("""{ "shape": "measurements", "fields": { "age": "time" } }""")),
             "dataset.fields.age", "time_keys");

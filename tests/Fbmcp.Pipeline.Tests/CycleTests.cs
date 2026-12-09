@@ -231,4 +231,75 @@ public sealed class CycleTests : IDisposable
         File.SetLastWriteTimeUtc(cab, DateTime.UtcNow.AddMinutes(-4));
         Assert.Equal([cab], CycleRunner.Scan(input, cycle, _fx.WorkDir));
     }
+
+    private CycleWorkflow Plain(string id, string match) => new(_fx.Workflow(
+        id: id,
+        extract: $$"""{ "kind": "file", "match": {{match}} }""",
+        parse: """{ "parser": "lines" }""",
+        attributes: "[]",
+        reporters: """[ { "type": "null" } ]"""), 1);
+
+    [Fact]
+    public void Files_are_told_apart_by_their_first_bytes()
+    {
+        string Write(string name, byte[] bytes)
+        {
+            string p = Path.Combine(_fx.Root, name);
+            File.WriteAllBytes(p, bytes);
+            return p;
+        }
+        Assert.Equal(InputType.Cab, InputFiles.Classify(Write("logs.bin", [.. "MSCF"u8, 0, 0])));
+        Assert.Equal(InputType.Zip, InputFiles.Classify(Write("logs.zip", [.. "PK"u8, 3, 4])));
+        Assert.Equal(InputType.Workbook, InputFiles.Classify(Write("grades.xlsx", [.. "PK"u8, 3, 4])));
+        Assert.Equal(InputType.Plain, InputFiles.Classify(Write("grades.csv", "id,grade\n"u8.ToArray())));
+        Assert.Equal(InputType.Plain, InputFiles.Classify(Write("empty.log", [])));
+        Assert.Equal(InputType.Executable, InputFiles.Classify(Write("tool.dat", [.. "MZ"u8, 0x90, 0])));
+        Assert.Equal(InputType.Executable, InputFiles.Classify(Write("run.txt", "#!/bin/sh\n"u8.ToArray())));
+        Assert.Equal(InputType.Executable, InputFiles.Classify(Write("lib", [0x7f, .. "ELF"u8])));
+        Assert.Equal(InputType.Executable, InputFiles.Classify(Write("setup.exe", "text"u8.ToArray())));
+        Assert.Equal(InputType.Junk, InputFiles.Classify(Write("~$grades.xlsx", [.. "PK"u8])));
+        Assert.Equal(InputType.Junk, InputFiles.Classify(Write(".DS_Store", [1])));
+        Assert.Equal(InputType.Junk, InputFiles.Classify(Write("grades.csv.partial", [1])));
+    }
+
+    [Fact]
+    public void The_input_folder_takes_any_file_but_programs_and_leftovers()
+    {
+        string input = Path.Combine(_fx.Root, "inbox");
+        Directory.CreateDirectory(input);
+        string[] names = ["a.csv", "b.log", "c.exe", "~$d.xlsx", "e.tmp"];
+        foreach (string n in names)
+        {
+            File.WriteAllText(Path.Combine(input, n), "x");
+            File.SetLastWriteTimeUtc(Path.Combine(input, n), DateTime.UtcNow.AddMinutes(-5));
+        }
+
+        IReadOnlyList<string> found = CycleRunner.Scan(input, new CycleConfig { SettleSec = 60 }, _fx.WorkDir);
+
+        Assert.Equal([Path.Combine(input, "a.csv"), Path.Combine(input, "b.log")], found);
+    }
+
+    // Two file workflows in one folder must never read each other's files: a snapshot would be replaced by the wrong rows.
+    [Fact]
+    public void Plain_files_go_to_the_file_workflows_whose_match_takes_them()
+    {
+        string zip = _fx.Zip("T1_a.zip", ("logs/app.log", Fixture.LogLines(3), false));
+        string csv = Path.Combine(_fx.Root, "grades.csv");
+        string log = Path.Combine(_fx.Root, "app.log");
+        File.WriteAllText(csv, "id,grade\n");
+        File.WriteAllText(log, "hello\n");
+        var seen = new Dictionary<string, IReadOnlyList<string>>();
+
+        CycleRunner.Run(
+            Request([zip, csv, log], workflows: [Errors(), Plain("csvs", """{ "globs": [ "*.csv" ] }"""), Plain("logs", """{ "extensions": [ ".log" ] }""")]),
+            r =>
+            {
+                seen[r.Workflow.Config!.Id] = r.Archives;
+                return new RunResult { RunId = RunIds.New(), WorkflowId = r.Workflow.Config.Id, Status = RunStatus.Succeeded };
+            });
+
+        Assert.Equal([Path.GetFullPath(zip)], seen["errors"]);
+        Assert.Equal([Path.GetFullPath(csv)], seen["csvs"]);
+        Assert.Equal([Path.GetFullPath(log)], seen["logs"]);
+    }
 }

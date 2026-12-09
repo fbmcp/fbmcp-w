@@ -157,6 +157,11 @@ public sealed class MeasureTests
         Assert.Equal(["subject"], m.Dimensions);
         Assert.Null(MeasureAggregator.For(new DatasetConfig { Fields = new() { ["name"] = FieldRole.Personal } }, ["name"]));
         Assert.Null(MeasureAggregator.For(null, ["grade"]));
+
+        // The subject is added up like a dimension, even with role id, but never when it is personal.
+        var s = d with { Fields = new(d.Fields) { ["student_id"] = FieldRole.Id }, Subject = new DatasetSubjectConfig { Field = "student_id", Label = "Student" } };
+        Assert.Equal(["student_id", "subject"], MeasureAggregator.For(s, ["grade", "subject", "student_id"])!.Dimensions);
+        Assert.Equal(["subject"], MeasureAggregator.For(s with { Subject = new DatasetSubjectConfig { Field = "name", Label = "x" } }, ["grade", "subject", "name"])!.Dimensions);
     }
 
     [Fact]

@@ -68,6 +68,16 @@ internal static partial class SegmentRoute
         return null;
     }
 
+    /// <summary>
+    /// Where a finished run is reported: /ingest/runs next to the last reporter to fbmcp-c's /ingest/rows, with its bearer
+    /// token. Null without such a reporter or without a token, so an agent that is not remote-enabled reports nothing
+    /// (docs/features/run-report.md).
+    /// </summary>
+    public static SegmentTarget? Runs(string fbmdrConfig) =>
+        Snapshot(fbmdrConfig) is { Token.Length: > 0 } t
+            ? t with { Url = new UriBuilder(t.Url) { Path = t.Url.AbsolutePath.TrimEnd('/')[..^"/snapshots".Length] + "/runs" }.Uri }
+            : null;
+
     /// <summary>fbmcp-c's /ingest/measures next to its /ingest/segments, with the same token (docs/features/measures.md).</summary>
     public static SegmentTarget Measures(SegmentTarget segments)
     {
