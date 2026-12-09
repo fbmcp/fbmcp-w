@@ -47,6 +47,7 @@ Platforms: macOS ARM64 (macOS 15+), Linux x64 and ARM64. Windows x64 is built an
   - [summaries.md](docs/features/summaries.md): matched rows per group
   - [categories.md](docs/features/categories.md): counting findings per category and day
   - [rules.md](docs/features/rules.md): business rules: durations and sequences across log lines
+  - [datasets.md](docs/features/datasets.md): what the rows are (events, records, measurements), field roles and personal fields
   - [cycles-and-backups.md](docs/features/cycles-and-backups.md): all workflows on a set of archives, then backup
   - [remote-agent.md](docs/features/remote-agent.md): `fbmcp serve` and the agent API
   - [run-stats.md](docs/features/run-stats.md): what each run cost: time, CPU, memory

@@ -8,9 +8,9 @@ siblings in one folder.
 | Repository | What it is | Language |
 |---|---|---|
 | **fbme** | Extracts files from ZIP, CAB, ZIP-in-CAB and CAB-in-ZIP archives. It can say where a file's bytes are, hand them over in pieces, or write them to disk. | C++20 library with a C API (`fbme_c.h`) and a C# binding |
-| **fbmp** | Parses log text into records (time, raw line, key/value attributes) and filters them. It reads files, byte ranges of an archive, deflate ranges, or a stream fed piece by piece. | C++20 library with a C API (`fbmp_c.h`) and a C# binding |
+| **fbmp** | Parses log text into records (time, raw line, key/value attributes) and filters them. It reads written dates in any common layout. It reads files, byte ranges of an archive, deflate ranges, or a stream fed piece by piece. | C++20 library with a C API (`fbmp_c.h`) and a C# binding |
 | **fbmdr** | Reports JSON or NDJSON records to CSV, JSON, XLSX, SQLite, DuckDB or any HTTP API. | C++17 library with a C API (`fbmdr.h`) and a C# binding |
-| **fbmcp-w** | This repository. The worker (agent): it runs the three libraries as one workflow on a machine that has the archives. | .NET 10, a CLI and a service in one binary |
+| **fbmcp-w** | This repository. The worker (agent): it runs the three libraries as one workflow on a machine that has the archives. Plain files and Excel workbooks are read without fbme. | .NET 10, a CLI and a service in one binary |
 | **fbmcp-c** | The central server. It hands out work and configs to the agents, stores their rows, summaries, run events and audit copies, and serves the portal. It also runs fbmcp-w as its workflow sandbox. | ASP.NET Core, PostgreSQL, Keycloak |
 | **daph** | The portal: charts of what was found, the rows, runs, dashboards and settings. | Angular single-page app |
 | **fbmcp-ai** | AI access: fbmcp-assist (daph's AI mode), fbmcp-query and fbmcp-admin beside fbmcp-c, and local MCP servers. fbmcp-w-mcp runs fbmcp-w's pipeline on local archives. | .NET 10, C# MCP SDK |
@@ -28,7 +28,7 @@ flowchart LR
     lic[("fbmcp-w.lic, fbme.lic,<br/>fbmp.lic, fbmdr.lic")] --> W
   end
   W -- "agent API: config, register, work, leases,<br/>run events, audit (HTTPS, JSON)" --> C["fbmcp-c"]
-  W -- "/ingest/segments (binary, zstd)" --> C
+  W -- "/ingest/segments (binary, zstd),<br/>/ingest/measures, /ingest/snapshots (JSON)" --> C
   R -- "/ingest/summaries, categories, rules,<br/>rows when segments are off (fbmdr http reporter)" --> C
   C --> PG[("PostgreSQL")]
   D["daph"] -- "operator API /api/v1" --> C
@@ -48,7 +48,9 @@ flowchart LR
   [workflow policy](features/workflow-policy.md) before it is written or run.
 - **Ingest API.** A workflow reporter of type `http` whose URL ends in `/ingest/rows` is taken out of fbmdr and sent by
   fbmcp-w as compressed binary segments to `/ingest/segments` ([segments.md](features/segments.md)). Summaries,
-  categories, rules, and rows when segments are turned off, go through fbmdr's own http reporter as JSON.
+  categories, rules, and rows when segments are turned off, go through fbmdr's own http reporter as JSON. A dataset's
+  measures go next to the segments, to `/ingest/measures` ([measures.md](features/measures.md)), and a snapshot run
+  ends with `/ingest/snapshots` ([datasets.md](features/datasets.md)).
 - **Everything else is downstream.** daph and fbmcp-ai see only what fbmcp-w sends, through fbmcp-c. They never talk
   to an agent.
 

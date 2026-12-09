@@ -105,19 +105,19 @@ public sealed class CategoryTests : IDisposable
     }
 
     [Fact]
-    public void Values_past_max_values_are_added_up_into_other()
+    public void Every_distinct_value_is_counted_on_its_own()
     {
-        string zip = _fx.Zip("a.zip", ("logs/app.log", Lines(
-            ("2026-11-29T10:00:00Z", "A"),
-            ("2026-11-29T10:00:01Z", "B"),
-            ("2026-11-29T10:00:02Z", "C")), false));
+        var lines = Enumerable.Range(0, 200).Select(i => ($"2026-11-29T10:{i / 60:00}:{i % 60:00}Z", $"V{i:000}")).ToArray();
+        string zip = _fx.Zip("a.zip", ("logs/app.log", Lines(lines), false));
         var wf = _fx.Workflow(parse: Parse(), attributes: """[ "level", "msg" ]""",
-            extra: """, "categories": { "entries": [ { "name": "kind", "attr": "msg", "maxValues": 1 } ] }""");
+            extra: """, "categories": { "entries": [ { "name": "kind", "attr": "msg" } ] }""");
 
         RunResult r = Run(wf, zip);
 
-        Assert.Equal(["kind/2026-11-29/A:1", "kind/2026-11-29/other:2"],
-            r.Categories.Select(c => $"{c.Name}/{c.Day}/{c.Value}:{c.Matched}"));
+        // No cap and no "other" bucket (docs/features/categories.md).
+        Assert.Equal(200, r.Categories.Count);
+        Assert.All(r.Categories, c => Assert.Equal(1, c.Matched));
+        Assert.DoesNotContain(r.Categories, c => c.Value == "other");
     }
 
     [Fact]

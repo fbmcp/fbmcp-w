@@ -7,6 +7,10 @@ using System.Text.Json.Serialization;
 
 namespace Fbmcp.Config.Model;
 
+/// <summary>
+/// What a run's inputs are: archives fbme opens, or (<c>file</c>, <c>xlsx</c>) files fbmcp-w reads
+/// itself (docs/features/extraction.md).
+/// </summary>
 [JsonConverter(typeof(JsonStringEnumConverter<ArchiveKind>))]
 public enum ArchiveKind
 {
@@ -15,6 +19,66 @@ public enum ArchiveKind
     [JsonStringEnumMemberName("zipWithCab")] ZipWithCab,
     [JsonStringEnumMemberName("cabWithZip")] CabWithZip,
     [JsonStringEnumMemberName("cabWithCab")] CabWithCab,
+
+    /// <summary>Each input is the file to parse, not an archive.</summary>
+    [JsonStringEnumMemberName("file")] File,
+
+    /// <summary>Each input is an Excel workbook; each sheet is parsed as CSV.</summary>
+    [JsonStringEnumMemberName("xlsx")] Xlsx,
+}
+
+/// <summary>What one row of a workflow is (docs/features/datasets.md). The portal picks its charts by it.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<DatasetShape>))]
+public enum DatasetShape
+{
+    /// <summary>Something that happened at a time: log lines, incidents. The default.</summary>
+    [JsonStringEnumMemberName("events")] Events,
+
+    /// <summary>One thing as it is, with no time axis: a student, a device.</summary>
+    [JsonStringEnumMemberName("records")] Records,
+
+    /// <summary>A value measured at a time or for a period: a grade, a survey answer.</summary>
+    [JsonStringEnumMemberName("measurements")] Measurements,
+}
+
+/// <summary>How a run's rows relate to the rows fbmcp-c already has (docs/features/datasets.md).</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<DatasetMode>))]
+public enum DatasetMode
+{
+    /// <summary>Every run adds its rows. The default: log files hold new lines each time.</summary>
+    [JsonStringEnumMemberName("append")] Append,
+
+    /// <summary>Every successful run is the whole dataset: it replaces the workflow's earlier runs in fbmcp-c.</summary>
+    [JsonStringEnumMemberName("snapshot")] Snapshot,
+}
+
+/// <summary>What a field of a dataset is for (docs/features/datasets.md).</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<FieldRole>))]
+public enum FieldRole
+{
+    /// <summary>Identifies one thing (a student id); for links and drill-down, never charted.</summary>
+    [JsonStringEnumMemberName("id")] Id,
+
+    /// <summary>A value to group, filter and colour by.</summary>
+    [JsonStringEnumMemberName("dimension")] Dimension,
+
+    /// <summary>A number to add up, average or spread.</summary>
+    [JsonStringEnumMemberName("measure")] Measure,
+
+    /// <summary>The time of the row; the parser's time key.</summary>
+    [JsonStringEnumMemberName("time")] Time,
+
+    /// <summary>Free text, shown with the row only.</summary>
+    [JsonStringEnumMemberName("text")] Text,
+
+    /// <summary>Personal data: masked by fbmcp-c for everyone but admins, and never counted or charted.</summary>
+    [JsonStringEnumMemberName("personal")] Personal,
+}
+
+public static class ArchiveKinds
+{
+    /// <summary>True when fbme opens the inputs; false for plain files and workbooks.</summary>
+    public static bool IsArchive(this ArchiveKind kind) => kind is not (ArchiveKind.File or ArchiveKind.Xlsx);
 }
 
 /// <summary>How extracted bytes reach fbmp. <c>auto</c> picks per file (docs/features/extraction.md).</summary>

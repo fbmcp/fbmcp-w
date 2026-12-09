@@ -12,7 +12,7 @@
     },
     "schemaVersion": {
       "type": "integer",
-      "description": "The config format version. Must be 1, 2 (adds categories) or 3 (adds rules)."
+      "description": "The config format version. Must be 1, 2 (adds categories), 3 (adds rules) or 4 (adds the dataset)."
     },
     "id": {
       "type": "string",
@@ -71,8 +71,18 @@
             "cab",
             "zipWithCab",
             "cabWithZip",
-            "cabWithCab"
-          ]
+            "cabWithCab",
+            "file",
+            "xlsx"
+          ],
+          "description": "zip, cab or a nested kind for archives; file when each input is the file to parse; xlsx for Excel workbooks."
+        },
+        "sheets": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "kind xlsx: globs on the sheet names to read. Empty: every sheet."
         },
         "format": {
           "type": [
@@ -671,6 +681,8 @@
             "zipWithCab",
             "cabWithZip",
             "cabWithCab",
+            "file",
+            "xlsx",
             null
           ],
           "description": "archiveFile: the holding archive's kind. Null uses extract.kind with its nested settings."
@@ -784,10 +796,6 @@
               "maxLength": {
                 "type": "integer",
                 "description": "The most characters kept of a value. 0 means 128; at most 512."
-              },
-              "maxValues": {
-                "type": "integer",
-                "description": "The most distinct values counted; the rest go to \"other\". 0 means 64."
               }
             },
             "additionalProperties": false
@@ -1013,6 +1021,70 @@
       },
       "additionalProperties": false,
       "description": "Business rules: counts, durations and sequences of step lines, found next to parse.filter. Requires schemaVersion 3."
+    },
+    "dataset": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "shape": {
+          "enum": [
+            "events",
+            "records",
+            "measurements"
+          ],
+          "description": "events (something happened at a time; the default), records (one thing as it is, no time axis) or measurements (a value measured at a time or for a period)."
+        },
+        "mode": {
+          "enum": [
+            "append",
+            "snapshot"
+          ],
+          "description": "append (every run adds its rows; the default) or snapshot (every successful run is the whole dataset and replaces the workflow's earlier runs in fbmcp-c). snapshot needs a report reporter to fbmcp-c's /ingest/rows."
+        },
+        "key": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The field that identifies one thing, for example a student id. It must be a report attribute with role id."
+        },
+        "fields": {
+          "type": "object",
+          "additionalProperties": {
+            "enum": [
+              "id",
+              "dimension",
+              "measure",
+              "time",
+              "text",
+              "personal"
+            ]
+          },
+          "description": "Report attributes and their role: id, dimension, measure, time, text or personal. Personal fields are masked by fbmcp-c and may not be counted."
+        },
+        "source": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "label": {
+              "type": "string",
+              "description": "The name shown instead of \"Terminal\", for example School. 1-32 characters."
+            }
+          },
+          "additionalProperties": false,
+          "description": "How the portal names the source of each row (the terminal column)."
+        },
+        "views": {
+          "type": "array",
+          "description": "The charts the portal shows for this workflow: tile specs in fbmcp-c's dashboard format, without workflow and range (a view follows the portal's range). fbmcp-c checks them when the config is stored; fbmcp-w only keeps them. At most 20."
+        }
+      },
+      "additionalProperties": false,
+      "description": "What the rows are and what each field is for, so the portal shows charts that fit. Null: events. Requires schemaVersion 4."
     },
     "audit": {
       "type": "object",

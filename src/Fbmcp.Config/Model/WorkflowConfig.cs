@@ -18,7 +18,7 @@ public sealed record WorkflowConfig
     [Description("Optional link to the JSON Schema, for editors. Ignored by fbmcp-w.")]
     public string? Schema { get; set; }
 
-    [Description("The config format version. Must be 1, 2 (adds categories) or 3 (adds rules).")]
+    [Description("The config format version. Must be 1, 2 (adds categories), 3 (adds rules) or 4 (adds the dataset).")]
     public int SchemaVersion { get; set; } = 1;
 
     [Description("The workflow id. Must match the file name.")]
@@ -53,6 +53,9 @@ public sealed record WorkflowConfig
     [Description("Business rules: counts, durations and sequences of step lines, found next to parse.filter. Requires schemaVersion 3.")]
     public RulesConfig? Rules { get; set; }
 
+    [Description("What the rows are and what each field is for, so the portal shows charts that fit. Null: events. Requires schemaVersion 4.")]
+    public DatasetConfig? Dataset { get; set; }
+
     public WorkflowAuditConfig Audit { get; set; } = new();
 }
 
@@ -60,7 +63,11 @@ public sealed record ExtractConfig
 {
     public ExtractContextConfig Context { get; set; } = new();
 
+    [Description("zip, cab or a nested kind for archives; file when each input is the file to parse; xlsx for Excel workbooks.")]
     public ArchiveKind Kind { get; set; } = ArchiveKind.Zip;
+
+    [Description("kind xlsx: globs on the sheet names to read. Empty: every sheet.")]
+    public IReadOnlyList<string> Sheets { get; set; } = [];
 
     [Description("Instead of kind: the inputs' format name (\"zip\", \"cab\").")]
     public string? Format { get; set; }
@@ -281,6 +288,37 @@ public sealed record SummaryConfig
     public JsonArray Reporters { get; set; } = [];
 }
 
+/// <summary>
+/// The shape of a workflow's data (docs/features/datasets.md). fbmcp-w checks it; fbmcp-c and the portal read it.
+/// Null when the workflow has none, so its hash stays as before.
+/// </summary>
+public sealed record DatasetConfig
+{
+    [Description("events (something happened at a time; the default), records (one thing as it is, no time axis) or measurements (a value measured at a time or for a period).")]
+    public DatasetShape Shape { get; set; } = DatasetShape.Events;
+
+    [Description("append (every run adds its rows; the default) or snapshot (every successful run is the whole dataset and replaces the workflow's earlier runs in fbmcp-c). snapshot needs a report reporter to fbmcp-c's /ingest/rows.")]
+    public DatasetMode Mode { get; set; } = DatasetMode.Append;
+
+    [Description("The field that identifies one thing, for example a student id. It must be a report attribute with role id.")]
+    public string? Key { get; set; }
+
+    [Description("Report attributes and their role: id, dimension, measure, time, text or personal. Personal fields are masked by fbmcp-c and may not be counted.")]
+    public Dictionary<string, FieldRole> Fields { get; set; } = [];
+
+    [Description("How the portal names the source of each row (the terminal column).")]
+    public DatasetSourceConfig? Source { get; set; }
+
+    [Description("The charts the portal shows for this workflow: tile specs in fbmcp-c's dashboard format, without workflow and range (a view follows the portal's range). fbmcp-c checks them when the config is stored; fbmcp-w only keeps them. At most 20.")]
+    public JsonArray Views { get; set; } = [];
+}
+
+public sealed record DatasetSourceConfig
+{
+    [Description("The name shown instead of \"Terminal\", for example School. 1-32 characters.")]
+    public string Label { get; set; } = "";
+}
+
 public sealed record WorkflowAuditConfig
 {
     [Description("Also compute SHA-256 of files read in place (locations strategy). Reads them twice.")]
@@ -315,9 +353,6 @@ public sealed record CategoryConfig
 
     [Description("The most characters kept of a value. 0 means 128; at most 512.")]
     public int MaxLength { get; set; }
-
-    [Description("The most distinct values counted; the rest go to \"other\". 0 means 64.")]
-    public int MaxValues { get; set; }
 }
 
 public sealed record CategoryRuleConfig

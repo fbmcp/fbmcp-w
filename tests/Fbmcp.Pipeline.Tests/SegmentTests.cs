@@ -332,6 +332,119 @@ public sealed class SegmentTests : IDisposable
     }
 
     /// <summary>A minimal HTTP/1.1 server: reads each request body, answers 204.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_snapshot_run_commits_or_aborts(bool cancel)
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        var bodies = new List<byte[]>();
+        Task server = Task.Run(() => Serve(listener, bodies));
+
+        string zip = _fx.Zip("snap.zip", ("logs/a.log", Fixture.LogLines(300), false));
+        using var cts = new CancellationTokenSource();
+        if (cancel) cts.Cancel();
+        RunResult r = _fx.Run(_fx.Workflow(
+            parse: $$"""{ "parser": "pattern", "settings": { "pattern": "{{Fixture.Pattern}}" }, "filter": { "attribute": "level", "equals": "ERROR" } }""",
+            reporters: $$"""[ { "type": "http", "url": "http://127.0.0.1:{{port}}/ingest/rows" } ]""",
+            extra: """, "schemaVersion": 4, "dataset": { "mode": "snapshot" }"""), [zip], ct: cts.Token);
+        listener.Stop();
+
+        JsonObject[] ends;
+        lock (bodies)
+        {
+            ends = [.. bodies.Where(b => b.Length > 0 && b[0] == (byte)'{').Select(b => JsonNode.Parse(b)!.AsObject())];
+        }
+        JsonObject end = Assert.Single(ends);
+        Assert.Equal(r.RunId, (string?)end["run_id"]);
+        Assert.Equal("wf", (string?)end["workflow"]);
+        if (cancel)
+        {
+            Assert.Equal(RunStatus.Cancelled, r.Status);
+            Assert.Equal("abort", (string?)end["outcome"]);
+            Assert.Null(end["rows"]);
+        }
+        else
+        {
+            Assert.Equal(RunStatus.Succeeded, r.Status);
+            Assert.Equal("commit", (string?)end["outcome"]);
+            Assert.Equal((long)r.Report!.RowsOut, (long)end["rows"]!);
+        }
+    }
+
+    [Fact]
+    public void A_run_sends_dataset_measures_before_the_snapshot_commit()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        var bodies = new List<byte[]>();
+        Task server = Task.Run(() => Serve(listener, bodies));
+
+        string zip = _fx.Zip("measures.zip", ("logs/a.log", Fixture.LogLines(300), false));
+        RunResult r = _fx.Run(_fx.Workflow(
+            parse: """{ "parser": "pattern", "settings": { "pattern": "%{ts:iso8601} [%{level}] %{thread} %{logger}: message %{n}" }, "filter": { "attribute": "level", "equals": "ERROR" } }""",
+            reporters: $$"""[ { "type": "http", "url": "http://127.0.0.1:{{port}}/ingest/rows" } ]""",
+            attributes: """[ "level", "thread", "n" ]""",
+            extra: """, "schemaVersion": 4, "dataset": { "shape": "measurements", "mode": "snapshot", "fields": { "thread": "dimension", "n": "measure" } }"""), [zip]);
+        listener.Stop();
+
+        Assert.Equal(RunStatus.Succeeded, r.Status);
+        JsonObject[] json;
+        lock (bodies)
+        {
+            json = [.. bodies.Where(b => b.Length > 0 && b[0] == (byte)'{').Select(b => JsonNode.Parse(b)!.AsObject())];
+        }
+        // The measures first, the commit last.
+        Assert.Equal("commit", (string?)json[^1]["outcome"]);
+        JsonObject[] rows = [.. json[..^1].SelectMany(b => b["rows"]!.AsArray().Select(x => x!.AsObject()))];
+        Assert.All(json[..^1], b => Assert.NotNull(b["request"]));
+        // Every third line is an ERROR: n = 0, 3, … 297.
+        JsonObject all = Assert.Single(rows, x => (string?)x["dimension"] == "" && (string?)x["measure"] == "n");
+        Assert.Equal("2026-11-29", (string?)all["day"]);
+        Assert.Equal(100, (long)all["n"]!);
+        Assert.Equal(14850, (double)all["sum"]!);
+        Assert.Equal(297, (double)all["max"]!);
+        Assert.Equal(4, rows.Count(x => (string?)x["dimension"] == "thread" && (string?)x["measure"] == ""));
+        Assert.Equal(100, rows.Where(x => (string?)x["dimension"] == "@source" && (string?)x["measure"] == "").Sum(x => (long)x["n"]!));
+        Assert.Contains(r.Report!.Reporters, x => x.Name == "fbmcp-c measures" && x.RowsWritten == (ulong)rows.Length);
+    }
+
+    [Fact]
+    public void A_snapshot_run_that_reads_no_file_aborts()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        var bodies = new List<byte[]>();
+        Task server = Task.Run(() => Serve(listener, bodies));
+
+        string zip = _fx.Zip("none.zip", ("logs/a.txt", Fixture.LogLines(10), false));
+        RunResult r = _fx.Run(_fx.Workflow(
+            reporters: $$"""[ { "type": "http", "url": "http://127.0.0.1:{{port}}/ingest/rows" } ]""",
+            extra: """, "schemaVersion": 4, "dataset": { "mode": "snapshot" }"""), [zip]);
+        listener.Stop();
+
+        Assert.Empty(r.Files);
+        JsonObject end;
+        lock (bodies)
+        {
+            end = JsonNode.Parse(Assert.Single(bodies, b => b.Length > 0 && b[0] == (byte)'{'))!.AsObject();
+        }
+        Assert.Equal("abort", (string?)end["outcome"]);
+    }
+
+    [Fact]
+    public void The_snapshot_commit_goes_next_to_the_rows_reporter()
+    {
+        SegmentTarget t = SegmentRoute.Snapshot("""{"reporters":[{"type":"csv","path":"x.csv"},{"type":"http","url":"https://c.example/api/ingest/rows","auth":{"type":"bearer","token":"t1"}}]}""")!;
+        Assert.Equal("https://c.example/api/ingest/snapshots", t.Url.ToString());
+        Assert.Equal("t1", t.Token);
+        Assert.Null(SegmentRoute.Snapshot("""{"reporters":[{"type":"csv","path":"x.csv"}]}"""));
+    }
+
     private static async Task Serve(TcpListener listener, List<byte[]> bodies)
     {
         while (true)

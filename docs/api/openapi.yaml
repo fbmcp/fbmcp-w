@@ -65,7 +65,8 @@ paths:
         The agent id is the instance's `instanceId`, unique per fbmcp-w instance (docs/plan.md, 10.1). Each process
         sends a new random `sessionId`. When another session of the same agent id is still active (it registered,
         polled or renewed a lease within its last lease time), the API answers 409: two instances share one id.
-        The agent then records `agent.duplicate` and stops. A restart of the same instance after its session went
+        The agent tries again every 10 seconds for up to 2 minutes, which covers its own previous process after a
+        restart, then records `agent.duplicate` and stops. A restart of the same instance after its session went
         quiet registers normally.
       requestBody:
         required: true

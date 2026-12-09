@@ -22,6 +22,7 @@ public static class CycleEventTypes
     public const string ArchiveBackedUp = "archive.backed_up";
     public const string ArchiveBackupFailed = "archive.backup.failed";
     public const string BackupPruned = "backup.pruned";
+    public const string WorkflowSkipped = "cycle.workflow.skipped";
     public const string CycleFinished = "cycle.finished";
 }
 
@@ -132,6 +133,34 @@ public static class CycleRunner
     public const string CycleFileName = "cycle.json";
     public const string ProcessedFileName = "processed.tsv";
 
+    /// <summary>
+    /// The cycle's inputs that a workflow reads. A workflow of kind <c>xlsx</c> reads the workbooks (<c>.xlsx</c>) that
+    /// have a sheet its <c>extract.sheets</c> picks; every other kind reads the inputs that are not workbooks. So one
+    /// input folder can hold archives and workbooks, and a workbook reaches only the workflows of its sheets.
+    /// </summary>
+    public static List<string> InputsFor(ExtractConfig extract, IReadOnlyList<string> inputs)
+    {
+        ArgumentNullException.ThrowIfNull(extract);
+        ArgumentNullException.ThrowIfNull(inputs);
+        static bool IsWorkbook(string path) => path.EndsWith(".xlsx", StringComparison.OrdinalIgnoreCase);
+        if (extract.Kind != ArchiveKind.Xlsx) return [.. inputs.Where(i => !IsWorkbook(i))];
+        return [.. inputs.Where(i => IsWorkbook(i) && HasSheetFor(extract, i))];
+    }
+
+    private static bool HasSheetFor(ExtractConfig extract, string workbook)
+    {
+        try
+        {
+            using XlsxWorkbook book = XlsxWorkbook.Open(workbook);
+            return book.Sheets.Any(s => Extraction.SheetSelected(extract, s.Name));
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or System.Xml.XmlException)
+        {
+            // Unreadable: let the run read it and report the error, rather than skip it quietly.
+            return true;
+        }
+    }
+
     public static CycleResult Run(CycleRequest request, Func<RunRequest, RunResult>? runOne = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -156,10 +185,21 @@ public static class CycleRunner
         foreach (CycleWorkflow w in request.Workflows)
         {
             if (cancellationToken.IsCancellationRequested) break;
+            List<string> inputs = InputsFor(w.Workflow.Config!.Extract, archives);
+            if (inputs.Count == 0)
+            {
+                // No run at all: a run with nothing to read would commit an empty snapshot over the workflow's data.
+                Emit(request, cycleId, CycleEventTypes.WorkflowSkipped, new JsonObject
+                {
+                    ["workflowId"] = w.Workflow.Config.Id,
+                    ["reason"] = "none of the cycle's inputs is one this workflow reads",
+                });
+                continue;
+            }
             runs.Add(runOne(new RunRequest
             {
                 Workflow = w.Workflow,
-                Archives = archives,
+                Archives = inputs,
                 Revision = w.Revision,
                 WorkDir = request.WorkDir,
                 AllowedInputRoots = request.AllowedInputRoots,

@@ -28,6 +28,16 @@ public sealed record AgentOptions
 
     public TimeSpan MaxErrorDelay { get; init; } = TimeSpan.FromMinutes(5);
 
+    /// <summary>
+    /// How long a start keeps trying when the API says another session of this agent id is active (409). A restart
+    /// right after a stop meets the old session until the API lets it go (90 seconds after its last call), so the
+    /// agent waits that out. A second instance with the same id is still refused after this time.
+    /// </summary>
+    public TimeSpan DuplicateWait { get; init; } = TimeSpan.FromMinutes(2);
+
+    /// <summary>Pause between register attempts while another session is active.</summary>
+    public TimeSpan DuplicateRetryDelay { get; init; } = TimeSpan.FromSeconds(10);
+
     /// <summary>Null means remote.sync.intervalSec.</summary>
     public TimeSpan? SyncInterval { get; init; }
 
@@ -645,6 +655,7 @@ public sealed class AgentService : IDisposable
     {
         AgentRegistration registration = await BuildRegistrationAsync(ct).ConfigureAwait(false);
         TimeSpan delay = _ctx.Options.ErrorDelay;
+        DateTimeOffset? firstConflict = null;
         while (true)
         {
             try
@@ -655,6 +666,16 @@ public sealed class AgentService : IDisposable
             }
             catch (RemoteConflictException ex)
             {
+                // Usually this instance's own previous process, still active for the API after a restart.
+                DateTimeOffset now = DateTimeOffset.UtcNow;
+                firstConflict ??= now;
+                if (now - firstConflict.Value < _ctx.Options.DuplicateWait)
+                {
+                    if (firstConflict == now)
+                        Log($"another session of '{AgentId}' is still active; waiting up to {_ctx.Options.DuplicateWait.TotalSeconds:0} s for it to end");
+                    await Task.Delay(_ctx.Options.DuplicateRetryDelay, ct).ConfigureAwait(false);
+                    continue;
+                }
                 _ctx.Trail.Append("agent.duplicate", new JsonObject { ["agentId"] = AgentId, ["sessionId"] = SessionId, ["error"] = ex.Message });
                 throw new DuplicateAgentException(ex.Message, ex);
             }

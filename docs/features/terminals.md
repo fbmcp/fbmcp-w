@@ -8,8 +8,8 @@ A terminal is the device an archive came from. Every row carries it, and summari
 |---|---|
 | `none` (default) | Empty. |
 | `machineName` | The name of the machine fbmcp-w runs on. |
-| `archiveName` | A regex match on the archive's file name. |
-| `archiveFile` | A regex match on the text of a file inside the archive, or inside a sibling archive. |
+| `archiveName` | A regex match on the archive's file name. For `extract.kind` `file` and `xlsx`, the input's file name. |
+| `archiveFile` | A regex match on the text of a file inside the archive, or inside a sibling archive. Archives only. |
 
 The terminal is the regex group named `terminal`, or else group 1. Each regex has a 2-second time limit.
 

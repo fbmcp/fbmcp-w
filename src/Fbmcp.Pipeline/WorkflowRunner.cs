@@ -66,6 +66,8 @@ public static class WorkflowRunner
             RunId = runId,
         };
         string? error = null;
+        // A snapshot run ends with a commit or an abort to fbmcp-c (docs/features/datasets.md).
+        Segments.SegmentTarget? snapshot = null;
         DateTimeOffset started = DateTimeOffset.UtcNow;
 
         events.Emit(RunEventTypes.RunStarted, new JsonObject
@@ -117,7 +119,10 @@ public static class WorkflowRunner
                 }
 
                 // Shared by every run of the process and sized from one CPU budget (docs/performance/shared-native-contexts.md); never disposed here.
-                FbmeContext fbme = SharedContexts.ForFbme(NativeMapping.ToFbmeContextOptions(workflow.Extract.Context), request.FbmeLicensePath);
+                // Plain files and workbooks never reach fbme, so they need no fbme license.
+                FbmeContext? fbme = workflow.Extract.Kind.IsArchive()
+                    ? SharedContexts.ForFbme(NativeMapping.ToFbmeContextOptions(workflow.Extract.Context), request.FbmeLicensePath)
+                    : null;
                 using var cancel = new FbmeCancelToken();
                 FbmpContext fbmp = SharedContexts.ForFbmp(NativeMapping.ToFbmpContextOptions(workflow.Parse.Context), request.FbmpLicensePath);
                 using FbmpFilter? filter = NativeMapping.CompileFilter(workflow.Parse.Filter);
@@ -126,10 +131,11 @@ public static class WorkflowRunner
                 // The sandbox runs an explain session: every record kept, one probe per filter condition. Production
                 // never does (RunRequest.Sandbox is internal; docs/features/sandbox.md).
                 using Sandbox.FilterExplainer? explainer = request.Sandbox is null ? null : Sandbox.FilterExplainer.Build(workflow.Parse.Filter);
+                Dictionary<string, string> parserSettings = NativeMapping.ParserSettings(workflow.Extract, workflow.Parse);
                 using FbmpSession session = explainer is null
-                    ? new FbmpSession(fbmp, workflow.Parse.Parser, workflow.Parse.Settings, filter,
+                    ? new FbmpSession(fbmp, workflow.Parse.Parser, parserSettings, filter,
                         NativeMapping.ToFbmpSessionOptions(workflow.Parse.Options), ruleTags.Filters)
-                    : FbmpSession.CreateExplain(fbmp, workflow.Parse.Parser, workflow.Parse.Settings, filter,
+                    : FbmpSession.CreateExplain(fbmp, workflow.Parse.Parser, parserSettings, filter,
                         NativeMapping.ToFbmpSessionOptions(workflow.Parse.Options), ruleTags.Filters, explainer.Probes,
                         (ulong)request.Sandbox!.Explain.MaxRecords);
                 if (explainer is not null)
@@ -157,6 +163,10 @@ public static class WorkflowRunner
                 string fbmdrConfig = NativeMapping.ToFbmdrConfig(workflow.Report, request.Workflow.ResolvePath);
                 // Rows for fbmcp-c travel as segments; fbmdr keeps the other destinations (docs/features/segments.md).
                 (Segments.SegmentTarget? segmentTarget, string? otherReporters) = Segments.SegmentRoute.Split(fbmdrConfig);
+                if (workflow.Dataset is { Mode: DatasetMode.Snapshot } && request.Sandbox is null)
+                {
+                    snapshot = Segments.SegmentRoute.Snapshot(fbmdrConfig);
+                }
                 string? summaryConfig = ReportColumns.SummaryFbmdrConfig(workflow, request.Workflow.ResolvePath);
                 string? categoriesConfig = ReportColumns.CategoriesFbmdrConfig(workflow, request.Workflow.ResolvePath);
                 if (otherReporters is not null) CreateOutputFolders(otherReporters);
@@ -170,9 +180,18 @@ public static class WorkflowRunner
                 var aggregator = new SummaryAggregator(workflow.Summary.GroupBy);
                 var categoryAggregator = new CategoryAggregator(workflow.Categories.Entries);
                 RuleCollector? ruleCollector = workflow.Rules is { Entries.Count: > 0 } ruleConfig ? new RuleCollector(ruleConfig) : null;
+                // Measures go to fbmcp-c next to the segments; the sandbox sends nothing (docs/features/measures.md).
+                Measures.MeasureAggregator? measures = request.Sandbox is null
+                    ? Measures.MeasureAggregator.For(workflow.Dataset, ReportColumns.Attributes(workflow.Report)) : null;
+                if (measures is not null && segmentTarget is null)
+                {
+                    if (Segments.SegmentRoute.Snapshot(fbmdrConfig) is not null)
+                        warnings.Add("dataset measures are not sent: they travel with segments, and FBMCP_SEGMENTS=0 turns segments off");
+                    measures = null;
+                }
                 using var sink = new ReportSink(otherReporters, workflow.Bridge, row, aggregator, segmentTarget,
                     ReportColumns.Attributes(workflow.Report), categoryAggregator, request.FbmdrLicensePath, ruleCollector,
-                    request.Sandbox?.Explain);
+                    request.Sandbox?.Explain, measures);
                 using CancellationTokenRegistration onCancel = cancellationToken.Register(() =>
                 {
                     cancel.Cancel();
@@ -187,6 +206,10 @@ public static class WorkflowRunner
 
                 ReportStats stats = sink.Complete();
                 report = ToReportResult(stats);
+                foreach (string d in sink.UniqueDimensions)
+                {
+                    warnings.Add($"dataset.fields.{d}: almost every row has its own value, so its breakdown has a group per row; is it an id?");
+                }
                 events.Emit(RunEventTypes.StageFinished, new JsonObject
                 {
                     ["stage"] = "report",
@@ -299,6 +322,30 @@ public static class WorkflowRunner
             : fileList.Count > 0 && fileList.All(f => !f.Ok) ? RunStatus.Failed
             : fileList.Any(f => !f.Ok) || archives.Any(a => a.Status != "Ok") ? RunStatus.PartiallySucceeded
             : RunStatus.Succeeded;
+
+        if (snapshot is not null)
+        {
+            // Only a whole run may replace the last snapshot: a partial one is aborted like a failed one, and so is a run
+            // that read no file (a renamed sheet, an empty folder), which would otherwise empty the workflow.
+            bool whole = status == RunStatus.Succeeded && fileList.Any(f => f.Ok);
+            long? sent = report?.Reporters.FirstOrDefault(r => r.Name == "fbmcp-c segments") is { } seg ? (long)seg.RowsWritten : null;
+            string outcome = whole ? Segments.SnapshotCommit.Commit : Segments.SnapshotCommit.Abort;
+            // Not the run's token: a cancelled run must still abort, or its rows stay next to the last snapshot.
+            string? failure = Segments.SnapshotCommit.Send(snapshot, row, outcome, whole ? sent : null, CancellationToken.None);
+            events.Emit(RunEventTypes.SnapshotEnded, new JsonObject { ["outcome"] = outcome, ["rows"] = sent, ["error"] = failure });
+            if (failure is not null)
+            {
+                if (whole)
+                {
+                    status = RunStatus.Failed;
+                    error ??= failure;
+                }
+                else
+                {
+                    warnings.Add(failure + "; fbmcp-c removes the run's rows later");
+                }
+            }
+        }
 
         resources.Sample();
         resources.Dispose();

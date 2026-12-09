@@ -45,6 +45,36 @@ internal static partial class SegmentRoute
         return target is null ? (null, fbmdrConfig) : (target, reporters.Count == 0 ? null : config.ToJsonString());
     }
 
+    /// <summary>
+    /// Where a snapshot run's commit goes: /ingest/snapshots next to the last report reporter to fbmcp-c's /ingest/rows,
+    /// with its bearer token (docs/features/datasets.md). Null when no reporter goes to fbmcp-c. FBMCP_SEGMENTS does not
+    /// matter: the rows may travel as JSON, the commit is the same.
+    /// </summary>
+    public static SegmentTarget? Snapshot(string fbmdrConfig)
+    {
+        if (JsonNode.Parse(fbmdrConfig) is not JsonObject config || config["reporters"] is not JsonArray reporters) return null;
+        for (int i = reporters.Count - 1; i >= 0; i--)
+        {
+            if (reporters[i] is not JsonObject r || (string?)r["type"] != "http" || (string?)r["url"] is not { } url
+                || !Uri.TryCreate(url, UriKind.Absolute, out Uri? uri)
+                || !uri.AbsolutePath.TrimEnd('/').EndsWith("/ingest/rows", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+            string path = uri.AbsolutePath.TrimEnd('/');
+            string? token = r["auth"] is JsonObject auth && (string?)auth["type"] == "bearer" ? Expand((string?)auth["token"]) : null;
+            return new SegmentTarget(new UriBuilder(uri) { Path = path[..^"/rows".Length] + "/snapshots" }.Uri, token);
+        }
+        return null;
+    }
+
+    /// <summary>fbmcp-c's /ingest/measures next to its /ingest/segments, with the same token (docs/features/measures.md).</summary>
+    public static SegmentTarget Measures(SegmentTarget segments)
+    {
+        string path = segments.Url.AbsolutePath.TrimEnd('/');
+        return segments with { Url = new UriBuilder(segments.Url) { Path = path[..^"/segments".Length] + "/measures" }.Uri };
+    }
+
     private static string? Expand(string? value) => value is null ? null
         : EnvReference().Replace(value, m => Environment.GetEnvironmentVariable(m.Groups[1].Value) ?? "");
 }

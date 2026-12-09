@@ -49,6 +49,11 @@ internal sealed partial class FakeApi : HttpMessageHandler
 
     /// <summary>The live session of each agent id. A test ends one (the agent went quiet) by removing it.</summary>
     public Dictionary<string, string> ActiveSessions { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Above 0: the other session goes quiet after this many 409s, as a stopped process's session does.</summary>
+    public int SessionEndsAfterConflicts { get; set; }
+
+    public int Conflicts { get; private set; }
     public Dictionary<string, List<RemoteRunEvent>> Events { get; } = new(StringComparer.Ordinal);
     public SortedDictionary<long, JsonObject> Audit { get; } = [];
 
@@ -169,6 +174,8 @@ internal sealed partial class FakeApi : HttpMessageHandler
             // A second active session of one agent id is a second instance with the same id (openapi.yaml).
             if (ActiveSessions.TryGetValue(registration.AgentId, out string? session) && session != registration.SessionId)
             {
+                Conflicts++;
+                if (Conflicts == SessionEndsAfterConflicts) ActiveSessions.Remove(registration.AgentId);
                 return new HttpResponseMessage(HttpStatusCode.Conflict);
             }
             ActiveSessions[registration.AgentId] = registration.SessionId ?? "";

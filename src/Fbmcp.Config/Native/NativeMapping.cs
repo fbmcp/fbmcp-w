@@ -58,6 +58,28 @@ public static class NativeMapping
     };
 
     /// <summary>
+    /// The parser settings a session gets. For kind xlsx fbmcp-w writes each sheet as CSV itself
+    /// (comma, double quotes, the first row as header, newlines kept inside quotes), so those
+    /// settings are fixed; the validator refuses them in the config.
+    /// </summary>
+    public static Dictionary<string, string> ParserSettings(ExtractConfig e, ParseConfig p)
+    {
+        ArgumentNullException.ThrowIfNull(e);
+        ArgumentNullException.ThrowIfNull(p);
+        if (e.Kind != ArchiveKind.Xlsx)
+        {
+            return p.Settings;
+        }
+        return new Dictionary<string, string>(p.Settings, StringComparer.Ordinal)
+        {
+            ["delimiter"] = ",",
+            ["quote"] = "\"",
+            ["header"] = "true",
+            ["quoted_newlines"] = "true",
+        };
+    }
+
+    /// <summary>
     /// The fbme request for one run. Archives, the output mode and the output folder come from
     /// the run; everything else from the config.
     /// </summary>
@@ -78,7 +100,7 @@ public static class NativeMapping
                 ArchiveKind.ZipWithCab => FbmeArchiveKind.ZipWithCab,
                 ArchiveKind.CabWithZip => FbmeArchiveKind.CabWithZip,
                 ArchiveKind.CabWithCab => FbmeArchiveKind.CabWithCab,
-                _ => throw new ArgumentOutOfRangeException(nameof(e)),
+                _ => throw new ArgumentOutOfRangeException(nameof(e), $"extract.kind {e.Kind} is not read by fbme"),
             },
             Format = NullIfEmpty(e.Format),
             InnerFormat = NullIfEmpty(e.InnerFormat),

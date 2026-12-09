@@ -126,6 +126,19 @@ public sealed class ValidatorTests : IDisposable
     public void Settings_that_have_no_effect_are_warnings(string extract, string path) =>
         HasWarning(Workflow(TestFiles.MinimalWorkflow(extra: $$""", "extract": {{extract}}""")), path);
 
+    // A pulled config is written back with every default, so an xlsx workflow comes back with an empty match block.
+    [Fact]
+    public void An_empty_match_block_is_fine_for_a_workbook() =>
+        Assert.DoesNotContain(Workflow(TestFiles.MinimalWorkflow(parse: """{ "parser": "csv" }""", extra: """
+            , "extract": { "kind": "xlsx", "match": { "extensions": [], "globs": [], "pathGlobs": [], "recursive": false, "caseSensitive": false } }
+            """)), i => i.Path == "extract.match");
+
+    [Fact]
+    public void A_match_with_values_is_refused_for_a_workbook() =>
+        HasError(Workflow(TestFiles.MinimalWorkflow(parse: """{ "parser": "csv" }""", extra: """
+            , "extract": { "kind": "xlsx", "match": { "globs": [ "*.xlsx" ] } }
+            """)), "extract.match", "every input is read");
+
     [Fact]
     public void The_report_needs_reporters() =>
         HasError(Workflow("""{ "id": "wf", "report": { "attributes": [ "level" ] } }"""), "report.reporters");
@@ -228,6 +241,78 @@ public sealed class ValidatorTests : IDisposable
         HasError(Workflow(WithSection("summary", """{ "groupBy": [] }""")), "summary.groupBy");
     }
 
+    /// <summary>A csv workflow over student rows with the given dataset block and extra sections.</summary>
+    private static string StudentWorkflow(string dataset, string extra = "", int schemaVersion = 4) => $$"""
+        {
+          "schemaVersion": {{schemaVersion}},
+          "id": "wf",
+          "parse": { "parser": "csv", "settings": { "time_keys": "enrolled" } },
+          "report": { "attributes": [ "student_id", "school", "name", "age" ], "reporters": [ { "type": "null" } ] },
+          "dataset": {{dataset}}{{extra}}
+        }
+        """;
+
+    [Fact]
+    public void A_dataset_describes_the_rows()
+    {
+        Assert.Empty(Workflow(StudentWorkflow("""
+            { "shape": "records", "key": "student_id",
+              "fields": { "student_id": "id", "school": "dimension", "name": "personal", "age": "measure" },
+              "source": { "label": "School" } }
+            """)));
+        HasError(Workflow(StudentWorkflow("""{ "shape": "records" }""", schemaVersion: 3)), "dataset", "schemaVersion 4");
+    }
+
+    [Fact]
+    public void Dataset_settings_are_checked()
+    {
+        var issues = Workflow(StudentWorkflow("""
+            { "shape": "records", "key": "school",
+              "fields": { "school": "dimension", "phone": "personal", "notes": "text", "enrolled": "time", "left": "time" },
+              "source": { "label": "" } }
+            """));
+        HasError(issues, "dataset.key", "must be id");
+        HasError(issues, "dataset.fields.phone", "report.attributes");
+        HasWarning(issues, "dataset.fields.notes", "never sees it");
+        HasError(issues, "dataset.fields", "at most one time field");
+        HasWarning(issues, "dataset.fields", "no time axis");
+        HasError(issues, "dataset.source.label");
+
+        HasWarning(Workflow(StudentWorkflow("""{ "shape": "measurements", "fields": { "age": "time" } }""")),
+            "dataset.fields.age", "time_keys");
+        HasError(Workflow(StudentWorkflow("""{ "key": "Missing" }""")), "dataset.key", "report.attributes");
+    }
+
+    [Fact]
+    public void A_snapshot_needs_fbmcp_c_rows()
+    {
+        HasError(Workflow(StudentWorkflow("""{ "shape": "records", "mode": "snapshot" }""")), "dataset.mode", "/ingest/rows");
+        string toFbmcpC = StudentWorkflow("""{ "shape": "records", "mode": "snapshot" }""")
+            .Replace("""{ "type": "null" }""", """{ "type": "http", "url": "https://c.example/ingest/rows" }""");
+        Assert.DoesNotContain(Workflow(toFbmcpC), i => i.Path == "dataset.mode");
+    }
+
+    [Fact]
+    public void Views_are_kept_and_only_their_outline_is_checked()
+    {
+        Assert.DoesNotContain(Workflow(StudentWorkflow("""{ "views": [ { "kind": "measures", "title": "Any" } ] }""")),
+            i => i.Path.StartsWith("dataset.views", StringComparison.Ordinal));
+        HasError(Workflow(StudentWorkflow("""{ "views": [ "a chart" ] }""")), "dataset.views[0]", "JSON object");
+    }
+
+    [Fact]
+    public void Personal_fields_are_never_counted()
+    {
+        var issues = Workflow(StudentWorkflow("""{ "key": "name", "fields": { "name": "personal" } }""", """
+            ,
+            "summary": { "groupBy": [ "terminal", "attrs.name" ] },
+            "categories": { "entries": [ { "name": "who", "attr": "name" } ] }
+            """));
+        HasError(issues, "dataset.key", "personal");
+        HasError(issues, "summary.groupBy[1]", "personal");
+        HasError(issues, "categories.entries[0].attr", "personal");
+    }
+
     [Fact]
     public void Category_settings_are_checked()
     {
@@ -238,7 +323,7 @@ public sealed class ValidatorTests : IDisposable
                 { "name": "raw", "attr": "msg" },
                 { "name": "level", "attr": "msg" },
                 { "name": "", "attr": "" },
-                { "name": "re", "attr": "msg", "regex": "(", "maxLength": 999, "maxValues": -1 },
+                { "name": "re", "attr": "msg", "regex": "(", "maxLength": 999 },
                 { "name": "ruled", "attr": "msg", "rules": [ { "value": "", "regex": "" }, { "value": "x", "regex": "(" } ] } ],
               "reporters": [ { "path": "x" } ] }
             """));
@@ -250,7 +335,6 @@ public sealed class ValidatorTests : IDisposable
         HasError(issues, "categories.entries[4].attr");
         HasError(issues, "categories.entries[5].regex", "regex");
         HasError(issues, "categories.entries[5].maxLength");
-        HasError(issues, "categories.entries[5].maxValues");
         HasError(issues, "categories.entries[6].rules[0].value");
         HasError(issues, "categories.entries[6].rules[0].regex");
         HasError(issues, "categories.entries[6].rules[1].regex", "regex");

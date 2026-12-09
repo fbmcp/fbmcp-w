@@ -9,15 +9,27 @@ namespace Fbmcp.Config.Validation;
 /// </summary>
 public static class ParserCatalog
 {
+    /// <summary>How a parser reads its timestamps (fbmp docs/features/parsers.md, Timestamps).</summary>
+    public static IReadOnlyList<string> TimeKeys { get; } = ["time_format", "date_order", "time_zone"];
+
+    /// <summary>The date orders fbmp accepts for "date_order".</summary>
+    public static IReadOnlySet<string> DateOrders { get; } = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "auto", "dmy", "mdy", "ymd",
+    };
+
+    /// <summary>The csv settings fbmcp-w sets itself for extract.kind xlsx.</summary>
+    public static IReadOnlyList<string> XlsxFixedKeys { get; } = ["delimiter", "quote", "header", "quoted_newlines"];
+
     public static IReadOnlyDictionary<string, IReadOnlyList<string>> Keys { get; } =
         new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal)
         {
             ["lines"] = [],
-            ["pattern"] = ["pattern", "multiline"],
-            ["jsonl"] = ["time_keys"],
-            ["logfmt"] = ["time_keys"],
+            ["pattern"] = ["pattern", "multiline", .. TimeKeys],
+            ["jsonl"] = ["time_keys", .. TimeKeys],
+            ["logfmt"] = ["time_keys", .. TimeKeys],
             ["syslog"] = ["year"],
-            ["csv"] = ["delimiter", "quote", "header", "quoted_newlines", "columns", "time_keys"],
+            ["csv"] = ["delimiter", "quote", "header", "quoted_newlines", "columns", "time_keys", .. TimeKeys],
         };
 
     /// <summary>Keys whose value fbmp reads as a boolean.</summary>

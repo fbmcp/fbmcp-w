@@ -20,7 +20,7 @@ internal sealed class TerminalResolver
     private static readonly TimeSpan RegexTimeout = TimeSpan.FromSeconds(2);
 
     private readonly WorkflowConfig _workflow;
-    private readonly FbmeContext _fbme;
+    private readonly FbmeContext? _fbme;
     private readonly FbmeCancelToken _cancel;
     private readonly IReadOnlyList<string> _allowedRoots;
     private readonly Dictionary<string, (string? Text, string? File, string? Error)> _files = new(StringComparer.Ordinal);
@@ -29,7 +29,7 @@ internal sealed class TerminalResolver
 
     /// <param name="machineName">The name for terminal.source machineName; null: this computer's. The sandbox
     /// supplies one, because the server's own name would be wrong there.</param>
-    public TerminalResolver(WorkflowConfig workflow, FbmeContext fbme, FbmeCancelToken cancel, IReadOnlyList<string> allowedRoots,
+    public TerminalResolver(WorkflowConfig workflow, FbmeContext? fbme, FbmeCancelToken cancel, IReadOnlyList<string> allowedRoots,
         string? machineName = null)
     {
         _machineName = machineName ?? Environment.MachineName;
@@ -179,7 +179,9 @@ internal sealed class TerminalResolver
         try
         {
             FbmeRequest request = NativeMapping.ToFbmeRequest(e, [holding], FbmeOutputMode.Callback);
-            using FbmeManifest m = _fbme.Extract(request, (in FbmeChunk c) =>
+            // The validator refuses source archiveFile for plain files and workbooks, the only runs without fbme.
+            FbmeContext fbme = _fbme ?? throw new InvalidOperationException("terminal.source archiveFile needs an archive input");
+            using FbmeManifest m = fbme.Extract(request, (in FbmeChunk c) =>
             {
                 string p = c.Path;
                 if (found is not null && found != p)

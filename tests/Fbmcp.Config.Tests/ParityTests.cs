@@ -57,7 +57,9 @@ public class ParityTests
         var leaves = ConfigPath.AllLeafPaths<WorkflowConfig>()
             .Where(p => p.StartsWith("extract.", StringComparison.Ordinal) || p.StartsWith("parse.", StringComparison.Ordinal))
             // Filter nodes are compiled as a whole (NativeMapping.CompileFilter, tested separately).
-            .Where(p => !p.StartsWith("parse.filter.", StringComparison.Ordinal));
+            .Where(p => !p.StartsWith("parse.filter.", StringComparison.Ordinal))
+            // fbmcp-w reads workbooks itself (extract.kind xlsx); no native library sees their sheets.
+            .Where(p => p != "extract.sheets");
 
         Assert.All(leaves, leaf => Assert.Contains(leaf, mapped));
     }

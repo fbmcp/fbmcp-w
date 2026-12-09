@@ -147,7 +147,7 @@ public static partial class ConfigValidator
         }
 
         string fileId = Path.GetFileNameWithoutExtension(loaded.Source);
-        if (c.SchemaVersion is not (1 or 2 or 3)) v.Error("schemaVersion", "must be 1, 2 or 3");
+        if (c.SchemaVersion is not (1 or 2 or 3 or 4)) v.Error("schemaVersion", "must be 1, 2, 3 or 4");
         if (!WorkflowStore.IdPattern().IsMatch(c.Id))
             v.Error("id", "must be lower-case letters, digits, '-' and '_', at most 64, starting with a letter or digit");
         else if (c.Id != fileId)
@@ -156,6 +156,7 @@ public static partial class ConfigValidator
 
         ValidateExtract(v, c.Extract);
         ValidateParse(v, loaded, c.Parse, r.Parse);
+        ValidateInputKind(v, c.Extract, r.Parse, c.Terminal);
         ValidateReport(v, c.Report);
         ValidateTerminal(v, c.Terminal);
         ValidateSummary(v, c.Summary);
@@ -165,8 +166,143 @@ public static partial class ConfigValidator
             if (c.SchemaVersion < 3) v.Error("rules", "needs schemaVersion 3");
             ValidateRules(v, rules);
         }
+        if (c.Dataset is { } dataset)
+        {
+            if (c.SchemaVersion < 4) v.Error("dataset", "needs schemaVersion 4");
+            ValidateDataset(v, c, dataset);
+        }
         return v.Issues;
     }
+
+    /// <summary>
+    /// The dataset block (docs/features/datasets.md). A personal field must be a report attribute, because fbmcp-c can
+    /// mask only the values it gets as attributes (in the attributes and in the raw line), and it must never be counted:
+    /// a category, a summary group or a rule capture would copy its values where nothing masks them.
+    /// </summary>
+    private static void ValidateDataset(Collector v, WorkflowConfig c, DatasetConfig d)
+    {
+        IReadOnlyList<string> attributes = ReportColumns.Attributes(c.Report);
+        var inReport = new HashSet<string>(attributes, StringComparer.Ordinal);
+        foreach ((string field, FieldRole role) in d.Fields)
+        {
+            string path = $"dataset.fields.{field}";
+            if (string.IsNullOrWhiteSpace(field))
+                v.Error("dataset.fields", "a field name must not be empty");
+            else if (role == FieldRole.Personal && !inReport.Contains(field))
+                v.Error(path, "a personal field must be in report.attributes, or fbmcp-c cannot mask it in the raw line");
+            else if (role != FieldRole.Time && !inReport.Contains(field))
+                v.Warning(path, "not in report.attributes, so fbmcp-c never sees it");
+        }
+
+        string[] times = [.. d.Fields.Where(f => f.Value == FieldRole.Time).Select(f => f.Key)];
+        if (times.Length > 1)
+            v.Error("dataset.fields", $"at most one time field; found {string.Join(", ", times)}");
+        if (d.Shape == DatasetShape.Records && times.Length > 0)
+            v.Warning("dataset.fields", "records have no time axis; the time field is kept on the rows but not charted");
+        if (d.Shape != DatasetShape.Records && times.Length == 1 && c.Parse.Settings.TryGetValue("time_keys", out string? keys)
+            && !keys.Split(',', StringSplitOptions.TrimEntries).Contains(times[0], StringComparer.Ordinal))
+            v.Warning($"dataset.fields.{times[0]}", "not in parse.settings.time_keys, so it does not set the row's time");
+
+        if (d.Key is { } key)
+        {
+            if (!inReport.Contains(key))
+                v.Error("dataset.key", "must be in report.attributes");
+            else if (d.Fields.TryGetValue(key, out FieldRole keyRole) && keyRole != FieldRole.Id)
+                v.Error("dataset.key", $"its role is {Name(keyRole)}; the key's role must be id");
+        }
+
+        // Views are fbmcp-c's tile specs: it checks them when the config is stored. Here only their outline.
+        if (d.Views.Count > 20)
+            v.Error("dataset.views", "at most 20 views");
+        for (int i = 0; i < d.Views.Count; i++)
+        {
+            if (d.Views[i] is not System.Text.Json.Nodes.JsonObject)
+                v.Error($"dataset.views[{i}]", "a view is a JSON object (a tile spec)");
+        }
+
+        if (d.Source is { } source && source.Label.Trim().Length is < 1 or > 32)
+            v.Error("dataset.source.label", "must be 1-32 characters");
+
+        if (d.Mode == DatasetMode.Snapshot && !(c.Report["reporters"] is System.Text.Json.Nodes.JsonArray rs && rs.OfType<System.Text.Json.Nodes.JsonObject>().Any(IsFbmcpRows)))
+            v.Error("dataset.mode", "snapshot needs a report reporter of type http to fbmcp-c's /ingest/rows: fbmcp-c replaces the old runs");
+
+        var personal = new HashSet<string>(d.Fields.Where(f => f.Value == FieldRole.Personal).Select(f => f.Key), StringComparer.Ordinal);
+        if (personal.Count == 0) return;
+        if (d.Key is { } k && personal.Contains(k))
+            v.Error("dataset.key", "must not be personal");
+        for (int i = 0; i < c.Categories.Entries.Count; i++)
+        {
+            if (personal.Contains(c.Categories.Entries[i].Attr))
+                v.Error($"categories.entries[{i}].attr", $"'{c.Categories.Entries[i].Attr}' is personal; its values must not be counted");
+        }
+        for (int i = 0; i < c.Summary.GroupBy.Count; i++)
+        {
+            string g = c.Summary.GroupBy[i];
+            if (g.StartsWith("attrs.", StringComparison.Ordinal) && personal.Contains(g[6..]))
+                v.Error($"summary.groupBy[{i}]", $"'{g[6..]}' is personal; its values must not be counted");
+        }
+        for (int i = 0; i < (c.Rules?.Entries.Count ?? 0); i++)
+        {
+            IReadOnlyList<RuleCaptureConfig> captures = c.Rules!.Entries[i].Capture;
+            for (int j = 0; j < captures.Count; j++)
+            {
+                if (personal.Contains(captures[j].Attr))
+                    v.Error($"rules.entries[{i}].capture[{j}].attr", $"'{captures[j].Attr}' is personal; rule rows are not masked");
+            }
+        }
+    }
+
+    /// <summary>An http reporter whose URL path ends in /ingest/rows: fbmcp-c's (docs/features/segments.md).</summary>
+    private static bool IsFbmcpRows(System.Text.Json.Nodes.JsonObject reporter) =>
+        (string?)reporter["type"] == "http" && (string?)reporter["url"] is { } url
+        && Uri.TryCreate(url, UriKind.Absolute, out Uri? uri)
+        && uri.AbsolutePath.TrimEnd('/').EndsWith("/ingest/rows", StringComparison.OrdinalIgnoreCase);
+
+    private static string Name(FieldRole r) => System.Text.Json.JsonNamingPolicy.CamelCase.ConvertName(r.ToString());
+
+    /// <summary>
+    /// Plain files and workbooks are read by fbmcp-w, not fbme: archive settings do not apply, and a
+    /// workbook's sheets reach fbmp as CSV that fbmcp-w writes (docs/features/extraction.md).
+    /// </summary>
+    private static void ValidateInputKind(Collector v, ExtractConfig e, ParseConfig resolved, TerminalConfig t)
+    {
+        if (t.Kind is { } tk && !tk.IsArchive())
+            v.Error("terminal.kind", $"'{Name(tk)}' is not an archive kind");
+        if (e.Kind.IsArchive())
+        {
+            if (e.Sheets.Count > 0) v.Warning("extract.sheets", "is used only by kind 'xlsx'");
+            return;
+        }
+        string kind = Name(e.Kind);
+        if (!string.IsNullOrEmpty(e.Format)) v.Error("extract.format", $"cannot be used with kind '{kind}'");
+        if (!string.IsNullOrEmpty(e.InnerFormat)) v.Error("extract.innerFormat", $"cannot be used with kind '{kind}'");
+        if (!string.IsNullOrEmpty(e.Folder)) v.Error("extract.folder", $"cannot be used with kind '{kind}': inputs are not archives");
+        if (!IsEmpty(e.Match)) v.Error("extract.match", $"cannot be used with kind '{kind}': every input is read");
+        if (e.Nested != new NestedConfig()) v.Error("extract.nested", $"cannot be used with kind '{kind}'");
+        if (e.Strategy != ExtractStrategy.Auto) v.Error("extract.strategy", $"must be 'auto' with kind '{kind}'");
+        if (t.Source == TerminalSource.ArchiveFile)
+            v.Error("terminal.source", $"'archiveFile' needs an archive; with kind '{kind}' use archiveName, machineName or none");
+        if (e.Kind == ArchiveKind.File)
+        {
+            if (e.Sheets.Count > 0) v.Warning("extract.sheets", "is used only by kind 'xlsx'");
+            return;
+        }
+        if (resolved.Parser != "csv")
+            v.Error("parse.parser", "must be 'csv' with kind 'xlsx': each sheet is read as CSV");
+        foreach (string key in ParserCatalog.XlsxFixedKeys.Where(resolved.Settings.ContainsKey))
+            v.Error($"parse.settings.{key}", "is set by fbmcp-w for kind 'xlsx' (the first row of a sheet is its header)");
+        for (int i = 0; i < e.Sheets.Count; i++)
+        {
+            if (string.IsNullOrWhiteSpace(e.Sheets[i])) v.Error($"extract.sheets[{i}]", "must not be empty");
+        }
+    }
+
+    /// <summary>
+    /// True when nothing is set. Not <c>m == new MatchConfig()</c>: record equality compares the lists by reference,
+    /// so a block read from JSON with empty lists, as fbmcp-w writes a pulled config, would never be equal.
+    /// </summary>
+    private static bool IsEmpty(MatchConfig m) =>
+        m.Extensions.Count == 0 && m.Globs.Count == 0 && m.PathGlobs.Count == 0 && !m.Recursive && !m.CaseSensitive;
 
     private static void ValidateExtract(Collector v, ExtractConfig e)
     {
@@ -238,6 +374,8 @@ public static partial class ConfigValidator
                 v.Error("parse.settings.delimiter", "must be one character or \"tab\"");
             if (p.Parser == "csv" && resolved.Settings.TryGetValue("quote", out string? q) && q.Length != 1)
                 v.Error("parse.settings.quote", "must be one character");
+            if (resolved.Settings.TryGetValue("date_order", out string? order) && !ParserCatalog.DateOrders.Contains(order))
+                v.Error("parse.settings.date_order", $"'{order}' is not a date order (auto, dmy, mdy, ymd)");
             if (p.Parser == "syslog" && resolved.Settings.TryGetValue("year", out string? y)
                 && !int.TryParse(y, NumberStyles.None, CultureInfo.InvariantCulture, out _))
                 v.Error("parse.settings.year", "must be a year");
@@ -494,8 +632,6 @@ public static partial class ConfigValidator
             }
             if (e.MaxLength is < 0 or > 512)
                 v.Error($"{path}.maxLength", "must be 0-512 (0 means 128)");
-            if (e.MaxValues < 0)
-                v.Error($"{path}.maxValues", "must not be negative (0 means 64)");
         }
         for (int i = 0; i < c.Reporters.Count; i++)
         {
@@ -676,6 +812,7 @@ public static partial class ConfigValidator
     }
 
     private static string Name(ExtractStrategy s) => s.ToString().ToLowerInvariant();
+    private static string Name(ArchiveKind k) => System.Text.Json.JsonNamingPolicy.CamelCase.ConvertName(k.ToString());
 
     private sealed class Collector(string source)
     {

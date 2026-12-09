@@ -116,6 +116,38 @@ public sealed class CycleTests : IDisposable
         Assert.True(File.Exists(Path.Combine(DayFolder(c, failed: true), "T3_broken.zip")));
     }
 
+    private CycleWorkflow Sheet(string id, string sheet) => new(_fx.Workflow(
+        id: id,
+        extract: $$"""{ "kind": "xlsx", "sheets": [ "{{sheet}}" ] }""",
+        parse: """{ "parser": "csv" }""",
+        attributes: """[ "Name" ]""",
+        reporters: """[ { "type": "null" } ]"""), 1);
+
+    // A snapshot workflow must never run on inputs it cannot read: an empty run would replace its data with nothing.
+    [Fact]
+    public void Each_workflow_gets_only_the_inputs_it_reads_and_one_with_none_is_skipped()
+    {
+        string zip = _fx.Zip("T1_a.zip", ("logs/app.log", Fixture.LogLines(3), false));
+        string book = InputKindTests.Workbook(Path.Combine(_fx.Root, "students.xlsx"), sheets: ("Students", "<row r=\"1\"/>"));
+        var seen = new List<(string Workflow, IReadOnlyList<string> Inputs)>();
+        var observer = new CollectingObserver();
+
+        CycleResult c = CycleRunner.Run(
+            Request([zip, book], observer: observer, workflows: [Errors(), Sheet("students", "Students"), Sheet("grades", "Grades")]),
+            r =>
+            {
+                seen.Add((r.Workflow.Config!.Id, r.Archives));
+                return new RunResult { RunId = RunIds.New(), WorkflowId = r.Workflow.Config.Id, Status = RunStatus.Succeeded };
+            });
+
+        Assert.Equal(["errors", "students"], seen.Select(s => s.Workflow));
+        Assert.Equal([Path.GetFullPath(zip)], seen[0].Inputs);
+        Assert.Equal([Path.GetFullPath(book)], seen[1].Inputs);
+        RunEvent skipped = Assert.Single(observer.Events, e => e.Type == CycleEventTypes.WorkflowSkipped);
+        Assert.Equal("grades", skipped.Data["workflowId"]!.GetValue<string>());
+        Assert.Equal(2, c.Backups.Count(b => b.Destination is not null));
+    }
+
     [Fact]
     public void An_archive_that_changed_after_the_analysis_is_not_backed_up()
     {

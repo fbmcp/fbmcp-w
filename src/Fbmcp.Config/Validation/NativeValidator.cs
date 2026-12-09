@@ -29,13 +29,17 @@ public static class NativeValidator
         }
         string src = loaded.Source;
 
-        try
+        // Plain files and workbooks never reach fbme.
+        if (w.Extract.Kind.IsArchive())
         {
-            using var fbme = new FbmeContext(NativeMapping.ToFbmeContextOptions(w.Extract.Context), fbmeLicensePath);
-        }
-        catch (FbmeException ex)
-        {
-            issues.Add(ConfigIssue.Error(src, "extract.context", ex.Message));
+            try
+            {
+                using var fbme = new FbmeContext(NativeMapping.ToFbmeContextOptions(w.Extract.Context), fbmeLicensePath);
+            }
+            catch (FbmeException ex)
+            {
+                issues.Add(ConfigIssue.Error(src, "extract.context", ex.Message));
+            }
         }
 
         var plugins = new List<FbmpPluginRegistry.Use>();
@@ -52,7 +56,8 @@ public static class NativeValidator
                     issues.Add(ConfigIssue.Error(src, $"parse.plugins[{i}]", ex.Message));
                 }
             }
-            ValidateParse(src, w.Parse, w.Rules, issues, fbmpLicensePath);
+            ValidateParse(src, w.Parse with { Settings = NativeMapping.ParserSettings(w.Extract, w.Parse) }, w.Rules, issues,
+                fbmpLicensePath);
         }
         finally
         {

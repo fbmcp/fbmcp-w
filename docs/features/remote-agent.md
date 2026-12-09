@@ -6,7 +6,7 @@ With `remote.enabled: true`, `fbmcp serve` makes fbmcp-w an agent of fbmcp-c. It
 
 | Call | Purpose |
 |---|---|
-| `POST /agents/{agentId}/register` | Announce the agent: versions, license states, workflows, run slots, and a random `sessionId` per process. It is sent again every 10 minutes (`StorageReportInterval`) with `native.storage` `{retentionDays, storageBytes, archives}`: what the backup folder holds ([cycles-and-backups.md](cycles-and-backups.md)). 409 means another process runs with the same id; the agent stops. |
+| `POST /agents/{agentId}/register` | Announce the agent: versions, license states, workflows, run slots, and a random `sessionId` per process. It is sent again every 10 minutes (`StorageReportInterval`) with `native.storage` `{retentionDays, storageBytes, archives}`: what the backup folder holds ([cycles-and-backups.md](cycles-and-backups.md)). 409 means another session of the same id is active. A restart right after a stop meets its own old session, which the API keeps for 90 seconds, so the agent tries again every 10 seconds for up to 2 minutes (`DuplicateWait`, `AgentService.cs`). If the other session is still active then, another process runs with the same id: the agent records `agent.duplicate` and stops. |
 | `GET /agents/{agentId}/work?wait=30` | Long-poll for a work item. 204 means none. |
 | `POST /work/{workId}/claim` | Claim an item and get a lease. 409 means another agent got it. |
 | `POST /work/{workId}/lease` | Renew the lease. 409 means it was lost. `cancelRequested: true` asks to cancel. |

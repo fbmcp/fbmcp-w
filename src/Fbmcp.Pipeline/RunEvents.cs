@@ -15,6 +15,9 @@ public static class RunEventTypes
     public const string StageFinished = "stage.finished";
     public const string FileFinished = "file.finished";
     public const string RunFinished = "run.finished";
+
+    /// <summary>A snapshot run told fbmcp-c to keep it (commit) or drop it (abort) (docs/features/datasets.md).</summary>
+    public const string SnapshotEnded = "snapshot.ended";
 }
 
 /// <summary>One thing that happened in a run. <see cref="Data"/> never holds secrets.</summary>

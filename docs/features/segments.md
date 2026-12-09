@@ -60,6 +60,8 @@ u32 CRC32C of everything before it
 
 The run's report statistics list the segments as a reporter named `fbmcp-c segments`.
 
+A snapshot workflow's run ends with a commit or an abort to `/ingest/snapshots` once every segment was acknowledged ([datasets.md](datasets.md#snapshots)).
+
 ## Dependency
 
 Compression uses the system's libzstd (`src/Fbmcp.Native/Zstd.cs`). It looks for `libzstd.so.1`, `libzstd.1.dylib` (also under `/opt/homebrew/lib` and `/usr/local/lib`) and `zstd.dll`. The release package does not include it.

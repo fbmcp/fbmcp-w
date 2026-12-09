@@ -10,6 +10,10 @@ Before a run reads anything, `InputGuard.Check` makes sure each archive exists, 
 - With `remote.enabled: true` the list must not be empty. A remote request cannot make the agent read any file on the machine.
 - When roots are set, `cycle.inputDir` is always allowed too (`Cycle.cs:431`).
 
+## Workbooks and plain files
+
+`extract.kind` `file` and `xlsx` inputs pass the same input root check. fbme never reads them, so fbme's archive limits (entry counts, sizes, compression ratio) do not apply. A plain file is parsed from disk as it is. A workbook is unzipped by fbmcp-w itself (`XlsxWorkbook.cs`): each sheet is streamed, but the shared strings of a workbook are held in memory while it is read. Only read workbooks from sources you trust as much as the archives.
+
 ## Workflow policy
 
 In remote mode a workflow config comes from fbmcp-c. The instance config lists the plugins, environment variables, output folders and report hosts a workflow may use; anything else is refused before the config is written or run. See [workflow-policy.md](workflow-policy.md).

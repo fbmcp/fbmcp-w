@@ -35,6 +35,8 @@ public sealed class AgentTests : IDisposable
         AuditShipInterval = TimeSpan.FromMilliseconds(200),
         EventFlushInterval = TimeSpan.FromMilliseconds(20),
         ReportDeadline = TimeSpan.FromSeconds(10),
+        DuplicateWait = TimeSpan.FromMilliseconds(200),
+        DuplicateRetryDelay = TimeSpan.FromMilliseconds(20),
     };
 
     private AgentService Agent(IRunObserver? runObserver = null) => new(new AgentContext
@@ -67,7 +69,24 @@ public sealed class AgentTests : IDisposable
 
         Assert.Contains("agent-1", ex.Message, StringComparison.Ordinal);
         Assert.Contains("agent.duplicate", _fx.AuditTypes());
+        Assert.True(_fx.Api.Conflicts > 1, "it tried again before giving up");
         _fx.AssertAuditVerifies();
+    }
+
+    [Fact]
+    public async Task A_restart_waits_until_the_old_session_ends()
+    {
+        _fx.Api.ActiveSessions["agent-1"] = "the-stopped-process";
+        _fx.Api.SessionEndsAfterConflicts = 2;
+        using AgentService agent = Agent();
+        using var cts = new CancellationTokenSource();
+        Task run = agent.RunAsync(cts.Token);
+        while (_fx.Api.Registrations.Count == 0 && !run.IsCompleted) await Task.Delay(10);
+        await cts.CancelAsync();
+        await run;
+
+        Assert.Equal(agent.SessionId, _fx.Api.Registrations.Single().SessionId);
+        Assert.DoesNotContain("agent.duplicate", _fx.AuditTypes());
     }
 
     [Fact]

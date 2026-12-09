@@ -37,7 +37,7 @@ internal readonly record struct FileKey(string Archive, string InnerArchive, str
 internal sealed class Extraction
 {
     private readonly WorkflowConfig _workflow;
-    private readonly FbmeContext _fbme;
+    private readonly FbmeContext? _fbme;
     private readonly FbmeCancelToken _cancel;
     private readonly FbmpSession _session;
     private readonly ReportSink _sink;
@@ -48,7 +48,7 @@ internal sealed class Extraction
     private long _nextSourceId;
 
     public Extraction(
-        WorkflowConfig workflow, FbmeContext fbme, FbmeCancelToken cancel, FbmpSession session,
+        WorkflowConfig workflow, FbmeContext? fbme, FbmeCancelToken cancel, FbmpSession session,
         ReportSink sink, Action<FileResult> onFile, string runDir, CancellationToken ct, Func<string, string>? terminalOf = null)
     {
         _terminalOf = terminalOf ?? (_ => "");
@@ -66,15 +66,127 @@ internal sealed class Extraction
 
     private bool Stopping => _ct.IsCancellationRequested || !_sink.Accepting;
 
+    private FbmeContext Fbme => _fbme ?? throw new InvalidOperationException($"extract.kind {Extract.Kind} is not read by fbme");
+
     /// <summary>Runs the configured strategy. Returns fbme's archive records (one per archive).</summary>
-    public IReadOnlyList<FbmeFileRecord> Run(IReadOnlyList<string> archives) => Extract.Strategy switch
+    public IReadOnlyList<FbmeFileRecord> Run(IReadOnlyList<string> archives) => Extract.Kind switch
     {
-        ExtractStrategy.Auto => InPlace(archives, fallBackToCallback: true),
-        ExtractStrategy.Locations => InPlace(archives, fallBackToCallback: false),
-        ExtractStrategy.Callback => Callback(archives, only: null),
-        ExtractStrategy.Folder => Folder(archives),
-        _ => throw new ArgumentOutOfRangeException(nameof(archives)),
+        ArchiveKind.File => PlainFiles(archives),
+        ArchiveKind.Xlsx => Workbooks(archives),
+        _ => Extract.Strategy switch
+        {
+            ExtractStrategy.Auto => InPlace(archives, fallBackToCallback: true),
+            ExtractStrategy.Locations => InPlace(archives, fallBackToCallback: false),
+            ExtractStrategy.Callback => Callback(archives, only: null),
+            ExtractStrategy.Folder => Folder(archives),
+            _ => throw new ArgumentOutOfRangeException(nameof(archives)),
+        },
     };
+
+    /// <summary>
+    /// The record a plain input stands for: no archive around it, so the input is its own archive
+    /// and <paramref name="path"/> (the file name, or a workbook's sheet name) is the file in it.
+    /// </summary>
+    internal static FbmeFileRecord InputRecord(string input, string path, ulong size) => new()
+    {
+        Type = FbmeRecordType.File,
+        SourceFile = input,
+        Path = path,
+        Name = path,
+        UncompressedSize = size,
+        CompressedSize = size,
+        Method = FbmeMethod.Stored,
+        Status = FbmeStatus.Ok,
+    };
+
+    /// <summary>extract.kind file: each input is one file, parsed from disk as it is.</summary>
+    private List<FbmeFileRecord> PlainFiles(IReadOnlyList<string> inputs)
+    {
+        foreach (string input in inputs)
+        {
+            FbmeFileRecord f = InputRecord(input, Path.GetFileName(input), (ulong)new FileInfo(input).Length);
+            if (Stopping)
+            {
+                _onFile(Failed(f, FileRoute.None, "not parsed: the run stopped"));
+                continue;
+            }
+            string? sha = _workflow.Audit.HashFiles ? InputGuard.Sha256(input) : null;
+            using FbmpResults results = _session.ParseFile(input, NextId());
+            Report(f, FileRoute.File, results, sha);
+        }
+        return [];
+    }
+
+    /// <summary>
+    /// extract.kind xlsx: each selected sheet of each workbook is written as CSV and streamed to
+    /// fbmp. Every sheet is one file, named after the sheet.
+    /// </summary>
+    private List<FbmeFileRecord> Workbooks(IReadOnlyList<string> inputs)
+    {
+        foreach (string input in inputs)
+        {
+            XlsxWorkbook book;
+            try
+            {
+                book = XlsxWorkbook.Open(input);
+            }
+            catch (Exception ex) when (ex is InvalidDataException or IOException or System.Xml.XmlException)
+            {
+                _onFile(Failed(InputRecord(input, Path.GetFileName(input), 0), FileRoute.None, $"xlsx: {ex.Message}"));
+                continue;
+            }
+            using var bookScope = book;
+            foreach (XlsxSheet sheet in book.Sheets.Where(s => SheetSelected(s.Name)))
+            {
+                if (Stopping)
+                {
+                    _onFile(Failed(InputRecord(input, sheet.Name, 0), FileRoute.None, "not parsed: the run stopped"));
+                    continue;
+                }
+                using FbmpStream stream = _session.OpenStream(sheet.Name, NextId());
+                using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+                ulong offset = 0;
+                bool stopped = false;
+                string? error = null;
+                try
+                {
+                    book.WriteCsv(sheet, chunk =>
+                    {
+                        if (stopped) return false;
+                        if (_workflow.Audit.HashFiles) sha.AppendData(chunk.Span);
+                        FbmpAction action = stream.Feed(chunk.Span, offset, last: false);
+                        offset += (ulong)chunk.Length;
+                        stopped = action != FbmpAction.Continue || Stopping;
+                        return !stopped;
+                    });
+                }
+                catch (Exception ex) when (ex is InvalidDataException or IOException or System.Xml.XmlException)
+                {
+                    error = $"xlsx: {ex.Message}";
+                }
+                if (error is not null)
+                {
+                    stream.Abort();
+                    _onFile(Failed(InputRecord(input, sheet.Name, offset), FileRoute.Stream, error));
+                    continue;
+                }
+                if (!stopped)
+                {
+                    stream.Feed([], offset, last: true);
+                }
+                using FbmpResults results = stream.Finish();
+                Report(InputRecord(input, sheet.Name, offset), FileRoute.Stream, results,
+                    _workflow.Audit.HashFiles ? Convert.ToHexStringLower(sha.GetHashAndReset()) : null);
+            }
+        }
+        return [];
+    }
+
+    private bool SheetSelected(string name) => SheetSelected(Extract, name);
+
+    /// <summary>True when <c>extract.sheets</c> picks the sheet <paramref name="name"/> (empty picks every sheet).</summary>
+    internal static bool SheetSelected(ExtractConfig extract, string name) => extract.Sheets.Count == 0
+        || extract.Sheets.Any(g => System.IO.Enumeration.FileSystemName.MatchesSimpleExpression(g, name, ignoreCase: true));
 
     /// <summary>
     /// The route fbmp can read a located file by, or None if fbme must decode it. Stored files
@@ -95,7 +207,7 @@ internal sealed class Extraction
         const ulong maxBatchBytes = 64UL << 20;
 
         FbmeRequest request = NativeMapping.ToFbmeRequest(Extract, archives, FbmeOutputMode.Locations);
-        using FbmeManifest m = _fbme.Extract(request, cancel: _cancel);
+        using FbmeManifest m = Fbme.Extract(request, cancel: _cancel);
         var decodeLater = new HashSet<FileKey>();
 
         var pendingFiles = new List<(FbmeFileRecord Record, FileRoute Route)>(maxBatchFiles);
@@ -239,7 +351,7 @@ internal sealed class Extraction
         try
         {
             using var reportQueue = new CallbackReportQueue(this, _ct);
-            using FbmeManifest m = _fbme.Extract(request, (in FbmeChunk c) => OnChunk(in c, only, streams, reportQueue), _cancel);
+            using FbmeManifest m = Fbme.Extract(request, (in FbmeChunk c) => OnChunk(in c, only, streams, reportQueue), _cancel);
 
             // Drain all queued reports before checking missing files or returning, so every file's
             // _onFile callback and ReportSink.Write complete before ReportSink.Complete().
@@ -327,7 +439,7 @@ internal sealed class Extraction
         try
         {
             FbmeRequest request = NativeMapping.ToFbmeRequest(Extract, archives, FbmeOutputMode.Folder, outDir);
-            using FbmeManifest m = _fbme.Extract(request, cancel: _cancel);
+            using FbmeManifest m = Fbme.Extract(request, cancel: _cancel);
             foreach (FbmeFileRecord f in m.Files)
             {
                 if (Stopping)

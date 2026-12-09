@@ -27,7 +27,7 @@ flowchart LR
   fbmcp --> out
   fbmcp --> trail
   fbmcp -- "HTTPS, agent token, outbound only:<br/>config sync, register, work, leases,<br/>run events, audit batches" --> c
-  fbmcp -- "/ingest/segments (binary, zstd)" --> c
+  fbmcp -- "/ingest/segments (binary, zstd),<br/>/ingest/measures, /ingest/snapshots" --> c
   libs -- "fbmdr http reporter:<br/>/ingest/summaries, categories, rules" --> c
   libs -- "fbmdr reporters" --> sinks
 ```
@@ -60,7 +60,7 @@ native libraries are found and loaded at run time by `Fbmcp.Native` (see [featur
 | `src/Fbmcp.Native` | Finds and loads the three libraries and libzstd, wraps every native handle in a `SafeHandle`, and checks their versions. The libraries' C# mirrors come from their own repositories as project references, so there is one copy of each. | `NativeLibraries.cs`, `Fbme/FbmeContext.cs`, `Fbmp/FbmpSession.cs`, `Fbmp/FbmpResults.cs`, `Fbmp/FbmpPluginRegistry.cs`, `Zstd.cs`, `Utf8Arena.cs` |
 | `src/Fbmcp.Config` | The two config files as C# models, license verification, loading with layers and `${env:}` references, the canonical hash, the workflow history, validation (own rules, the remote-mode workflow policy and native checks), the JSON Schemas, and the mapping from config keys to native structs and to the fbmdr config. | `Loading/ConfigLoader.cs`, `Loading/ConfigLayers.cs`, `Loading/CanonicalJson.cs`, `Store/WorkflowStore.cs`, `Validation/ConfigValidator.cs`, `Validation/WorkflowPolicy.cs`, `Validation/NativeValidator.cs`, `Native/NativeMapping.cs`, `Native/ReportColumns.cs`, `Licensing/*.cs` |
 | `src/Fbmcp.Audit` | The hash-chained, signed audit trail: the entry format, the locked writer, the verifier and export, and config diffs with secrets hidden. | `AuditEntry.cs`, `AuditTrail.cs`, `AuditVerifier.cs`, `JsonDiff.cs` |
-| `src/Fbmcp.Pipeline` | A run and a cycle. Input checks, terminals, the extract strategies with the fbme-to-fbmp bridge, the report stage (fbmdr and segments), summaries, categories, rules, output locks, results, events, backups, the sandbox. | `WorkflowRunner.cs`, `Extraction.cs`, `ReportSink.cs`, `NdjsonRecordWriter.cs`, `Segments/*.cs`, `Summary.cs`, `Categories.cs`, `Rules/*.cs`, `TerminalResolver.cs`, `Cycle.cs`, `Sandbox/SandboxRunner.cs` |
+| `src/Fbmcp.Pipeline` | A run and a cycle. Input checks, terminals, the extract strategies with the fbme-to-fbmp bridge, plain files and Excel workbooks, the report stage (fbmdr and segments), summaries, categories, dataset measures, rules, output locks, results, events, backups, the sandbox. | `WorkflowRunner.cs`, `Extraction.cs`, `XlsxWorkbook.cs`, `ReportSink.cs`, `NdjsonRecordWriter.cs`, `Segments/*.cs`, `Summary.cs`, `Categories.cs`, `Measures/*.cs`, `Rules/*.cs`, `TerminalResolver.cs`, `Cycle.cs`, `Sandbox/SandboxRunner.cs` |
 | `src/Fbmcp.Remote` | The agent side of fbmcp-c's API: the HTTP client with retries, config sync, the serve loop with claims and leases, the run event stream, the ledger of finished work, audit shipping. | `HttpRemoteApi.cs`, `ConfigSync.cs`, `AgentService.cs`, `RemoteEventsObserver.cs`, `WorkLedger.cs`, `AuditShipper.cs`, `Contract.cs` |
 | `src/Fbmcp.Cli` | The `fbmcp` commands (System.CommandLine): `run`, `cycle`, `serve`, `sandbox`, `validate`, `config`, `workflow`, `audit`, `license`, `status`, `version` and their subcommands. It wires the projects together and maps results to exit codes. | `CliApp.cs`, `ExitCodes.cs` |
 
@@ -87,12 +87,13 @@ Inside a run the parts connect like this:
 flowchart TB
   WR["WorkflowRunner"] --> IG["InputGuard<br/>checks and hashes the archives"]
   WR --> TR["TerminalResolver<br/>finds each archive's terminal<br/>(may read a file with fbme)"]
-  WR --> EX["Extraction<br/>fbme → fbmp, by strategy"]
+  WR --> EX["Extraction<br/>fbme → fbmp, by strategy;<br/>plain files and xlsx sheets without fbme"]
   EX -- "each parsed file" --> RS["ReportSink"]
   RS --> SE["SegmentEncoder → SegmentSender<br/>rows for fbmcp-c, binary over HTTP"]
   RS --> ND["NdjsonRecordWriter → ChunkPipe → fbmdr<br/>rows for every other reporter"]
   RS --> SA["SummaryAggregator → SummaryReport → fbmdr<br/>the summary rows"]
   RS --> CA["CategoryAggregator → CategoryReport → fbmdr<br/>the category rows"]
+  RS --> MA["MeasureAggregator → MeasureSender<br/>dataset measures, JSON over HTTP"]
   RS --> RC["RuleCollector → RuleEngine → RuleReport → fbmdr<br/>rule rows and rule summaries"]
   WR --> OBS["IRunObserver"]
   OBS --> AO["AuditObserver<br/>→ audit trail"]
@@ -181,6 +182,8 @@ sequenceDiagram
 - **Structs mirror the C headers exactly.** `scripts/abi_probe.c` prints the C layouts and
   `tests/Fbmcp.Native.Tests/AbiTests.cs` compares them with the C# mirrors.
 - **Defaults are the native libraries' defaults.** A key left out behaves as the library does without it.
+- **Some config sections are mostly for readers.** `dataset` describes the rows for fbmcp-c and daph; the pipeline
+  acts only on `dataset.mode`, ending a snapshot run with a commit or an abort ([features/datasets.md](features/datasets.md)).
 - **Outbound only.** The agent never listens on a port. Without TLS it talks only to a loopback address.
 - **Pulled configs are not trusted.** In remote mode, `Validation/WorkflowPolicy.cs` checks every workflow against
   the instance config's allow-lists (plugins, environment variables, output folders, report hosts) before it is
@@ -195,7 +198,7 @@ sequenceDiagram
 |---|---|
 | `tests/Fbmcp.Native.Tests` | Smoke tests against the real libraries, ABI layouts, version checks, plugin loading. |
 | `tests/Fbmcp.Config.Tests` | Loading, layers, hashes, schema, validation, native parity, instance folders. |
-| `tests/Fbmcp.Pipeline.Tests` | End-to-end runs on generated ZIPs and fbme's CAB fixtures: every strategy, the bridge, terminals, summaries, cycles, segments. |
+| `tests/Fbmcp.Pipeline.Tests` | End-to-end runs on generated ZIPs, plain files, workbooks and fbme's CAB fixtures: every strategy and input kind, the bridge, terminals, summaries, cycles, segments. |
 | `tests/Fbmcp.Audit.Tests` | Tampering in every form is detected. |
 | `tests/Fbmcp.Remote.Tests` | The client, sync, serve and remote CLI against `FakeApi`, an in-memory API. |
 | `tests/Fbmcp.Cli.Tests` | The commands, run in-process. |

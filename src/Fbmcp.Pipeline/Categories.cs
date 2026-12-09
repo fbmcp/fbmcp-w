@@ -19,8 +19,6 @@ namespace Fbmcp.Pipeline;
 /// </summary>
 internal sealed class CategoryAggregator
 {
-    private const string Other = "other";
-
     private readonly Entry[] _entries;
     private readonly Dictionary<string, Group> _groups = new(StringComparer.Ordinal);
 
@@ -174,8 +172,6 @@ internal sealed class CategoryAggregator
         private readonly (string Value, Regex Regex)[] _rules;
         private readonly string _fallback;
         private readonly int _maxLength;
-        private readonly int _maxValues;
-        private readonly HashSet<string> _known = new(StringComparer.Ordinal);
 
         public Entry(CategoryConfig config)
         {
@@ -185,7 +181,6 @@ internal sealed class CategoryAggregator
             _rules = [.. (config.Rules ?? []).Select(r => (r.Value, Compile(r.Regex)))];
             _fallback = config.Fallback ?? "";
             _maxLength = config.MaxLength is > 0 and <= 512 ? config.MaxLength : 128;
-            _maxValues = config.MaxValues > 0 ? config.MaxValues : 64;
         }
 
         public string Name { get; }
@@ -199,18 +194,8 @@ internal sealed class CategoryAggregator
             if (_rules.Length > 0) value = Label(value);
             if (value.Length == 0) value = _fallback;
             if (value.Length == 0) return false;
+            // Every distinct value is counted on its own: a category has no cap and no "other" bucket.
             if (value.Length > _maxLength) value = value[.._maxLength];
-            if (!_known.Contains(value))
-            {
-                if (_known.Count >= _maxValues)
-                {
-                    value = Other;
-                }
-                else
-                {
-                    _known.Add(value);
-                }
-            }
             return true;
         }
 

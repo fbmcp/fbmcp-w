@@ -8,7 +8,7 @@ A category counts the findings a workflow cares about, per UTC day, apart from t
 "categories": {
   "entries": [
     { "name": "exception", "attr": "msg", "regex": "^\\s*(?<value>[\\w.]+Exception)", "fallback": "(none)" },
-    { "name": "code", "attr": "code", "maxValues": 20 }
+    { "name": "code", "attr": "code" }
   ],
   "reporters": [ { "type": "http", "url": "https://fbmcp-c.example/ingest/categories" } ]
 }
@@ -24,7 +24,8 @@ fbmcp-w adds the agent's own credential to every http reporter whose URL is on `
 | `rules` | Optional. A list of `{ "value": …, "regex": … }`. The first rule whose regex matches gives the value. The rules read the capture of `regex`, or the whole attribute when there is no `regex`. |
 | `fallback` | The value used when the attribute is missing, or when the regex or every rule does not match. Empty: such a row is not counted. |
 | `maxLength` | The most characters kept of a value. `0` means 128; at most 512. |
-| `maxValues` | The most distinct values counted per category. Further values are added up as `other`. `0` means 64. |
+
+A category keeps every distinct value it sees, with no cap. There is no `other` bucket: each value is counted on its own, and fbmcp-c and the portal never fold values together either.
 
 ## Labels
 
@@ -34,7 +35,7 @@ fbmcp-w adds the agent's own credential to every http reporter whose URL is on `
 { "name": "symptom", "attr": "msg",
   "rules": [ { "value": "Timeout", "regex": "(?i)timed? ?out" },
              { "value": "Not found", "regex": "(?i)not found|missing" } ],
-  "fallback": "Other" }
+  "fallback": "Unknown" }
 ```
 
 The `reporters` are normal fbmdr reporters. Without reporters, the categories are only in the run result.
@@ -46,9 +47,9 @@ Each row has the run columns (`instance` to `run_id`), then `name`, `value`, `da
 | instance | … | run_id | name | value | day | matched | first_ts | last_ts |
 |---|---|---|---|---|---|---|---|---|
 | lab-01 | … | 01KB3Z… | exception | System.TimeoutException | 2026-11-29 | 12 | 2026-11-29 10:00:01 | 2026-11-29 17:12:09 |
-| lab-01 | … | 01KB3Z… | exception | other | 2026-11-29 | 3 | 2026-11-29 11:02:44 | 2026-11-29 16:40:10 |
+| lab-01 | … | 01KB3Z… | exception | System.IO.IOException | 2026-11-29 | 3 | 2026-11-29 11:02:44 | 2026-11-29 16:40:10 |
 
-The day is the UTC date of the matched record's time; it is empty when the record has no time. `other` is the overflow bucket past `maxValues`; fbmcp-c also folds its own overflow into an `other` row when a query asks for fewer series than there are values.
+The day is the UTC date of the matched record's time; it is empty when the record has no time.
 
 The derived value is also stored as a row attribute, named like the category. Rows that go to fbmcp-c as segments carry it as an extra column, so a portal can drill into the rows behind a category (`rows?attrs.exception=…`). A row whose value is not counted has no value for that attribute.
 
