@@ -147,20 +147,26 @@ public static partial class ConfigValidator
         }
 
         string fileId = Path.GetFileNameWithoutExtension(loaded.Source);
-        if (c.SchemaVersion is not (1 or 2 or 3 or 4)) v.Error("schemaVersion", "must be 1, 2, 3 or 4");
+        if (c.SchemaVersion is not (1 or 2 or 3 or 4 or 5 or 6)) v.Error("schemaVersion", "must be 1, 2, 3, 4, 5 or 6");
         if (!WorkflowStore.IdPattern().IsMatch(c.Id))
             v.Error("id", "must be lower-case letters, digits, '-' and '_', at most 64, starting with a letter or digit");
         else if (c.Id != fileId)
             v.Error("id", $"'{c.Id}' does not match the file name '{fileId}.json'");
         if (c.Revision < 0) v.Error("revision", "must not be negative");
 
-        ValidateExtract(v, c.Extract);
+        ValidateExtract(v, c);
         ValidateParse(v, loaded, c.Parse, r.Parse);
         ValidateInputKind(v, c.Extract, r.Parse, c.Terminal);
         ValidateReport(v, c.Report);
         ValidateTerminal(v, c.Terminal);
         ValidateSummary(v, c.Summary);
-        ValidateCategories(v, c.Categories, ReportColumns.Attributes(c.Report));
+        IReadOnlyList<string> reportAttrs = ReportColumns.Attributes(c.Report);
+        ValidateCategories(v, c.Categories, reportAttrs);
+        if (c.Derive is { Count: > 0 })
+        {
+            if (c.SchemaVersion < 5) v.Error("derive", "needs schemaVersion 5");
+            ValidateDerive(v, c.Derive, reportAttrs, c.Categories);
+        }
         if (c.Rules is { } rules)
         {
             if (c.SchemaVersion < 3) v.Error("rules", "needs schemaVersion 3");
@@ -181,20 +187,60 @@ public static partial class ConfigValidator
     /// </summary>
     private static void ValidateDataset(Collector v, WorkflowConfig c, DatasetConfig d)
     {
-        IReadOnlyList<string> attributes = ReportColumns.Attributes(c.Report);
-        var inReport = new HashSet<string>(attributes, StringComparer.Ordinal);
-        foreach ((string field, FieldRole role) in d.Fields)
+        IReadOnlyList<string> reportAttrs = ReportColumns.Attributes(c.Report);
+        var inReport = new HashSet<string>(reportAttrs, StringComparer.Ordinal);
+        var available = new HashSet<string>(reportAttrs, StringComparer.Ordinal);
+        foreach (CategoryConfig cat in c.Categories.Entries)
         {
+            if (!string.IsNullOrWhiteSpace(cat.Name)) available.Add(cat.Name);
+        }
+        if (c.Derive is not null)
+        {
+            foreach (DeriveConfig der in c.Derive)
+            {
+                if (!string.IsNullOrWhiteSpace(der.Name)) available.Add(der.Name);
+            }
+        }
+
+        foreach ((string field, DatasetFieldConfig cfg) in d.Fields)
+        {
+            FieldRole role = cfg.Role;
             string path = $"dataset.fields.{field}";
             if (string.IsNullOrWhiteSpace(field))
                 v.Error("dataset.fields", "a field name must not be empty");
             else if (role == FieldRole.Personal && !inReport.Contains(field))
                 v.Error(path, "a personal field must be in report.attributes, or fbmcp-c cannot mask it in the raw line");
-            else if (role != FieldRole.Time && !inReport.Contains(field))
-                v.Warning(path, "not in report.attributes, so fbmcp-c never sees it");
+            else if (role != FieldRole.Time && !available.Contains(field))
+                v.Warning(path, "not in report.attributes, categories or derive, so fbmcp-c never sees it");
+
+            if (!cfg.IsShorthand && c.SchemaVersion < 5)
+                v.Error(path, "rich field metadata needs schemaVersion 5");
+            if (cfg.Label is not null && cfg.Label.Trim().Length is < 1 or > 64)
+                v.Error($"{path}.label", "must be 1-64 characters");
+            if (cfg.Unit is not null && cfg.Unit.Trim().Length is < 1 or > 24)
+                v.Error($"{path}.unit", "must be 1-24 characters");
         }
 
-        string[] times = [.. d.Fields.Where(f => f.Value == FieldRole.Time).Select(f => f.Key)];
+        if (d.Group is not null)
+        {
+            if (c.SchemaVersion < 5) v.Error("dataset.group", "needs schemaVersion 5");
+            if (d.Group.Trim().Length is < 1 or > 64) v.Error("dataset.group", "must be 1-64 characters");
+        }
+
+        if (d.Dashboard is { } dash)
+        {
+            if (c.SchemaVersion < 6) v.Error("dataset.dashboard", "needs schemaVersion 6");
+            if (dash.Role is not null && dash.Role.Trim().Length is < 1 or > 32)
+                v.Error("dataset.dashboard.role", "must be 1-32 characters");
+            if (dash.Title is not null && dash.Title.Trim().Length is < 1 or > 64)
+                v.Error("dataset.dashboard.title", "must be 1-64 characters");
+            if (dash.Currency is not null && dash.Currency.Trim().Length is < 1 or > 12)
+                v.Error("dataset.dashboard.currency", "must be 1-12 characters");
+            if (dash.DefaultRange is not null && dash.DefaultRange is not ("24h" or "7d" or "30d" or "90d" or "12m" or "all"))
+                v.Error("dataset.dashboard.defaultRange", "must be 24h, 7d, 30d, 90d, 12m or all");
+        }
+
+        string[] times = [.. d.Fields.Where(f => f.Value.Role == FieldRole.Time).Select(f => f.Key)];
         if (times.Length > 1)
             v.Error("dataset.fields", $"at most one time field; found {string.Join(", ", times)}");
         if (d.Shape == DatasetShape.Records && times.Length > 0)
@@ -205,10 +251,10 @@ public static partial class ConfigValidator
 
         if (d.Key is { } key)
         {
-            if (!inReport.Contains(key))
-                v.Error("dataset.key", "must be in report.attributes");
-            else if (d.Fields.TryGetValue(key, out FieldRole keyRole) && keyRole != FieldRole.Id)
-                v.Error("dataset.key", $"its role is {Name(keyRole)}; the key's role must be id");
+            if (!available.Contains(key))
+                v.Error("dataset.key", "must be in report.attributes or derive");
+            else if (d.Fields.TryGetValue(key, out DatasetFieldConfig? keyCfg) && keyCfg.Role != FieldRole.Id)
+                v.Error("dataset.key", $"its role is {Name(keyCfg.Role)}; the key's role must be id");
         }
 
         // Views are fbmcp-c's tile specs: it checks them when the config is stored. Here only their outline.
@@ -220,15 +266,28 @@ public static partial class ConfigValidator
                 v.Error($"dataset.views[{i}]", "a view is a JSON object (a tile spec)");
         }
 
+        foreach ((string field, List<string> values) in d.Order)
+        {
+            string path = $"dataset.order.{field}";
+            if (!d.Fields.TryGetValue(field, out DatasetFieldConfig? orderCfg) || orderCfg.Role != FieldRole.Dimension)
+                v.Error(path, "must be a field with role dimension");
+            if (values.Count is < 1 or > 64)
+                v.Error(path, "1 to 64 values");
+            if (values.Any(x => string.IsNullOrWhiteSpace(x)))
+                v.Error(path, "a value must not be empty");
+            else if (values.Distinct(StringComparer.Ordinal).Count() != values.Count)
+                v.Error(path, "values must be different");
+        }
+
         if (d.Source is { } source && source.Label.Trim().Length is < 1 or > 32)
             v.Error("dataset.source.label", "must be 1-32 characters");
         if (d.Subject is { } subject)
         {
             if (subject.Label.Trim().Length is < 1 or > 32) v.Error("dataset.subject.label", "must be 1-32 characters");
-            if (!inReport.Contains(subject.Field))
-                v.Error("dataset.subject.field", "must be in report.attributes");
-            else if (d.Fields.TryGetValue(subject.Field, out FieldRole subjectRole) && subjectRole is not (FieldRole.Id or FieldRole.Dimension))
-                v.Error("dataset.subject.field", $"its role is {Name(subjectRole)}; the subject's role must be id or dimension");
+            if (!available.Contains(subject.Field))
+                v.Error("dataset.subject.field", "must be in report.attributes, categories or derive");
+            else if (d.Fields.TryGetValue(subject.Field, out DatasetFieldConfig? subjectCfg) && subjectCfg.Role is not (FieldRole.Id or FieldRole.Dimension))
+                v.Error("dataset.subject.field", $"its role is {Name(subjectCfg.Role)}; the subject's role must be id or dimension");
         }
         if (d.Labels is { } labels)
         {
@@ -239,7 +298,7 @@ public static partial class ConfigValidator
         if (d.Mode == DatasetMode.Snapshot && !(c.Report["reporters"] is System.Text.Json.Nodes.JsonArray rs && rs.OfType<System.Text.Json.Nodes.JsonObject>().Any(IsFbmcpRows)))
             v.Error("dataset.mode", "snapshot needs a report reporter of type http to fbmcp-c's /ingest/rows: fbmcp-c replaces the old runs");
 
-        var personal = new HashSet<string>(d.Fields.Where(f => f.Value == FieldRole.Personal).Select(f => f.Key), StringComparer.Ordinal);
+        var personal = new HashSet<string>(d.Fields.Where(f => f.Value.Role == FieldRole.Personal).Select(f => f.Key), StringComparer.Ordinal);
         if (personal.Count == 0) return;
         if (d.Key is { } k && personal.Contains(k))
             v.Error("dataset.key", "must not be personal");
@@ -247,6 +306,23 @@ public static partial class ConfigValidator
         {
             if (personal.Contains(c.Categories.Entries[i].Attr))
                 v.Error($"categories.entries[{i}].attr", $"'{c.Categories.Entries[i].Attr}' is personal; its values must not be counted");
+        }
+        if (c.Derive is not null)
+        {
+            for (int i = 0; i < c.Derive.Count; i++)
+            {
+                DeriveConfig der = c.Derive[i];
+                if (der.FromAttr is { Length: > 0 } fa && personal.Contains(fa))
+                    v.Error($"derive[{i}].fromAttr", $"'{fa}' is personal; derived values must not copy it");
+                if (der.Expr is { Length: > 0 } expr && DeriveExpression.TryParse(expr, out DeriveExpression? parsed, out _))
+                {
+                    foreach (string refAttr in parsed!.ReferencedAttrs)
+                    {
+                        if (personal.Contains(refAttr))
+                            v.Error($"derive[{i}].expr", $"'{refAttr}' is personal; derived values must not read it");
+                    }
+                }
+            }
         }
         for (int i = 0; i < c.Summary.GroupBy.Count; i++)
         {
@@ -262,6 +338,89 @@ public static partial class ConfigValidator
                 if (personal.Contains(captures[j].Attr))
                     v.Error($"rules.entries[{i}].capture[{j}].attr", $"'{captures[j].Attr}' is personal; rule rows are not masked");
             }
+        }
+    }
+
+    private static void ValidateDerive(Collector v, IReadOnlyList<DeriveConfig> entries, IReadOnlyList<string> reportAttributes, CategoriesConfig categories)
+    {
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        var categoryNames = new HashSet<string>(categories.Entries.Select(e => e.Name), StringComparer.Ordinal);
+        for (int i = 0; i < entries.Count; i++)
+        {
+            DeriveConfig d = entries[i];
+            string path = $"derive[{i}]";
+            if (string.IsNullOrWhiteSpace(d.Name))
+            {
+                v.Error($"{path}.name", "must not be empty");
+            }
+            else if (!AttributeName().IsMatch(d.Name))
+            {
+                v.Error($"{path}.name", $"'{d.Name}' must be 1-128 letters, digits, '_', '.' or '-'");
+            }
+            else if (!names.Add(d.Name))
+            {
+                v.Error($"{path}.name", $"derived field '{d.Name}' appears twice");
+            }
+            else if (ReportColumns.Standard.Any(col => col.Name == d.Name)
+                     || ReportColumns.Run.Any(col => col.Name == d.Name)
+                     || ReportColumns.SummaryValues.Contains(d.Name))
+            {
+                v.Error($"{path}.name", $"'{d.Name}' clashes with a standard column");
+            }
+            else if (reportAttributes.Contains(d.Name, StringComparer.Ordinal))
+            {
+                v.Error($"{path}.name", $"'{d.Name}' is also in report.attributes");
+            }
+            else if (categoryNames.Contains(d.Name))
+            {
+                v.Error($"{path}.name", $"'{d.Name}' clashes with a category name");
+            }
+
+            int sources = 0;
+            if (!string.IsNullOrEmpty(d.FromAttr)) sources++;
+            if (!string.IsNullOrEmpty(d.FromFile)) sources++;
+            if (!string.IsNullOrEmpty(d.FromArchive)) sources++;
+            if (!string.IsNullOrEmpty(d.FromPath)) sources++;
+            if (!string.IsNullOrEmpty(d.FromSheet)) sources++;
+            if (!string.IsNullOrEmpty(d.Expr)) sources++;
+            if (sources != 1)
+                v.Error(path, "must set exactly one source (fromAttr, fromFile, fromArchive, fromPath, fromSheet or expr)");
+
+            if (d.FromFile is { Length: > 0 }) CheckRegex(v, $"{path}.fromFile", d.FromFile);
+            if (d.FromArchive is { Length: > 0 }) CheckRegex(v, $"{path}.fromArchive", d.FromArchive);
+            if (d.FromPath is { Length: > 0 }) CheckRegex(v, $"{path}.fromPath", d.FromPath);
+            if (d.FromSheet is { Length: > 0 }) CheckRegex(v, $"{path}.fromSheet", d.FromSheet);
+            if (d.Regex is { Length: > 0 }) CheckRegex(v, $"{path}.regex", d.Regex);
+            if (d.Rules is not null)
+            {
+                for (int r = 0; r < d.Rules.Count; r++)
+                {
+                    CategoryRuleConfig rule = d.Rules[r];
+                    if (string.IsNullOrWhiteSpace(rule.Value)) v.Error($"{path}.rules[{r}].value", "must not be empty");
+                    if (string.IsNullOrEmpty(rule.Regex)) v.Error($"{path}.rules[{r}].regex", "must not be empty");
+                    else CheckRegex(v, $"{path}.rules[{r}].regex", rule.Regex);
+                }
+            }
+            if (d.Buckets is not null)
+            {
+                if (d.Buckets.Count is < 1 or > 64) v.Error($"{path}.buckets", "must have 1-64 buckets");
+                for (int b = 0; b < d.Buckets.Count; b++)
+                {
+                    DeriveBucketConfig bk = d.Buckets[b];
+                    if (string.IsNullOrWhiteSpace(bk.Label)) v.Error($"{path}.buckets[{b}].label", "must not be empty");
+                    if (bk.Min is null && bk.Max is null) v.Error($"{path}.buckets[{b}]", "must set min, max or both");
+                    else if (bk.Min is { } lo && bk.Max is { } hi && lo >= hi) v.Error($"{path}.buckets[{b}]", "min must be less than max");
+                }
+            }
+            if (d.Expr is not null)
+            {
+                if (!DeriveExpression.TryParse(d.Expr, out _, out string? err))
+                    v.Error($"{path}.expr", err ?? "invalid expression");
+                if (d.Regex is { Length: > 0 } || d.Map is { Count: > 0 } || d.Rules is { Count: > 0 })
+                    v.Error($"{path}.expr", "cannot be combined with regex, map or rules (use buckets to band numeric results)");
+            }
+            if (d.MaxLength is < 0 or > 512)
+                v.Error($"{path}.maxLength", "must be 0-512 (0 means 128)");
         }
     }
 
@@ -312,8 +471,12 @@ public static partial class ConfigValidator
         }
     }
 
-    private static void ValidateExtract(Collector v, ExtractConfig e)
+    private static void ValidateExtract(Collector v, WorkflowConfig c)
     {
+        ExtractConfig e = c.Extract;
+        if (e.SkipRows is < 0 or > 1000) v.Error("extract.skipRows", "must be 0-1000");
+        if (e.SkipRows > 0 && c.SchemaVersion < 5) v.Error("extract.skipRows", "needs schemaVersion 5");
+        if (e.SkipRows > 0 && e.Kind.IsArchive()) v.Warning("extract.skipRows", "is used only by kind 'file' or 'xlsx'");
         NonNegative(v, "extract.context.threads", e.Context.Threads);
         NonNegative(v, "extract.context.maxOpenArchives", e.Context.MaxOpenArchives);
         NonNegative(v, "extract.context.maxActiveArchives", e.Context.MaxActiveArchives);

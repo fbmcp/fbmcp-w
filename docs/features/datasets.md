@@ -23,11 +23,19 @@ Code: `src/Fbmcp.Config/Model/WorkflowConfig.cs` (`DatasetConfig`), `src/Fbmcp.C
   "source": { "label": "Workbook" },   // what daph calls a terminal here, 1-32 characters
   "labels": { "one": "student", "many": "students" }, // what daph calls one row and many rows, 1-32 characters each
   "subject": { "field": "student_id", "label": "Student" }, // who the rows are about; links workflows with the same field
+  "order": {                           // the order of a dimension's values, lowest first, for charts that read as a scale
+    "mother_education": ["none", "primary", "5th-9th", "secondary", "higher"]
+  },
   "views": [                           // the charts the portal shows for this workflow, at most 20
     { "kind": "measures", "title": "Students per school", "dimension": "school", "chart": "donut" }
   ]
 }
 ```
+
+`order` lists a dimension's values from lowest to highest, so the portal draws "education level" as a scale instead of
+by size. The field must be a `dimension` and each list has 1 to 64 different values; values the data has but the list
+lacks go last. Without `order` the portal orders names that start with a number ("< 2 h", "2-5 h", "> 10 h") by that
+number, and otherwise by size.
 
 `views` are fbmcp-c's tile specs without workflow and range. fbmcp-c checks them when the config is stored (its
 `docs/features/configs.md`). fbmcp-w only keeps them: it checks that each is a JSON object and that there are at most 20,

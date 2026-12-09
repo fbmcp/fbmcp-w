@@ -58,8 +58,8 @@ public class ParityTests
             .Where(p => p.StartsWith("extract.", StringComparison.Ordinal) || p.StartsWith("parse.", StringComparison.Ordinal))
             // Filter nodes are compiled as a whole (NativeMapping.CompileFilter, tested separately).
             .Where(p => !p.StartsWith("parse.filter.", StringComparison.Ordinal))
-            // fbmcp-w reads workbooks itself (extract.kind xlsx); no native library sees their sheets.
-            .Where(p => p != "extract.sheets");
+            // fbmcp-w reads workbooks and skips leading rows itself (extract.kind xlsx, extract.skipRows); no native library sees them.
+            .Where(p => p is not ("extract.sheets" or "extract.skipRows"));
 
         Assert.All(leaves, leaf => Assert.Contains(leaf, mapped));
     }

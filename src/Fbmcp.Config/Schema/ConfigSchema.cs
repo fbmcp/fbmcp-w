@@ -72,6 +72,46 @@ public static class ConfigSchema
                 },
             };
         }
+        else if (type == typeof(Dictionary<string, DatasetFieldConfig>) && prop?.Name == "fields")
+        {
+            var roleEnum = new JsonArray("id", "dimension", "measure", "time", "text", "personal");
+            schema = new JsonObject
+            {
+                ["type"] = "object",
+                ["additionalProperties"] = new JsonObject
+                {
+                    ["oneOf"] = new JsonArray(
+                        (JsonNode)new JsonObject { ["type"] = "string", ["enum"] = roleEnum },
+                        (JsonNode)new JsonObject
+                        {
+                            ["type"] = "object",
+                            ["required"] = new JsonArray("role"),
+                            ["additionalProperties"] = false,
+                            ["properties"] = new JsonObject
+                            {
+                                ["role"] = new JsonObject { ["type"] = "string", ["enum"] = (JsonArray)roleEnum.DeepClone() },
+                                ["label"] = new JsonObject { ["type"] = new JsonArray("string", "null") },
+                                ["unit"] = new JsonObject { ["type"] = new JsonArray("string", "null") },
+                                ["format"] = new JsonObject
+                                {
+                                    ["type"] = new JsonArray("string", "null"),
+                                    ["enum"] = new JsonArray("plain", "currency", "percent", "integer", "compact", "durationMs", null),
+                                },
+                                ["defaultAgg"] = new JsonObject
+                                {
+                                    ["type"] = new JsonArray("string", "null"),
+                                    ["enum"] = new JsonArray("avg", "sum", "min", "max", "p50", "p90", "p95", "count", null),
+                                },
+                                ["polarity"] = new JsonObject
+                                {
+                                    ["type"] = new JsonArray("string", "null"),
+                                    ["enum"] = new JsonArray("higherBetter", "lowerBetter", "neutral", null),
+                                },
+                            },
+                        }),
+                },
+            };
+        }
         else if (type == typeof(JsonObject))
         {
             schema = new JsonObject { ["type"] = "object" };

@@ -294,6 +294,17 @@ public sealed class ValidatorTests : IDisposable
     }
 
     [Fact]
+    public void A_value_order_is_for_a_dimension_with_different_values()
+    {
+        string Order(string order) => StudentWorkflow($$"""{ "fields": { "school": "dimension", "age": "measure" }, "order": {{order}} }""");
+        Assert.DoesNotContain(Workflow(Order("""{ "school": ["low", "mid", "high"] }""")), i => i.Path.StartsWith("dataset.order", StringComparison.Ordinal));
+        HasError(Workflow(Order("""{ "age": ["a"] }""")), "dataset.order.age", "role dimension");
+        HasError(Workflow(Order("""{ "school": [] }""")), "dataset.order.school", "1 to 64");
+        HasError(Workflow(Order("""{ "school": ["a", "a"] }""")), "dataset.order.school", "different");
+        HasError(Workflow(Order("""{ "school": ["a", " "] }""")), "dataset.order.school", "empty");
+    }
+
+    [Fact]
     public void A_snapshot_needs_fbmcp_c_rows()
     {
         HasError(Workflow(StudentWorkflow("""{ "shape": "records", "mode": "snapshot" }""")), "dataset.mode", "/ingest/rows");
@@ -376,6 +387,72 @@ public sealed class ValidatorTests : IDisposable
         HasError(issues, "remote.baseUrl", "https");
         HasError(issues, "remote.auth.token");
         HasError(issues, "runtime.allowedInputRoots");
+    }
+
+    [Fact]
+    public void Schema_version_5_checks_derive_skipRows_group_and_rich_fields()
+    {
+        string valid = """
+            {
+              "schemaVersion": 5,
+              "id": "wf",
+              "extract": { "kind": "file", "skipRows": 2 },
+              "parse": { "parser": "csv", "settings": { "header": false, "columns": ["ts", "open", "close", "code", "email"], "time_keys": ["ts"] } },
+              "report": { "attributes": ["open", "close", "code", "email"], "reporters": [ { "type": "null" } ] },
+              "derive": [
+                { "name": "symbol", "fromFile": "^(?<value>[A-Z0-9]+)-" },
+                { "name": "prop_type", "fromAttr": "code", "map": { "D": "Detached" }, "fallback": "Other" },
+                { "name": "ret_pct", "expr": "(close - open) / open * 100" },
+                { "name": "ret_band", "fromAttr": "ret_pct", "buckets": [ { "max": 0, "label": "Down" }, { "min": 0, "label": "Up" } ] }
+              ],
+              "dataset": {
+                "shape": "measurements",
+                "group": "Trading",
+                "key": "symbol",
+                "fields": {
+                  "symbol": "id",
+                  "prop_type": { "role": "dimension", "label": "Property Type" },
+                  "ret_pct": { "role": "measure", "label": "Return", "unit": "%", "format": "percent", "defaultAgg": "avg", "polarity": "higherBetter" },
+                  "ret_band": "dimension",
+                  "email": "personal"
+                },
+                "order": { "ret_band": ["Down", "Up"] },
+                "subject": { "field": "symbol", "label": "Symbol" }
+              }
+            }
+            """;
+        var okIssues = Workflow(valid);
+        Assert.DoesNotContain(okIssues, i => i.Severity == IssueSeverity.Error);
+        Assert.DoesNotContain(okIssues, i => i.Severity == IssueSeverity.Warning);
+
+        // v4 refuses v5 features.
+        string downgraded = valid.Replace("\"schemaVersion\": 5", "\"schemaVersion\": 4");
+        var v4Issues = Workflow(downgraded);
+        HasError(v4Issues, "extract.skipRows", "schemaVersion 5");
+        HasError(v4Issues, "derive", "schemaVersion 5");
+        HasError(v4Issues, "dataset.group", "schemaVersion 5");
+        HasError(v4Issues, "dataset.fields.prop_type", "schemaVersion 5");
+
+        // Personal field cannot be referenced by derive fromAttr or expr, and derive validates bad expr / missing source.
+        var badDerive = Workflow("""
+            {
+              "schemaVersion": 5,
+              "id": "wf",
+              "parse": { "parser": "csv", "settings": { "columns": ["a", "email"] } },
+              "report": { "attributes": ["a", "email"], "reporters": [ { "type": "null" } ] },
+              "derive": [
+                { "name": "leak1", "fromAttr": "email" },
+                { "name": "leak2", "expr": "email + 1" },
+                { "name": "bad_expr", "expr": "a + * 2" },
+                { "name": "no_src" }
+              ],
+              "dataset": { "fields": { "email": "personal", "a": "measure" } }
+            }
+            """);
+        HasError(badDerive, "derive[0].fromAttr", "personal");
+        HasError(badDerive, "derive[1].expr", "personal");
+        HasError(badDerive, "derive[2].expr");
+        HasError(badDerive, "derive[3]", "exactly one source");
     }
 
     [Fact]

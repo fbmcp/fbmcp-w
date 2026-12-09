@@ -215,12 +215,14 @@ public static class CliApp
                 Required = true,
             };
             var json = new Option<bool>("--json") { Description = "Print the full run result as JSON." };
+            var runId = new Option<string?>("--run-id") { Description = "Use a pre-allocated ULID run id instead of generating a new one." };
             var workflow = new Option<string>("--workflow", "-w") { Description = "The workflow id.", Required = true };
             var cmd = new Command("run", "Run a workflow: extract the archives with fbme, parse them with fbmp, report with fbmdr.");
             cmd.Options.Add(workflow);
             cmd.Options.Add(archives);
             cmd.Options.Add(_set);
             cmd.Options.Add(json);
+            cmd.Options.Add(runId);
             cmd.SetAction(async (pr, ct) =>
             {
                 LoadedConfig<InstanceConfig>? instance = LoadInstance(pr, []);
@@ -235,14 +237,14 @@ public static class CliApp
                     ["workflowId"] = id,
                     ["archives"] = new JsonArray(archiveArgs.Select(a => (JsonNode?)Path.GetFullPath(a)).ToArray()),
                 };
-                return await AuditedAsync(trail, "run", started, () => RunAsync(pr, instance, inst, trail, id, archiveArgs, json, ct)).ConfigureAwait(false);
+                return await AuditedAsync(trail, "run", started, () => RunAsync(pr, instance, inst, trail, id, archiveArgs, json, pr.GetValue(runId), ct)).ConfigureAwait(false);
             });
             return cmd;
         }
 
         private async Task<int> RunAsync(
             ParseResult pr, LoadedConfig<InstanceConfig> instance, InstanceConfig inst, AuditTrail trail,
-            string id, string[] archiveArgs, Option<bool> json, CancellationToken ct)
+            string id, string[] archiveArgs, Option<bool> json, string? runId, CancellationToken ct)
         {
             var store = new WorkflowStore(instance.ResolvePath(inst.WorkflowsDir));
             AuditRevisions(store, trail);
@@ -262,6 +264,7 @@ public static class CliApp
             {
                 Workflow = wf,
                 Archives = archiveArgs,
+                RunId = string.IsNullOrWhiteSpace(runId) ? null : runId.Trim(),
                 Revision = revision.Revision,
                 WorkDir = instance.ResolvePath(inst.Runtime.WorkDir),
                 AllowedInputRoots = CycleService.AllowedRoots(instance),

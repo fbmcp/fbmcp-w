@@ -273,7 +273,9 @@ public static class NativeMapping
     /// <paramref name="resolvePath"/>, relative reporter paths and <c>runtime.plugin_dirs</c> are made
     /// absolute, so a run does not depend on the process's current folder. "-" (stdout) is kept.
     /// </summary>
-    public static string ToFbmdrConfig(JsonObject report, Func<string, string>? resolvePath = null, bool standardColumns = true)
+    public static string ToFbmdrConfig(
+        JsonObject report, Func<string, string>? resolvePath = null, bool standardColumns = true,
+        IReadOnlyList<string>? extraAttributes = null)
     {
         ArgumentNullException.ThrowIfNull(report);
         var copy = (JsonObject)report.DeepClone();
@@ -320,7 +322,10 @@ public static class NativeMapping
         input["format"] = "ndjson";
         if (standardColumns)
         {
-            input["fields"] = ReportColumns.Fields(ReportColumns.Attributes(copy));
+            IReadOnlyList<string> attrs = extraAttributes is { Count: > 0 }
+                ? [.. ReportColumns.Attributes(copy), .. extraAttributes]
+                : ReportColumns.Attributes(copy);
+            input["fields"] = ReportColumns.Fields(attrs);
         }
         copy.Remove("attributes");
         return copy.ToJsonString();

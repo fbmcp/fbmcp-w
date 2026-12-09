@@ -99,22 +99,69 @@ internal sealed class Extraction
         Status = FbmeStatus.Ok,
     };
 
-    /// <summary>extract.kind file: each input is one file, parsed from disk as it is.</summary>
+    /// <summary>extract.kind file: each input is one file, parsed from disk as it is (or streamed when skipRows > 0).</summary>
     private List<FbmeFileRecord> PlainFiles(IReadOnlyList<string> inputs)
     {
+        int skipRows = _workflow.Extract.SkipRows;
         foreach (string input in inputs)
         {
-            FbmeFileRecord f = InputRecord(input, Path.GetFileName(input), (ulong)new FileInfo(input).Length);
+            ulong fileLen = (ulong)new FileInfo(input).Length;
+            FbmeFileRecord f = InputRecord(input, Path.GetFileName(input), fileLen);
             if (Stopping)
             {
                 _onFile(Failed(f, FileRoute.None, "not parsed: the run stopped"));
                 continue;
             }
-            string? sha = _workflow.Audit.HashFiles ? InputGuard.Sha256(input) : null;
-            using FbmpResults results = _session.ParseFile(input, NextId());
-            Report(f, FileRoute.File, results, sha);
+            if (skipRows <= 0)
+            {
+                string? sha = _workflow.Audit.HashFiles ? InputGuard.Sha256(input) : null;
+                using FbmpResults results = _session.ParseFile(input, NextId());
+                Report(f, FileRoute.File, results, sha);
+                continue;
+            }
+            StreamPlainFileSkipRows(input, f, skipRows);
         }
         return [];
+    }
+
+    private void StreamPlainFileSkipRows(string input, FbmeFileRecord f, int skipRows)
+    {
+        using FbmpStream stream = _session.OpenStream(Path.GetFileName(input), NextId());
+        using var sha = _workflow.Audit.HashFiles ? IncrementalHash.CreateHash(HashAlgorithmName.SHA256) : null;
+        byte[] buf = new byte[256 * 1024];
+        ulong offset = 0;
+        int remainingSkip = skipRows;
+        bool stopped = false;
+        using (var fs = File.OpenRead(input))
+        {
+            int read;
+            while (!stopped && (read = fs.Read(buf, 0, buf.Length)) > 0)
+            {
+                sha?.AppendData(buf.AsSpan(0, read));
+                int start = 0;
+                while (remainingSkip > 0 && start < read)
+                {
+                    int nl = Array.IndexOf(buf, (byte)'\n', start, read - start);
+                    if (nl < 0)
+                    {
+                        start = read;
+                        break;
+                    }
+                    start = nl + 1;
+                    remainingSkip--;
+                }
+                if (start < read)
+                {
+                    ReadOnlySpan<byte> slice = buf.AsSpan(start, read - start);
+                    FbmpAction action = stream.Feed(slice, offset, last: false);
+                    offset += (ulong)slice.Length;
+                    stopped = action != FbmpAction.Continue || Stopping;
+                }
+            }
+        }
+        if (!stopped) stream.Feed([], offset, last: true);
+        using FbmpResults results = stream.Finish();
+        Report(f, FileRoute.Stream, results, sha is not null ? Convert.ToHexStringLower(sha.GetHashAndReset()) : null);
     }
 
     /// <summary>
@@ -158,7 +205,7 @@ internal sealed class Extraction
                         offset += (ulong)chunk.Length;
                         stopped = action != FbmpAction.Continue || Stopping;
                         return !stopped;
-                    });
+                    }, _workflow.Extract.SkipRows);
                 }
                 catch (Exception ex) when (ex is InvalidDataException or IOException or System.Xml.XmlException)
                 {

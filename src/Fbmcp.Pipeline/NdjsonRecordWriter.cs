@@ -65,14 +65,16 @@ internal sealed class NdjsonRecordWriter : IDisposable
 
     private readonly BridgeConfig _bridge;
     private readonly byte[] _run;
+    private readonly DeriveEngine? _derive;
     private readonly ConcurrentBag<WorkerState> _workerPool = new();
     private readonly WorkerState _seqState = new();
     private ArrayBufferWriter<byte>[]? _waveBuffers;
 
-    public NdjsonRecordWriter(BridgeConfig bridge, RowContext? row = null)
+    public NdjsonRecordWriter(BridgeConfig bridge, RowContext? row = null, DeriveEngine? derive = null)
     {
         _bridge = bridge;
         _run = (row ?? new RowContext()).ToJson();
+        _derive = derive;
     }
 
     public void Dispose()
@@ -361,6 +363,19 @@ internal sealed class NdjsonRecordWriter : IDisposable
             }
         }
 
+        if (_derive is not null)
+        {
+            state.Derived ??= new string?[_derive.Count];
+            _derive.Evaluate(in batch, rowIndex, source, state.Derived);
+            for (int d = 0; d < _derive.Count; d++)
+            {
+                if (state.Derived[d] is { } dv)
+                {
+                    attrList.Add(new RowAttr { Key = _derive.Names[d], Value = dv, FirstValue = dv, Values = null });
+                }
+            }
+        }
+
         Span<RowAttr> sortedAttrs = CollectionsMarshal.AsSpan(attrList);
         if (sortedAttrs.Length > 1)
         {
@@ -491,6 +506,7 @@ internal sealed class NdjsonRecordWriter : IDisposable
         public readonly Utf8JsonWriter RecordWriter;
         public readonly Utf8JsonWriter AttrsWriter;
         public readonly List<RowAttr> AttrList = new(16);
+        public string?[]? Derived;
         private readonly List<(byte[] Utf8, string Text)> _keyCache = new(16);
         private long _lastDayNumber = -1;
         private string _lastDate = "";

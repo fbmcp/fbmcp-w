@@ -12,7 +12,7 @@
     },
     "schemaVersion": {
       "type": "integer",
-      "description": "The config format version. Must be 1, 2 (adds categories), 3 (adds rules) or 4 (adds the dataset)."
+      "description": "The config format version. Must be 1, 2 (adds categories), 3 (adds rules), 4 (adds dataset) or 5 (adds derive, rich dataset.fields, dataset.group and extract.skipRows)."
     },
     "id": {
       "type": "string",
@@ -247,6 +247,10 @@
             }
           },
           "additionalProperties": false
+        },
+        "skipRows": {
+          "type": "integer",
+          "description": "kind file or xlsx: number of leading rows to skip before parsing (0-1000). Requires schemaVersion 5."
         }
       },
       "additionalProperties": false,
@@ -1053,16 +1057,104 @@
         "fields": {
           "type": "object",
           "additionalProperties": {
-            "enum": [
-              "id",
-              "dimension",
-              "measure",
-              "time",
-              "text",
-              "personal"
+            "oneOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "id",
+                  "dimension",
+                  "measure",
+                  "time",
+                  "text",
+                  "personal"
+                ]
+              },
+              {
+                "type": "object",
+                "required": [
+                  "role"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "role": {
+                    "type": "string",
+                    "enum": [
+                      "id",
+                      "dimension",
+                      "measure",
+                      "time",
+                      "text",
+                      "personal"
+                    ]
+                  },
+                  "label": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "unit": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "format": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "enum": [
+                      "plain",
+                      "currency",
+                      "percent",
+                      "integer",
+                      "compact",
+                      "durationMs",
+                      null
+                    ]
+                  },
+                  "defaultAgg": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "enum": [
+                      "avg",
+                      "sum",
+                      "min",
+                      "max",
+                      "p50",
+                      "p90",
+                      "p95",
+                      "count",
+                      null
+                    ]
+                  },
+                  "polarity": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "enum": [
+                      "higherBetter",
+                      "lowerBetter",
+                      "neutral",
+                      null
+                    ]
+                  }
+                }
+              }
             ]
           },
-          "description": "Report attributes and their role: id, dimension, measure, time, text or personal. Personal fields are masked by fbmcp-c and may not be counted."
+          "description": "Report or derived attributes and their role (shorthand string or object with role, label, unit, format, defaultAgg, polarity). Personal fields are masked by fbmcp-c and may not be counted."
+        },
+        "group": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional logical group name (1-64 characters). Requires schemaVersion 5."
         },
         "source": {
           "type": [
@@ -1117,10 +1209,149 @@
         "views": {
           "type": "array",
           "description": "The charts the portal shows for this workflow: tile specs in fbmcp-c's dashboard format, without workflow and range (a view follows the portal's range). fbmcp-c checks them when the config is stored; fbmcp-w only keeps them. At most 20."
+        },
+        "order": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "description": "The order of a dimension's values, lowest first, for example mother_education: [none, primary, secondary, higher]. The portal lists those values in that order instead of by size. A field that is not here keeps the value order of the data (numbers in names such as \"2-5 h\" are ordered by the portal). Each field must have role dimension; at most 64 values per field."
         }
       },
       "additionalProperties": false,
       "description": "What the rows are and what each field is for, so the portal shows charts that fit. Null: events. Requires schemaVersion 4."
+    },
+    "derive": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Derived attribute name."
+          },
+          "fromAttr": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Source parsed or earlier derived attribute name."
+          },
+          "fromFile": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Regex with (?<value>...) or capture group 1 applied to the file name."
+          },
+          "fromArchive": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Regex with (?<value>...) or capture group 1 applied to the outer archive file name."
+          },
+          "fromPath": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Regex with (?<value>...) or capture group 1 applied to the inner path inside the archive."
+          },
+          "fromSheet": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Regex with (?<value>...) or capture group 1 applied to the XLSX sheet name."
+          },
+          "regex": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional regex capture (?<value>...) or group 1 applied after reading the source value."
+          },
+          "map": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Exact lookup map replacing matched keys with display values."
+          },
+          "rules": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/properties/categories/properties/entries/items/properties/rules/items",
+              "additionalProperties": false
+            },
+            "description": "Ordered regex classification rules (first match wins)."
+          },
+          "buckets": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "min": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "description": "Inclusive lower bound."
+                },
+                "max": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "description": "Exclusive upper bound."
+                },
+                "label": {
+                  "type": "string",
+                  "description": "Label assigned to numbers in this bucket."
+                }
+              },
+              "additionalProperties": false
+            },
+            "description": "Numeric range buckets [min, max) assigning a band label."
+          },
+          "expr": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Safe arithmetic expression over numeric attributes, e.g. \"(close - open) / open * 100\"."
+          },
+          "fallback": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Fallback value when missing or unmatched. Empty drops the derived value."
+          },
+          "maxLength": {
+            "type": "integer",
+            "description": "Maximum length kept (0 means 128; at most 512)."
+          }
+        },
+        "additionalProperties": false
+      },
+      "description": "Unified row-level derivations evaluated during ingestion: filename/path/sheet captures, lookups, regex rules, numeric bucketing, or arithmetic expressions. Requires schemaVersion 5."
     },
     "audit": {
       "type": "object",

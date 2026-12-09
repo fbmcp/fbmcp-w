@@ -76,12 +76,12 @@ public sealed class SegmentTests : IDisposable
                     at += 4 + metaLen;
                     int rawLen = (int)BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(at));
                     int dataLen = (int)BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(at + 4));
-                    byte[] columns = new byte[rawLen];
-                    Zstd.Decompress(body.AsSpan(at + 8, dataLen), columns);
+                    ReadOnlySpan<byte> payload = body.AsSpan(at + 8, dataLen);
+                    Assert.Equal("FC2\0"u8.ToArray(), payload[..4].ToArray());
+                    int n = payload[4] < 0x80 ? payload[4] : (payload[4] & 0x7F) | (payload[5] << 7);
                     at += 8 + dataLen;
-                    // The columns start with the row count (a varint), at most 1,000.
-                    int n = columns[0] < 0x80 ? columns[0] : (columns[0] & 0x7F) | (columns[1] << 7);
                     Assert.InRange(n, 1, SegmentEncoder.MaxRows);
+                    Assert.True(rawLen >= 1);
                     rows += n;
                     segments++;
                 }
@@ -129,12 +129,11 @@ public sealed class SegmentTests : IDisposable
                 for (int s = 0; s < count; s++)
                 {
                     at += 4 + (int)BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(at));
-                    int rawLen = (int)BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(at));
                     int dataLen = (int)BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(at + 4));
-                    byte[] columns = new byte[rawLen];
-                    Zstd.Decompress(body.AsSpan(at + 8, dataLen), columns);
+                    ReadOnlySpan<byte> payload = body.AsSpan(at + 8, dataLen);
+                    Assert.Equal("FC2\0"u8.ToArray(), payload[..4].ToArray());
+                    rows += payload[4] < 0x80 ? payload[4] : (payload[4] & 0x7F) | (payload[5] << 7);
                     at += 8 + dataLen;
-                    rows += columns[0] < 0x80 ? columns[0] : (columns[0] & 0x7F) | (columns[1] << 7);
                 }
             }
         }

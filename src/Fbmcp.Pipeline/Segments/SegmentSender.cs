@@ -159,18 +159,82 @@ internal sealed class SegmentSender : IDisposable
 
     public void Cancel() => _cancel.Cancel();
 
-    /// <summary>One segment on the wire: metadata, then the compressed columns (fbmcp-c docs/segment-format.md).</summary>
+    /// <summary>One segment on the wire: metadata, then FC2\0 per-column sections or legacy single-frame columns.</summary>
     private static byte[] Wire(EncodedSegment s)
     {
-        int bound = Zstd.Bound(s.Columns.Length);
+        if (s.Fc2 is { } fc2)
+        {
+            return WireFc2(s.Meta, fc2);
+        }
+        byte[] cols = s.Columns!;
+        int bound = Zstd.Bound(cols.Length);
         byte[] buf = new byte[4 + s.Meta.Length + 8 + bound];
         BinaryPrimitives.WriteUInt32LittleEndian(buf, (uint)s.Meta.Length);
         s.Meta.CopyTo(buf.AsSpan(4));
         int at = 4 + s.Meta.Length;
-        BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(at), (uint)s.Columns.Length);
-        int n = Zstd.Compress(s.Columns, buf.AsSpan(at + 8), level: 1);
+        BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(at), (uint)cols.Length);
+        int n = Zstd.Compress(cols, buf.AsSpan(at + 8), level: 1);
         BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(at + 4), (uint)n);
         Array.Resize(ref buf, at + 8 + n);
+        return buf;
+    }
+
+    private static byte[] WireFc2(byte[] meta, Fc2Columns f)
+    {
+        int totalRaw = f.Time.Length + f.Meta.Length + f.Raw.Length;
+        for (int a = 0; a < f.Attrs.Length; a++) totalRaw += f.Attrs[a].Bytes.Length;
+        if (totalRaw < 1) totalRaw = 1;
+
+        var header = new ByteWriter(64 + f.Attrs.Length * 32);
+        header.Bytes("FC2\0"u8);
+        header.Var((ulong)f.Rows);
+        header.Var((ulong)f.Attrs.Length);
+        header.Byte(f.HasTime ? (byte)1 : (byte)0);
+
+        var payload = new ByteWriter(Math.Max(256, totalRaw / 2));
+
+        static void WriteSection(ByteWriter h, ByteWriter p, ReadOnlySpan<byte> raw)
+        {
+            if (raw.IsEmpty)
+            {
+                h.U32(0);
+                h.U32(0);
+                h.U32(0);
+                return;
+            }
+            uint off = (uint)p.Length;
+            int bound = Zstd.Bound(raw.Length);
+            int n = Zstd.Compress(raw, p.GetSpan(bound), level: 1);
+            p.Advance(n);
+            h.U32(off);
+            h.U32((uint)n);
+            h.U32((uint)raw.Length);
+        }
+
+        WriteSection(header, payload, f.Time);
+        WriteSection(header, payload, f.Meta);
+        WriteSection(header, payload, f.Raw);
+        for (int a = 0; a < f.Attrs.Length; a++)
+        {
+            Fc2AttrColumn col = f.Attrs[a];
+            header.Byte(col.Kind);
+            WriteSection(header, payload, col.Bytes);
+            if (col.Kind is SegmentEncoder.ColFloat64 or SegmentEncoder.ColFloat64WithText)
+            {
+                header.F64(col.Min);
+                header.F64(col.Max);
+            }
+        }
+
+        int dataLen = header.Length + payload.Length;
+        byte[] buf = new byte[4 + meta.Length + 8 + dataLen];
+        BinaryPrimitives.WriteUInt32LittleEndian(buf, (uint)meta.Length);
+        meta.CopyTo(buf.AsSpan(4));
+        int at = 4 + meta.Length;
+        BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(at), (uint)totalRaw);
+        BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(at + 4), (uint)dataLen);
+        header.Span.CopyTo(buf.AsSpan(at + 8));
+        payload.Span.CopyTo(buf.AsSpan(at + 8 + header.Length));
         return buf;
     }
 

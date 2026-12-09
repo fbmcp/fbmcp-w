@@ -75,6 +75,63 @@ public enum FieldRole
     [JsonStringEnumMemberName("personal")] Personal,
 }
 
+/// <summary>How a measure is displayed by the portal (schemaVersion 5).</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<FieldFormat>))]
+public enum FieldFormat
+{
+    [JsonStringEnumMemberName("plain")] Plain,
+    [JsonStringEnumMemberName("currency")] Currency,
+    [JsonStringEnumMemberName("percent")] Percent,
+    [JsonStringEnumMemberName("integer")] Whole,
+    [JsonStringEnumMemberName("compact")] Compact,
+    [JsonStringEnumMemberName("durationMs")] DurationMs,
+}
+
+/// <summary>Default aggregation for a measure field when none is specified (schemaVersion 5).</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<FieldAgg>))]
+public enum FieldAgg
+{
+    [JsonStringEnumMemberName("avg")] Avg,
+    [JsonStringEnumMemberName("sum")] Sum,
+    [JsonStringEnumMemberName("min")] Min,
+    [JsonStringEnumMemberName("max")] Max,
+    [JsonStringEnumMemberName("p50")] P50,
+    [JsonStringEnumMemberName("p90")] P90,
+    [JsonStringEnumMemberName("p95")] P95,
+    [JsonStringEnumMemberName("count")] Count,
+}
+
+/// <summary>Whether higher values of a measure are better, worse, or neutral (schemaVersion 5).</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<FieldPolarity>))]
+public enum FieldPolarity
+{
+    [JsonStringEnumMemberName("higherBetter")] HigherBetter,
+    [JsonStringEnumMemberName("lowerBetter")] LowerBetter,
+    [JsonStringEnumMemberName("neutral")] Neutral,
+}
+
+/// <summary>Dedicated domain dashboard preset configured at ingestion time (schemaVersion 6).</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<DashboardPreset>))]
+public enum DashboardPreset
+{
+    [JsonStringEnumMemberName("monitoring")] Monitoring,
+    [JsonStringEnumMemberName("schools")] Schools,
+    [JsonStringEnumMemberName("hotels")] Hotels,
+    [JsonStringEnumMemberName("financial")] Financial,
+    [JsonStringEnumMemberName("real-estate")] RealEstate,
+}
+
+/// <summary>Visual severity tier for monitoring workflows (schemaVersion 6).</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<DashboardSeverity>))]
+public enum DashboardSeverity
+{
+    [JsonStringEnumMemberName("critical")] Critical,
+    [JsonStringEnumMemberName("high")] High,
+    [JsonStringEnumMemberName("medium")] Medium,
+    [JsonStringEnumMemberName("low")] Low,
+    [JsonStringEnumMemberName("info")] Info,
+}
+
 public static class ArchiveKinds
 {
     /// <summary>True when fbme opens the inputs; false for plain files and workbooks.</summary>

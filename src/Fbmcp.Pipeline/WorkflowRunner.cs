@@ -161,7 +161,10 @@ public static class WorkflowRunner
                 }
                 var toRead = paths.Where(p => terminalOf[p] is not null).ToList();
 
-                string fbmdrConfig = NativeMapping.ToFbmdrConfig(workflow.Report, request.Workflow.ResolvePath);
+                DeriveEngine? deriveEngine = workflow.Derive is { Count: > 0 } deriveCfg ? new DeriveEngine(deriveCfg) : null;
+                IReadOnlyList<string> reportAttrs = ReportColumns.Attributes(workflow.Report);
+                IReadOnlyList<string>? derivedNames = deriveEngine?.Names;
+                string fbmdrConfig = NativeMapping.ToFbmdrConfig(workflow.Report, request.Workflow.ResolvePath, standardColumns: true, derivedNames);
                 // Rows for fbmcp-c travel as segments; fbmdr keeps the other destinations (docs/features/segments.md).
                 if (request.ReportRun && request.Sandbox is null) runReport = Segments.SegmentRoute.Runs(fbmdrConfig);
                 (Segments.SegmentTarget? segmentTarget, string? otherReporters) = Segments.SegmentRoute.Split(fbmdrConfig);
@@ -182,9 +185,10 @@ public static class WorkflowRunner
                 var aggregator = new SummaryAggregator(workflow.Summary.GroupBy);
                 var categoryAggregator = new CategoryAggregator(workflow.Categories.Entries);
                 RuleCollector? ruleCollector = workflow.Rules is { Entries.Count: > 0 } ruleConfig ? new RuleCollector(ruleConfig) : null;
+                IReadOnlyList<string> allAttrs = [.. reportAttrs, .. (derivedNames ?? []), .. categoryAggregator.Names];
                 // Measures go to fbmcp-c next to the segments; the sandbox sends nothing (docs/features/measures.md).
                 Measures.MeasureAggregator? measures = request.Sandbox is null
-                    ? Measures.MeasureAggregator.For(workflow.Dataset, ReportColumns.Attributes(workflow.Report)) : null;
+                    ? Measures.MeasureAggregator.For(workflow.Dataset, allAttrs) : null;
                 if (measures is not null && segmentTarget is null)
                 {
                     if (Segments.SegmentRoute.Snapshot(fbmdrConfig) is not null)
@@ -192,8 +196,8 @@ public static class WorkflowRunner
                     measures = null;
                 }
                 using var sink = new ReportSink(otherReporters, workflow.Bridge, row, aggregator, segmentTarget,
-                    ReportColumns.Attributes(workflow.Report), categoryAggregator, request.FbmdrLicensePath, ruleCollector,
-                    request.Sandbox?.Explain, measures);
+                    reportAttrs, categoryAggregator, request.FbmdrLicensePath, ruleCollector,
+                    request.Sandbox?.Explain, measures, deriveEngine);
                 using CancellationTokenRegistration onCancel = cancellationToken.Register(() =>
                 {
                     cancel.Cancel();

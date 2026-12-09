@@ -240,7 +240,7 @@ internal static class RuleSegmentEncoder
                 w.Var((ulong)c[i]);
             }
         }
-        return new EncodedSegment(w.Span.ToArray(), columns.Span.ToArray(), n);
+        return new EncodedSegment(w.Span.ToArray(), columns.Span.ToArray(), null, n);
     }
 
     private static void Track(List<string?>?[] sets, int a, string? value)

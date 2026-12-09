@@ -64,17 +64,17 @@ public sealed class MeasureAggregator
         _sampled = new long[_dimensions.Length];
     }
 
-    /// <summary>The measures and dimensions of a dataset that fbmcp-c sees (report attributes); null when it has none.</summary>
+    /// <summary>The measures and dimensions of a dataset that fbmcp-c sees (report + derived + category attributes); null when it has none.</summary>
     public static MeasureAggregator? For(DatasetConfig? dataset, IReadOnlyList<string> attributes)
     {
         if (dataset is null) return null;
         var inReport = new HashSet<string>(attributes, StringComparer.Ordinal);
-        string[] Of(FieldRole role) => [.. dataset.Fields.Where(f => f.Value == role && inReport.Contains(f.Key)).Select(f => f.Key).Order(StringComparer.Ordinal)];
+        string[] Of(FieldRole role) => [.. dataset.Fields.Where(f => f.Value.Role == role && inReport.Contains(f.Key)).Select(f => f.Key).Order(StringComparer.Ordinal)];
         string[] measures = Of(FieldRole.Measure), dimensions = Of(FieldRole.Dimension);
         // The subject is added up too, so the portal can rank subjects (students by their average grade). It may be an
         // id, one value per few rows: that is expected, so it gets no "looks unique" warning.
         string? subject = dataset.Subject?.Field is { Length: > 0 } f && inReport.Contains(f)
-            && dataset.Fields.GetValueOrDefault(f) != FieldRole.Personal ? f : null;
+            && dataset.Fields.GetValueOrDefault(f)?.Role != FieldRole.Personal ? f : null;
         if (subject is not null && !dimensions.Contains(subject, StringComparer.Ordinal))
             dimensions = [.. dimensions.Append(subject).Order(StringComparer.Ordinal)];
         return measures.Length == 0 && dimensions.Length == 0 ? null : new MeasureAggregator(measures, dimensions) { Subject = subject };

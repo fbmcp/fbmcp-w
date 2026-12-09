@@ -95,7 +95,7 @@ internal sealed class XlsxWorkbook : IDisposable
     /// Writes <paramref name="sheet"/> as UTF-8 CSV and hands it to <paramref name="sink"/> in
     /// pieces of about 1 MB. Stops when the sink returns false.
     /// </summary>
-    public void WriteCsv(XlsxSheet sheet, Func<ReadOnlyMemory<byte>, bool> sink)
+    public void WriteCsv(XlsxSheet sheet, Func<ReadOnlyMemory<byte>, bool> sink, int skipRows = 0)
     {
         List<string> strings = _sharedStrings ??= ReadSharedStrings();
         bool[] dateStyles = _dateStyles ??= ReadDateStyles();
@@ -104,6 +104,7 @@ internal sealed class XlsxWorkbook : IDisposable
         var csv = new StringBuilder(ChunkChars + 4096);
         var row = new List<string>();
         int width = -1;
+        int skipped = 0;
         bool Flush(bool force)
         {
             if (csv.Length == 0 || (!force && csv.Length < ChunkChars)) return true;
@@ -121,6 +122,11 @@ internal sealed class XlsxWorkbook : IDisposable
                 ReadRow(r, row, strings, dateStyles);
             }
             if (row.TrueForAll(v => v.Length == 0)) continue;
+            if (skipped < skipRows)
+            {
+                skipped++;
+                continue;
+            }
             if (width < 0) width = row.Count;
             while (row.Count < width) row.Add("");
             AppendCsvLine(csv, row);

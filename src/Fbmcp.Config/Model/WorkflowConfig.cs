@@ -18,7 +18,7 @@ public sealed record WorkflowConfig
     [Description("Optional link to the JSON Schema, for editors. Ignored by fbmcp-w.")]
     public string? Schema { get; set; }
 
-    [Description("The config format version. Must be 1, 2 (adds categories), 3 (adds rules) or 4 (adds the dataset).")]
+    [Description("The config format version. Must be 1, 2 (adds categories), 3 (adds rules), 4 (adds dataset), 5 (adds derive, rich dataset.fields, dataset.group and extract.skipRows) or 6 (adds dataset.dashboard presets).")]
     public int SchemaVersion { get; set; } = 1;
 
     [Description("The workflow id. Must match the file name.")]
@@ -56,6 +56,9 @@ public sealed record WorkflowConfig
     [Description("What the rows are and what each field is for, so the portal shows charts that fit. Null: events. Requires schemaVersion 4.")]
     public DatasetConfig? Dataset { get; set; }
 
+    [Description("Unified row-level derivations evaluated during ingestion: filename/path/sheet captures, lookups, regex rules, numeric bucketing, or arithmetic expressions. Requires schemaVersion 5.")]
+    public IReadOnlyList<DeriveConfig>? Derive { get; set; }
+
     public WorkflowAuditConfig Audit { get; set; } = new();
 }
 
@@ -92,6 +95,9 @@ public sealed record ExtractConfig
     public IoMode IoMode { get; set; } = IoMode.Auto;
 
     public HintsConfig Hints { get; set; } = new();
+
+    [Description("kind file or xlsx: number of leading rows to skip before parsing (0-1000). Requires schemaVersion 5.")]
+    public int SkipRows { get; set; }
 }
 
 /// <summary>fbme context settings. Zero means the fbme default.</summary>
@@ -303,8 +309,12 @@ public sealed record DatasetConfig
     [Description("The field that identifies one thing, for example a student id. It must be a report attribute with role id.")]
     public string? Key { get; set; }
 
-    [Description("Report attributes and their role: id, dimension, measure, time, text or personal. Personal fields are masked by fbmcp-c and may not be counted.")]
-    public Dictionary<string, FieldRole> Fields { get; set; } = [];
+    [Description("Report or derived attributes and their role (shorthand string or object with role, label, unit, format, defaultAgg, polarity). Personal fields are masked by fbmcp-c and may not be counted.")]
+    [JsonConverter(typeof(DatasetFieldsConverter))]
+    public Dictionary<string, DatasetFieldConfig> Fields { get; set; } = [];
+
+    [Description("Optional logical group name (1-64 characters). Requires schemaVersion 5.")]
+    public string? Group { get; set; }
 
     [Description("How the portal names the source of each row (the terminal column).")]
     public DatasetSourceConfig? Source { get; set; }
@@ -317,6 +327,36 @@ public sealed record DatasetConfig
 
     [Description("The charts the portal shows for this workflow: tile specs in fbmcp-c's dashboard format, without workflow and range (a view follows the portal's range). fbmcp-c checks them when the config is stored; fbmcp-w only keeps them. At most 20.")]
     public JsonArray Views { get; set; } = [];
+
+    [Description("The order of a dimension's values, lowest first, for example mother_education: [none, primary, secondary, higher]. The portal lists those values in that order instead of by size. A field that is not here keeps the value order of the data (numbers in names such as \"2-5 h\" are ordered by the portal). Each field must have role dimension; at most 64 values per field.")]
+    public Dictionary<string, List<string>> Order { get; set; } = [];
+
+    [Description("Dedicated dashboard preset and semantic slot bindings configured at data ingestion setup (monitoring, schools, hotels, financial, real-estate). Requires schemaVersion 6.")]
+    public DatasetDashboardConfig? Dashboard { get; set; }
+}
+
+public sealed record DatasetDashboardConfig
+{
+    [Description("The dedicated dashboard preset for this workspace: monitoring, schools, hotels, financial, or real-estate.")]
+    public DashboardPreset Preset { get; set; } = DashboardPreset.Monitoring;
+
+    [Description("Semantic role of this workflow inside its workspace, e.g. errors, crashes, directory, assessments, pnl, operations, transactions, ohlcv. 1-32 characters.")]
+    public string? Role { get; set; }
+
+    [Description("Optional display title for the workspace. Defaults to dataset.group or workflow id. 1-64 characters.")]
+    public string? Title { get; set; }
+
+    [Description("Default time window when opening the dashboard, e.g. 24h, 7d, 30d, 90d, 12m, or all.")]
+    public string? DefaultRange { get; set; }
+
+    [Description("Visual severity tier for monitoring workflows (critical, high, medium, low, info).")]
+    public DashboardSeverity? Severity { get; set; }
+
+    [Description("Currency code or unit for company/financial dashboards, e.g. EUR, USD, USDT. 1-12 characters.")]
+    public string? Currency { get; set; }
+
+    [Description("Preset-specific semantic column bindings mapping dataset fields into dashboard widgets.")]
+    public JsonObject? Slots { get; set; }
 }
 
 public sealed record DatasetSubjectConfig
@@ -386,4 +426,74 @@ public sealed record CategoryRuleConfig
 
     [Description("The regex that selects the rows with this value.")]
     public string Regex { get; set; } = "";
+}
+
+public sealed record DatasetFieldConfig
+{
+    public FieldRole Role { get; set; }
+    public string? Label { get; set; }
+    public string? Unit { get; set; }
+    public FieldFormat? Format { get; set; }
+    public FieldAgg? DefaultAgg { get; set; }
+    public FieldPolarity? Polarity { get; set; }
+
+    [JsonIgnore]
+    public bool IsShorthand =>
+        Label is null && Unit is null && Format is null && DefaultAgg is null && Polarity is null;
+
+    public static implicit operator DatasetFieldConfig(FieldRole role) => new() { Role = role };
+}
+
+public sealed record DeriveConfig
+{
+    [Description("Derived attribute name.")]
+    public string Name { get; set; } = "";
+
+    [Description("Source parsed or earlier derived attribute name.")]
+    public string? FromAttr { get; set; }
+
+    [Description("Regex with (?<value>...) or capture group 1 applied to the file name.")]
+    public string? FromFile { get; set; }
+
+    [Description("Regex with (?<value>...) or capture group 1 applied to the outer archive file name.")]
+    public string? FromArchive { get; set; }
+
+    [Description("Regex with (?<value>...) or capture group 1 applied to the inner path inside the archive.")]
+    public string? FromPath { get; set; }
+
+    [Description("Regex with (?<value>...) or capture group 1 applied to the XLSX sheet name.")]
+    public string? FromSheet { get; set; }
+
+    [Description("Optional regex capture (?<value>...) or group 1 applied after reading the source value.")]
+    public string? Regex { get; set; }
+
+    [Description("Exact lookup map replacing matched keys with display values.")]
+    public Dictionary<string, string>? Map { get; set; }
+
+    [Description("Ordered regex classification rules (first match wins).")]
+    public IReadOnlyList<CategoryRuleConfig>? Rules { get; set; }
+
+    [Description("Numeric range buckets [min, max) assigning a band label.")]
+    public IReadOnlyList<DeriveBucketConfig>? Buckets { get; set; }
+
+    [Description("Safe arithmetic expression over numeric attributes, e.g. \"(close - open) / open * 100\".")]
+    public string? Expr { get; set; }
+
+    [Description("Fallback value when missing or unmatched. Empty drops the derived value.")]
+    public string? Fallback { get; set; }
+
+    [Description("Maximum length kept (0 means 128; at most 512).")]
+    public int MaxLength { get; set; }
+}
+
+public sealed record DeriveBucketConfig
+{
+    [Description("Inclusive lower bound.")]
+    public double? Min { get; set; }
+
+    [Description("Exclusive upper bound.")]
+    public double? Max { get; set; }
+
+    [Description("Label assigned to numbers in this bucket.")]
+    public string Label { get; set; } = "";
 }
