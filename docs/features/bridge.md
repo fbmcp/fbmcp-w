@@ -1,8 +1,8 @@
 # Rows and columns: the fbmp-to-fbmdr bridge
 
-fbmp returns records in memory. fbmdr reads JSON or NDJSON. The bridge (`src/Fbmcp.Pipeline/NdjsonRecordWriter.cs`) turns each record into one NDJSON line and streams it to fbmdr. fbmdr then writes the rows to every reporter in the workflow's `report` section.
+fbmp returns records in memory. fbmdr reads JSON or NDJSON. The bridge turns each record into one NDJSON line and streams it to fbmdr, which writes the rows to every reporter in the workflow's `report` section.
 
-## The workflow's `report` section
+## The `report` section
 
 It is fbmdr's own config, passed through, with one addition: `attributes`.
 
@@ -14,15 +14,15 @@ It is fbmdr's own config, passed through, with one addition: `attributes`.
 }
 ```
 
-fbmcp-w changes three things before fbmdr sees it (`src/Fbmcp.Config/Native/NativeMapping.cs:225`):
+Before fbmdr sees it, fbmcp-w:
 
-- It sets `input.format` to `ndjson` and writes `input.fields` itself. A workflow may not set them.
-- It makes relative `path`, `dead_letter_path`, `ca_file`, `plugin` and `runtime.plugin_dirs` absolute against the workflow file's folder, and creates missing output folders. fbmdr would resolve them against the process's current folder and would not create folders.
-- It sets `runtime.chunk_kb` to 2048 when the workflow leaves it out.
+- sets `input.format` to `ndjson` and writes `input.fields` itself; a workflow may not set them;
+- makes relative `path`, `dead_letter_path`, `ca_file`, `plugin` and `runtime.plugin_dirs` absolute against the workflow file's folder, and creates missing output folders;
+- sets `runtime.chunk_kb` to 2048 when the workflow leaves it out.
 
 ## The columns
 
-Every row starts with the standard columns (`src/Fbmcp.Config/Native/ReportColumns.cs:32`), then one text column per listed attribute. Every reporter gets the same columns.
+Every row starts with the standard columns, then one text column per listed attribute. Every reporter gets the same columns.
 
 | Column | Value |
 |---|---|
@@ -31,7 +31,7 @@ Every row starts with the standard columns (`src/Fbmcp.Config/Native/ReportColum
 | `backup_dir` | The instance's backup folder |
 | `workflow`, `workflow_revision`, `config_hash` | Which workflow config produced the row |
 | `run_id` | The run (a ULID) |
-| `terminal` | The archive's terminal ([terminals.md](terminals.md)) |
+| `terminal` | The archive's terminal |
 | `archive`, `file`, `line` | Where the record is |
 | `raw` | The record as written |
 | `event_ts` | The record's time in nanoseconds since 1970, or null without a time |
@@ -63,10 +63,10 @@ fbmp's attributes are a list, so a key can repeat. `bridge.duplicateAttributes` 
 
 ## Shared output files
 
-Several workflows may write to the same file. A run holds `<file>.lock` next to each of its output files, taken in sorted order so two runs never deadlock (`src/Fbmcp.Pipeline/OutputLocks.cs`). A run waits up to one hour for another run to finish with a shared file.
+Several workflows may write to the same file. A run holds `<file>.lock` next to each output file, taken in sorted order so two runs never deadlock. A run waits up to one hour for another run to finish with a shared file.
 
-## Where rows for fbmcp-c go
+## Rows for fbmcp-c
 
-An `http` reporter whose URL ends in `/ingest/rows` does not go through this bridge. Its rows go to fbmcp-c as segments ([segments.md](segments.md)).
+An `http` reporter whose URL ends in `/ingest/rows` does not go through this bridge. Its rows go to fbmcp-c as segments. See [segments.md](segments.md).
 
 Related: [data-flow.md](../data-flow.md), [columnar-records.md](../performance/columnar-records.md).

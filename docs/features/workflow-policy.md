@@ -1,8 +1,6 @@
 # Workflow policy (remote mode)
 
-In remote mode, workflow configs come from fbmcp-c. Anyone who can store a config there (a portal operator, an admin, or someone who took over one of their accounts) could otherwise make every agent load code, read its secrets or send its rows anywhere. The workflow policy stops that on the agent itself (`src/Fbmcp.Config/Validation/WorkflowPolicy.cs`).
-
-The policy is written in the **instance config**, which only the machine's operator writes. A workflow cannot change it.
+In remote mode, workflow configs come from fbmcp-c. The workflow policy keeps a config from making an agent load code, read its secrets or send its rows anywhere. The policy is written in the instance config, which only the machine's operator writes. A workflow cannot change it.
 
 ## What a workflow may do
 
@@ -24,16 +22,14 @@ The rules cover every reporter list: `report.reporters`, `summary.reporters`, `c
 
 ## Reporters that send to fbmcp-c
 
-A workflow never names the agent token. Before a run, fbmcp-w adds its own credential (`remote.auth`) to every http reporter whose URL has the same scheme, host and port as `remote.baseUrl`, and replaces any auth that reporter names itself (`src/Fbmcp.Config/Loading/ApiCredential.cs`). Reporters to other hosts never get it. The credential is added only to the copy used to run, so it is not in the hash, the audit trail or `run.json`.
+A workflow never names the agent token. Before a run, fbmcp-w adds its own credential (`remote.auth`) to every http reporter whose URL has the same scheme, host and port as `remote.baseUrl`, and replaces any auth that reporter names itself. Reporters to other hosts never get it. The credential is added only to the copy used to run, so it is not in the hash, the audit trail or `run.json`.
 
 ## When it runs
 
-- When a config is pulled: a config that breaks the policy is rejected and never written ([config-sync.md](config-sync.md)).
-- Before every run: in `fbmcp serve` (work items and cycles), `fbmcp run`, `fbmcp cycle` and `fbmcp validate`. This is a second line of defence for files changed on the disk.
+- When a config is pulled: a config that breaks the policy is rejected and never written.
+- Before every run: in `fbmcp serve` (work items and cycles), `fbmcp run`, `fbmcp cycle` and `fbmcp validate`. This is a second line of defence for files changed on disk.
 
-Each time, the policy goes before the native checks, because those load `parse.plugins`.
-
-A local instance (`remote.enabled: false`) has no policy: its workflow files are written by its own operator.
+The policy goes before the native checks, because those load `parse.plugins`. A local instance has no policy: its workflow files are written by its own operator.
 
 ## Example
 
@@ -48,4 +44,4 @@ A local instance (`remote.enabled: false`) has no policy: its workflow files are
 }
 ```
 
-Related: [safety.md](safety.md), [sandbox.md](sandbox.md).
+Related: [safety.md](safety.md), [config-sync.md](config-sync.md), [sandbox.md](sandbox.md).

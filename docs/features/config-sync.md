@@ -1,10 +1,10 @@
 # Config sync with fbmcp-c
 
-Workflow configs are stored only in fbmcp-c, through the portal (daph) or fbmcp-admin. fbmcp-w only pulls them, per workflow in `remote.workflows` (`src/Fbmcp.Remote/ConfigSync.cs`). An agent token cannot store a config: fbmcp-c has no such call for agents.
+Workflow configs are stored in fbmcp-c, through the portal or fbmcp-admin. fbmcp-w only pulls them, per workflow in `remote.workflows`. An agent token cannot store a config.
 
 ## The rule
 
-For each workflow, fbmcp-w remembers the **base**: the hash it last pulled, in `workflows/history/<id>.sync.json`. It compares its own canonical hashes ([configuration.md](configuration.md)), not fbmcp-c's ETags.
+For each workflow, fbmcp-w remembers the hash it last pulled in `workflows/history/<id>.sync.json`. It compares its own canonical hashes, not fbmcp-c's ETags.
 
 | Local file | Remote | Outcome |
 |---|---|---|
@@ -15,8 +15,8 @@ For each workflow, fbmcp-w remembers the **base**: the hash it last pulled, in `
 
 ## Safety
 
-- A pulled config is loaded and checked before it is written: the validator, then the instance's [workflow policy](workflow-policy.md), then the native checks. An invalid one is rejected (`config.pull.rejected`) and the local file stays. The policy goes before the native checks, because those load `parse.plugins`.
-- Configs travel with `${env:}` references in place, so secrets never leave the machine. Diffs in the audit trail hide secret-looking values (`src/Fbmcp.Audit/JsonDiff.cs`).
+- A pulled config is loaded and checked before it is written: the validator, then the instance's [workflow policy](workflow-policy.md), then the native checks. An invalid one is rejected and the local file stays. The policy goes before the native checks, because those load `parse.plugins`.
+- Configs travel with `${env:}` references in place, so secrets never leave the machine. Diffs in the audit trail hide secret-looking values.
 - `FBMCP__` environment overrides never take part: they do not count as a local change.
 - If fbmcp-c is down, fbmcp-w keeps working with the last good config and records `config.sync.failed`.
 
@@ -27,6 +27,4 @@ For each workflow, fbmcp-w remembers the **base**: the hash it last pulled, in `
 - `fbmcp config pull`: takes the remote, whatever changed locally.
 - `fbmcp config diff -w <id>`: shows the differences without changing anything.
 
-Audit entries: `config.pulled`, `config.conflict`, `config.pull.rejected`, `config.sync.failed`.
-
-Related: [remote-agent.md](remote-agent.md).
+Related: [remote-agent.md](remote-agent.md), [configuration.md](configuration.md).

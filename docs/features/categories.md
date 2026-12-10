@@ -1,6 +1,6 @@
 # Categories
 
-A category counts the findings a workflow cares about, per UTC day, apart from the rows. The value of a category is derived from one parsed attribute: the attribute as it is, or a regex capture of it. A stacktrace signature, an exception type or an error code is a typical category. The portal ranks the values and draws them over time; fbmcp-c stores them in `run_categories`. The code is `src/Fbmcp.Pipeline/Categories.cs`.
+A category counts the findings a workflow cares about, per UTC day, apart from the rows. Its value comes from one parsed attribute: the attribute as it is, or a regex capture of it. A stacktrace signature, an exception type or an error code is a typical category. The portal ranks the values and draws them over time; fbmcp-c stores them in `run_categories`.
 
 ## Config
 
@@ -14,7 +14,7 @@ A category counts the findings a workflow cares about, per UTC day, apart from t
 }
 ```
 
-fbmcp-w adds the agent's own credential to every http reporter whose URL is on `remote.baseUrl` (same scheme, host and port). A config never names the token; the [workflow policy](workflow-policy.md) refuses `${env:FBMCP_API_TOKEN}`.
+fbmcp-w adds the agent's own credential to every http reporter whose URL is on `remote.baseUrl`. A config never names the token; the [workflow policy](workflow-policy.md) refuses `${env:FBMCP_API_TOKEN}`.
 
 | Field | Meaning |
 |---|---|
@@ -25,11 +25,11 @@ fbmcp-w adds the agent's own credential to every http reporter whose URL is on `
 | `fallback` | The value used when the attribute is missing, or when the regex or every rule does not match. Empty: such a row is not counted. |
 | `maxLength` | The most characters kept of a value. `0` means 128; at most 512. |
 
-A category keeps every distinct value it sees, with no cap. There is no `other` bucket: each value is counted on its own, and fbmcp-c and the portal never fold values together either.
+A category keeps every distinct value it sees, with no cap. There is no `other` bucket: each value is counted on its own.
 
 ## Labels
 
-`rules` turn many different texts into a few broad labels, so logs with new messages still land in a known group. Order matters: put the most specific rule first. Add `(?i)` to a rule to ignore case. Every rule that does not match costs one regex per row, so put frequent rules early when the order allows it.
+`rules` turn many different texts into a few broad labels, so logs with new messages still land in a known group. Order matters: put the most specific rule first. Add `(?i)` to a rule to ignore case.
 
 ```jsonc
 { "name": "symptom", "attr": "msg",
@@ -42,7 +42,7 @@ The `reporters` are normal fbmdr reporters. Without reporters, the categories ar
 
 ## A category row
 
-Each row has the run columns (`instance` to `run_id`), then `name`, `value`, `day`, `matched`, `first_ts` and `last_ts`. For example:
+Each row has the run columns (`instance` to `run_id`), then `name`, `value`, `day`, `matched`, `first_ts` and `last_ts`:
 
 | instance | … | run_id | name | value | day | matched | first_ts | last_ts |
 |---|---|---|---|---|---|---|---|---|
@@ -51,10 +51,6 @@ Each row has the run columns (`instance` to `run_id`), then `name`, `value`, `da
 
 The day is the UTC date of the matched record's time; it is empty when the record has no time.
 
-The derived value is also stored as a row attribute, named like the category. Rows that go to fbmcp-c as segments carry it as an extra column, so a portal can drill into the rows behind a category (`rows?attrs.exception=…`). A row whose value is not counted has no value for that attribute.
-
-## How it is built
-
-The values are derived while rows stream, from the same columnar batches the report uses, and counted in a dictionary keyed by name, value and day. The segment path counts per row under the report sink's lock; the NDJSON path counts in each worker's local accumulator and merges them at the end of a chunk. The rows are written to fbmdr as NDJSON in one buffer (`CategoryReport.Write`). The categories are also in `run.json` and in the remote `run.result` event. No category is configured by default, so the hot path is untouched when the feature is unused.
+The derived value is also stored as a row attribute named like the category. Rows that go to fbmcp-c as segments carry it as an extra column, so a portal can drill into the rows behind a category.
 
 Related: [summaries.md](summaries.md), [bridge.md](bridge.md), [segments.md](segments.md).
