@@ -7,6 +7,14 @@ A rule answers a business question about the log lines of a workflow:
 
 Counting lines is not a rule: the main filter selects the lines and the summary and categories count them. Rules run in the agent, in the same pass that parses and filters. They need `schemaVersion` 3.
 
+## A workflow that only runs rules
+
+Rules are matched next to the main filter, so a workflow does not need rows to have rules. Set `parse.filter` to
+`{ "none": true }` and the run reports 0 rows, but still reads the step lines, evaluates the rules and sends the rule
+rows and summaries (checked on an ALWAYS ON LOGS archive: 0 rows, 3 completed instances). Use it to keep rules apart
+from a workflow whose rows they have nothing to do with, and mark it with `dataset.dashboard.role: "rules"` so the
+portal does not list it as a workflow of events. It reads the archives once more per run.
+
 ## Config
 
 ```jsonc
