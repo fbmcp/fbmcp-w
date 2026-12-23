@@ -41,17 +41,6 @@ public enum DatasetShape
     [JsonStringEnumMemberName("measurements")] Measurements,
 }
 
-/// <summary>How a run's rows relate to the rows fbmcp-c already has (docs/features/datasets.md).</summary>
-[JsonConverter(typeof(JsonStringEnumConverter<DatasetMode>))]
-public enum DatasetMode
-{
-    /// <summary>Every run adds its rows. The default: log files hold new lines each time.</summary>
-    [JsonStringEnumMemberName("append")] Append,
-
-    /// <summary>Every successful run is the whole dataset: it replaces the workflow's earlier runs in fbmcp-c.</summary>
-    [JsonStringEnumMemberName("snapshot")] Snapshot,
-}
-
 /// <summary>What a field of a dataset is for (docs/features/datasets.md).</summary>
 [JsonConverter(typeof(JsonStringEnumConverter<FieldRole>))]
 public enum FieldRole
@@ -75,7 +64,7 @@ public enum FieldRole
     [JsonStringEnumMemberName("personal")] Personal,
 }
 
-/// <summary>How a measure is displayed by the portal (schemaVersion 5).</summary>
+/// <summary>How a measure is displayed by the portal.</summary>
 [JsonConverter(typeof(JsonStringEnumConverter<FieldFormat>))]
 public enum FieldFormat
 {
@@ -87,7 +76,7 @@ public enum FieldFormat
     [JsonStringEnumMemberName("durationMs")] DurationMs,
 }
 
-/// <summary>Default aggregation for a measure field when none is specified (schemaVersion 5).</summary>
+/// <summary>Default aggregation for a measure field when none is specified.</summary>
 [JsonConverter(typeof(JsonStringEnumConverter<FieldAgg>))]
 public enum FieldAgg
 {
@@ -101,7 +90,7 @@ public enum FieldAgg
     [JsonStringEnumMemberName("count")] Count,
 }
 
-/// <summary>Whether higher values of a measure are better, worse, or neutral (schemaVersion 5).</summary>
+/// <summary>Whether higher values of a measure are better, worse, or neutral.</summary>
 [JsonConverter(typeof(JsonStringEnumConverter<FieldPolarity>))]
 public enum FieldPolarity
 {
@@ -110,7 +99,7 @@ public enum FieldPolarity
     [JsonStringEnumMemberName("neutral")] Neutral,
 }
 
-/// <summary>Dedicated domain dashboard preset configured at ingestion time (schemaVersion 6).</summary>
+/// <summary>Dedicated domain dashboard preset configured at ingestion time.</summary>
 [JsonConverter(typeof(JsonStringEnumConverter<DashboardPreset>))]
 public enum DashboardPreset
 {
@@ -121,7 +110,7 @@ public enum DashboardPreset
     [JsonStringEnumMemberName("real-estate")] RealEstate,
 }
 
-/// <summary>Visual severity tier for monitoring workflows (schemaVersion 6).</summary>
+/// <summary>Visual severity tier for monitoring workflows.</summary>
 [JsonConverter(typeof(JsonStringEnumConverter<DashboardSeverity>))]
 public enum DashboardSeverity
 {
@@ -194,6 +183,20 @@ public enum TextEncoding
     [JsonStringEnumMemberName("utf8")] Utf8,
     [JsonStringEnumMemberName("utf16le")] Utf16Le,
     [JsonStringEnumMemberName("utf16be")] Utf16Be,
+    // Single-byte code pages: each byte is one character, turned into UTF-8 by fbmp.
+    [JsonStringEnumMemberName("windows1250")] Windows1250,
+    [JsonStringEnumMemberName("windows1251")] Windows1251,
+    [JsonStringEnumMemberName("windows1252")] Windows1252,
+    [JsonStringEnumMemberName("windows1253")] Windows1253,
+    [JsonStringEnumMemberName("windows1254")] Windows1254,
+    [JsonStringEnumMemberName("windows1255")] Windows1255,
+    [JsonStringEnumMemberName("windows1256")] Windows1256,
+    [JsonStringEnumMemberName("windows1257")] Windows1257,
+    [JsonStringEnumMemberName("windows1258")] Windows1258,
+    [JsonStringEnumMemberName("iso88591")] Iso88591,
+    [JsonStringEnumMemberName("iso88592")] Iso88592,
+    [JsonStringEnumMemberName("iso88597")] Iso88597,
+    [JsonStringEnumMemberName("iso885915")] Iso885915,
 }
 
 /// <summary>What the bridge does when a record has the same attribute key twice.</summary>
@@ -292,4 +295,131 @@ public enum RuleStepMode
 
     /// <summary>Seen before the next required step: the instance fails.</summary>
     [JsonStringEnumMemberName("forbidden")] Forbidden,
+}
+
+/// <summary>How the rows of one bucket become one value (condition rules).</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<ConditionAgg>))]
+public enum ConditionAgg
+{
+    [JsonStringEnumMemberName("avg")] Avg,
+    [JsonStringEnumMemberName("sum")] Sum,
+    [JsonStringEnumMemberName("min")] Min,
+    [JsonStringEnumMemberName("max")] Max,
+    [JsonStringEnumMemberName("count")] Count,
+}
+
+/// <summary>The width of one step of a condition rule.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<ConditionBucket>))]
+public enum ConditionBucket
+{
+    [JsonStringEnumMemberName("hour")] Hour,
+    [JsonStringEnumMemberName("day")] Day,
+    [JsonStringEnumMemberName("month")] Month,
+}
+
+/// <summary>Days a condition rule watches.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<ConditionWeekday>))]
+public enum ConditionWeekday
+{
+    [JsonStringEnumMemberName("mon")] Mon,
+    [JsonStringEnumMemberName("tue")] Tue,
+    [JsonStringEnumMemberName("wed")] Wed,
+    [JsonStringEnumMemberName("thu")] Thu,
+    [JsonStringEnumMemberName("fri")] Fri,
+    [JsonStringEnumMemberName("sat")] Sat,
+    [JsonStringEnumMemberName("sun")] Sun,
+}
+
+/// <summary>Which side of the limit counts.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<ConditionOp>))]
+public enum ConditionOp
+{
+    [JsonStringEnumMemberName("below")] Below,
+    [JsonStringEnumMemberName("above")] Above,
+}
+
+/// <summary>What a limit is compared with.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<ConditionBase>))]
+public enum ConditionBase
+{
+    [JsonStringEnumMemberName("fixed")] Fixed,
+    [JsonStringEnumMemberName("usual")] Usual,
+    [JsonStringEnumMemberName("lastYear")] LastYear,
+}
+
+/// <summary>How the portal draws a rule.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<RuleLayout>))]
+public enum RuleLayout
+{
+    [JsonStringEnumMemberName("periods")] Periods,
+    [JsonStringEnumMemberName("groups")] Groups,
+    [JsonStringEnumMemberName("trend")] Trend,
+    [JsonStringEnumMemberName("change")] Change,
+}
+
+/// <summary>When the portal shows a rule.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<RuleShow>))]
+public enum RuleShow
+{
+    [JsonStringEnumMemberName("always")] Always,
+    [JsonStringEnumMemberName("problems")] Problems,
+    [JsonStringEnumMemberName("never")] Never,
+}
+
+/// <summary>What an outcome means.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<RuleTone>))]
+public enum RuleTone
+{
+    [JsonStringEnumMemberName("good")] Good,
+    [JsonStringEnumMemberName("bad")] Bad,
+    [JsonStringEnumMemberName("neutral")] Neutral,
+}
+
+/// <summary>How a rule's impact is worked out.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<RuleImpactKind>))]
+public enum RuleImpactKind
+{
+    [JsonStringEnumMemberName("sum")] Sum,
+    [JsonStringEnumMemberName("change")] Change,
+}
+
+/// <summary>What a workflow's source is (docs/features/sources.md).</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<SourceKind>))]
+public enum SourceKind
+{
+    /// <summary>A JSON API, read by fbma.</summary>
+    [JsonStringEnumMemberName("api")] Api,
+
+    /// <summary>A database, read by fbmq.</summary>
+    [JsonStringEnumMemberName("db")] Db,
+}
+
+/// <summary>The unit of a time stored as a number. Maps 1:1 onto fbma's and fbmq's time units.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<SourceTimeUnit>))]
+public enum SourceTimeUnit
+{
+    [JsonStringEnumMemberName("seconds")] Seconds,
+    [JsonStringEnumMemberName("milliseconds")] Milliseconds,
+    [JsonStringEnumMemberName("microseconds")] Microseconds,
+    [JsonStringEnumMemberName("nanoseconds")] Nanoseconds,
+}
+
+/// <summary>What an API response body holds.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<ApiFormat>))]
+public enum ApiFormat
+{
+    [JsonStringEnumMemberName("json")] Json,
+    [JsonStringEnumMemberName("ndjson")] Ndjson,
+}
+
+/// <summary>How an API pages its records. Maps 1:1 onto fbma's paging kinds.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<ApiPagingKind>))]
+public enum ApiPagingKind
+{
+    [JsonStringEnumMemberName("none")] None,
+    [JsonStringEnumMemberName("pageNumber")] PageNumber,
+    [JsonStringEnumMemberName("offset")] Offset,
+    [JsonStringEnumMemberName("nextToken")] NextToken,
+    [JsonStringEnumMemberName("nextUrl")] NextUrl,
+    [JsonStringEnumMemberName("linkHeader")] LinkHeader,
 }

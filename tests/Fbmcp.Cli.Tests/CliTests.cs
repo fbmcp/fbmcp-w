@@ -127,6 +127,8 @@ public sealed class CliTests : IDisposable
         Assert.Equal(ExitCodes.Ok, code);
         Assert.Contains("fbme ", output, StringComparison.Ordinal);
         Assert.Contains("fbmdr ", output, StringComparison.Ordinal);
+        Assert.Contains("fbma ", output, StringComparison.Ordinal);
+        Assert.Contains("fbmq ", output, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -75,6 +75,7 @@ internal sealed class Fixture : IDisposable
         reporters ??= """[ { "type": "csv", "path": "out/report.csv" } ]""";
         string json = $$"""
             {
+              "schemaVersion": 10,
               "id": "{{id}}",
               "extract": {{extract}},
               "parse": {{parse}},

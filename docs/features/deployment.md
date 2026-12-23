@@ -17,10 +17,18 @@ scripts/build-native.sh && scripts/package.sh
 This writes `artifacts/fbmcp-w-<version>-<platform>.tar.gz` (`macos-arm64`, `linux-x64` or `linux-arm64`; `windows-x64.zip` from `package.ps1`) and its `.sha256`. The package holds:
 
 - `fbmcp`, a NativeAOT binary, so no .NET is needed to run it;
-- `runtimes/<rid>/native/` with the three libraries;
+- `runtimes/<rid>/native/` with fbme, fbmp, fbmdr, fbma and fbmq (and DuckDB on Linux);
 - `schema/`, `api/openapi.yaml`, `examples/`, `LICENSE`, `README.md`, `SHA256SUMS`.
 
 The script runs the tests first (skip with `FBMCP_SKIP_TESTS=1`) and smoke-tests the package with `fbmcp version`. libzstd is not in the package; install it on hosts that send segments.
+
+Workflows that read an API or a database need the system's client libraries. Without them everything else still works, and `fbmcp version` names the missing one:
+
+| System | Install |
+|---|---|
+| Debian, Ubuntu | `apt install libcurl4 libpq5 libmariadb3 libodbc2 tdsodbc libsqlite3-0`. libpq must be 17 or newer, so Ubuntu 24.04 needs postgresql.org's package source. |
+| macOS | `brew install libpq mariadb-connector-c unixodbc freetds duckdb` |
+| Windows | Not packaged yet: sources do not work there. |
 
 On macOS the binary is not signed or notarized. Remove the quarantine flag from a downloaded copy: `xattr -dr com.apple.quarantine <folder>`.
 
@@ -30,8 +38,8 @@ On macOS the binary is not signed or notarized. Remove the quarantine flag from 
 2. Give it its own `instanceId`. Two instances on one machine also need their own work, audit, backup and input folders.
 3. Set `backup.dir` and `backup.mode`. For scheduled cycles set `cycle.inputDir` and `cycle.intervalSec`.
 4. Put the audit key in the environment, never in the file: `FBMCP_AUDIT_KEY`, 32 or more random characters (`openssl rand -hex 32`).
-5. For fbmcp-c: set `remote.enabled`, `remote.baseUrl`, `remote.workflows`, `runtime.allowedInputRoots`, and the agent token in `FBMCP_API_TOKEN`. List what pulled workflows may use: `runtime.allowedOutputRoots`, `allowedReportHosts`, `allowedEnv` and `allowedPlugins`.
-6. Put the license files in `license.dir`: `fbmcp-w.lic`, `fbme.lic`, `fbmp.lic`, `fbmdr.lic`. Check them with `fbmcp license status`.
+5. For fbmcp-c: set `remote.enabled`, `remote.baseUrl`, `remote.workflows`, `runtime.allowedInputRoots`, and the agent token in `FBMCP_API_TOKEN`. List what pulled workflows may use: `runtime.allowedOutputRoots`, `allowedReportHosts`, `allowedEnv` and `allowedPlugins`, and for APIs and databases `allowedApiHosts`, `allowedHttpApiHosts` and `allowedConnections` ([sources.md](sources.md)).
+6. Put the license files in `license.dir`: `fbmcp-w.lic`, `fbme.lic`, `fbmp.lic`, `fbmdr.lic`, and `fbma.lic` or `fbmq.lic` for APIs or databases. Check them with `fbmcp license status`.
 7. Check it: `fbmcp validate -c /path/to/fbmcp.json`.
 
 Run fbmcp-w as a dedicated user that can read the input folders and write its own folder.

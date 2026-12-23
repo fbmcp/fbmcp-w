@@ -107,7 +107,7 @@ public sealed class SegmentTests : IDisposable
             parse: $$"""{ "parser": "pattern", "settings": { "pattern": "{{Fixture.Pattern}}" }, "filter": { "attribute": "level", "equals": "ERROR" } }""",
             reporters: $$"""[ { "type": "http", "url": "http://127.0.0.1:{{port}}/ingest/rows" } ]""",
             extra: """
-                , "schemaVersion": 3,
+                ,
                 "rules": { "entries": [ { "name": "warns", "kind": "duration", "rows": false,
                   "steps": [ { "filter": { "attribute": "level", "equals": "WARN" } }, { "filter": { "contains": "never there" } } ] } ] }
                 """), [zip]);
@@ -205,7 +205,7 @@ public sealed class SegmentTests : IDisposable
             parse: """{ "parser": "jsonl", "filter": { "attribute": "level", "equals": "ERROR" } }""",
             reporters: $$"""[ { "type": "http", "url": "http://127.0.0.1:{{port}}/ingest/rows" } ]""",
             extra: """
-                , "schemaVersion": 3,
+                ,
                 "rules": { "entries": [ { "name": "pay", "kind": "sequence", "by": [ "attrs.txn" ],
                   "steps": [ { "name": "start", "filter": { "contains": "PAY START" } },
                              { "name": "error", "filter": { "attribute": "level", "equals": "ERROR" }, "mode": "forbidden" },
@@ -255,7 +255,7 @@ public sealed class SegmentTests : IDisposable
                             if (m.Byte() == 1) m.Str();
                         }
                     }
-                    Assert.Equal(["outcome", "failed_step", "end_ts", "duration_ms", "start_ms", "start_file", "start_line", "start_raw",
+                    Assert.Equal(["outcome", "failed_step", "end_ts", "duration_ms", "open_ms", "start_ms", "start_file", "start_line", "start_raw",
                                   "error_ms", "error_file", "error_line", "error_raw", "end_ms", "end_file", "end_line", "end_raw"], names);
                     for (long minutes = m.Var(), i = 0; i < minutes; i++)
                     {
@@ -330,11 +330,10 @@ public sealed class SegmentTests : IDisposable
         public void Skip(int n) => _at += n;
     }
 
-    /// <summary>A minimal HTTP/1.1 server: reads each request body, answers 204.</summary>
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void A_snapshot_run_commits_or_aborts(bool cancel)
+    [InlineData(""", "decimal": "," """, 2150.75, 0)]
+    [InlineData("", 0, 2)]
+    public void Amounts_are_read_by_the_workflows_decimal_mark(string setting, double sum, int invalid)
     {
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
@@ -342,39 +341,64 @@ public sealed class SegmentTests : IDisposable
         var bodies = new List<byte[]>();
         Task server = Task.Run(() => Serve(listener, bodies));
 
-        string zip = _fx.Zip("snap.zip", ("logs/a.log", Fixture.LogLines(300), false));
-        using var cts = new CancellationTokenSource();
-        if (cancel) cts.Cancel();
+        const string export = "id;amount\nA;1.050,50 €\nB;1\u00a0100,25\n";
+        string zip = _fx.Zip("amounts.zip", ("exports/amounts.log", export, false));
         RunResult r = _fx.Run(_fx.Workflow(
-            parse: $$"""{ "parser": "pattern", "settings": { "pattern": "{{Fixture.Pattern}}" }, "filter": { "attribute": "level", "equals": "ERROR" } }""",
+            parse: $$"""{ "parser": "csv", "settings": { "delimiter": ";" }{{setting}} }""",
             reporters: $$"""[ { "type": "http", "url": "http://127.0.0.1:{{port}}/ingest/rows" } ]""",
-            extra: """, "schemaVersion": 4, "dataset": { "mode": "snapshot" }"""), [zip], ct: cts.Token);
+            attributes: """[ "id", "amount" ]""",
+            extra: """, "dataset": { "shape": "measurements", "fields": { "id": "dimension", "amount": "measure" } }"""), [zip]);
         listener.Stop();
 
-        JsonObject[] ends;
+        Assert.Equal(RunStatus.Succeeded, r.Status);
+        JsonObject total;
         lock (bodies)
         {
-            ends = [.. bodies.Where(b => b.Length > 0 && b[0] == (byte)'{').Select(b => JsonNode.Parse(b)!.AsObject())];
+            total = bodies.Where(b => b.Length > 0 && b[0] == (byte)'{')
+                .SelectMany(b => JsonNode.Parse(b)!["rows"]!.AsArray().Select(x => x!.AsObject()))
+                .Single(x => (string?)x["dimension"] == "" && (string?)x["measure"] == "amount");
         }
-        JsonObject end = Assert.Single(ends);
-        Assert.Equal(r.RunId, (string?)end["run_id"]);
-        Assert.Equal("wf", (string?)end["workflow"]);
-        if (cancel)
-        {
-            Assert.Equal(RunStatus.Cancelled, r.Status);
-            Assert.Equal("abort", (string?)end["outcome"]);
-            Assert.Null(end["rows"]);
-        }
-        else
-        {
-            Assert.Equal(RunStatus.Succeeded, r.Status);
-            Assert.Equal("commit", (string?)end["outcome"]);
-            Assert.Equal((long)r.Report!.RowsOut, (long)end["rows"]!);
-        }
+        Assert.Equal(invalid, (long)total["invalid"]!);
+        Assert.Equal(sum, (double?)total["sum"] ?? 0, 9);
+        Assert.Equal(invalid > 0, r.Warnings.Any(w => w.StartsWith("amount: 2 values", StringComparison.Ordinal)
+            && w.EndsWith("set parse.decimal to \",\"", StringComparison.Ordinal)));
     }
 
     [Fact]
-    public void A_run_sends_dataset_measures_before_the_snapshot_commit()
+    public void Excel_amounts_keep_their_value_with_a_decimal_comma()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        var bodies = new List<byte[]>();
+        Task server = Task.Run(() => Serve(listener, bodies));
+        string book = InputKindTests.Workbook(_fx.Input("amounts.xlsx"), sheets: ("A",
+            """<row r="1"><c r="A1" t="inlineStr"><is><t>id</t></is></c><c r="B1" t="inlineStr"><is><t>amount</t></is></c></row>"""
+            + """<row r="2"><c r="A2" t="inlineStr"><is><t>a</t></is></c><c r="B2"><v>1.234</v></c></row>"""
+            + """<row r="3"><c r="A3" t="inlineStr"><is><t>b</t></is></c><c r="B3" t="inlineStr"><is><t>1.050,5</t></is></c></row>"""));
+
+        RunResult r = _fx.Run(_fx.Workflow(
+            extract: """{ "kind": "xlsx" }""",
+            parse: """{ "parser": "csv", "decimal": "," }""",
+            reporters: $$"""[ { "type": "http", "url": "http://127.0.0.1:{{port}}/ingest/rows" } ]""",
+            attributes: """[ "id", "amount" ]""",
+            extra: """, "dataset": { "shape": "measurements", "fields": { "id": "dimension", "amount": "measure" } }"""), [book]);
+        listener.Stop();
+
+        Assert.Equal(RunStatus.Succeeded, r.Status);
+        JsonObject total;
+        lock (bodies)
+        {
+            total = bodies.Where(b => b.Length > 0 && b[0] == (byte)'{')
+                .SelectMany(b => JsonNode.Parse(b)!["rows"]!.AsArray().Select(x => x!.AsObject()))
+                .Single(x => (string?)x["dimension"] == "" && (string?)x["measure"] == "amount");
+        }
+        Assert.Equal(0, (long)total["invalid"]!);
+        Assert.Equal(1051.734, (double)total["sum"]!, 9);
+    }
+
+    [Fact]
+    public void A_run_sends_dataset_measures()
     {
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
@@ -387,7 +411,7 @@ public sealed class SegmentTests : IDisposable
             parse: """{ "parser": "pattern", "settings": { "pattern": "%{ts:iso8601} [%{level}] %{thread} %{logger}: message %{n}" }, "filter": { "attribute": "level", "equals": "ERROR" } }""",
             reporters: $$"""[ { "type": "http", "url": "http://127.0.0.1:{{port}}/ingest/rows" } ]""",
             attributes: """[ "level", "thread", "n" ]""",
-            extra: """, "schemaVersion": 4, "dataset": { "shape": "measurements", "mode": "snapshot", "fields": { "thread": "dimension", "n": "measure" } }"""), [zip]);
+            extra: """, "dataset": { "shape": "measurements", "fields": { "thread": "dimension", "n": "measure" } }"""), [zip]);
         listener.Stop();
 
         Assert.Equal(RunStatus.Succeeded, r.Status);
@@ -396,10 +420,8 @@ public sealed class SegmentTests : IDisposable
         {
             json = [.. bodies.Where(b => b.Length > 0 && b[0] == (byte)'{').Select(b => JsonNode.Parse(b)!.AsObject())];
         }
-        // The measures first, the commit last.
-        Assert.Equal("commit", (string?)json[^1]["outcome"]);
-        JsonObject[] rows = [.. json[..^1].SelectMany(b => b["rows"]!.AsArray().Select(x => x!.AsObject()))];
-        Assert.All(json[..^1], b => Assert.NotNull(b["request"]));
+        JsonObject[] rows = [.. json.SelectMany(b => b["rows"]!.AsArray().Select(x => x!.AsObject()))];
+        Assert.All(json, b => Assert.NotNull(b["request"]));
         // Every third line is an ERROR: n = 0, 3, … 297.
         JsonObject all = Assert.Single(rows, x => (string?)x["dimension"] == "" && (string?)x["measure"] == "n");
         Assert.Equal("2026-11-29", (string?)all["day"]);
@@ -409,39 +431,6 @@ public sealed class SegmentTests : IDisposable
         Assert.Equal(4, rows.Count(x => (string?)x["dimension"] == "thread" && (string?)x["measure"] == ""));
         Assert.Equal(100, rows.Where(x => (string?)x["dimension"] == "@source" && (string?)x["measure"] == "").Sum(x => (long)x["n"]!));
         Assert.Contains(r.Report!.Reporters, x => x.Name == "fbmcp-c measures" && x.RowsWritten == (ulong)rows.Length);
-    }
-
-    [Fact]
-    public void A_snapshot_run_that_reads_no_file_aborts()
-    {
-        using var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        int port = ((IPEndPoint)listener.LocalEndpoint).Port;
-        var bodies = new List<byte[]>();
-        Task server = Task.Run(() => Serve(listener, bodies));
-
-        string zip = _fx.Zip("none.zip", ("logs/a.txt", Fixture.LogLines(10), false));
-        RunResult r = _fx.Run(_fx.Workflow(
-            reporters: $$"""[ { "type": "http", "url": "http://127.0.0.1:{{port}}/ingest/rows" } ]""",
-            extra: """, "schemaVersion": 4, "dataset": { "mode": "snapshot" }"""), [zip]);
-        listener.Stop();
-
-        Assert.Empty(r.Files);
-        JsonObject end;
-        lock (bodies)
-        {
-            end = JsonNode.Parse(Assert.Single(bodies, b => b.Length > 0 && b[0] == (byte)'{'))!.AsObject();
-        }
-        Assert.Equal("abort", (string?)end["outcome"]);
-    }
-
-    [Fact]
-    public void The_snapshot_commit_goes_next_to_the_rows_reporter()
-    {
-        SegmentTarget t = SegmentRoute.Snapshot("""{"reporters":[{"type":"csv","path":"x.csv"},{"type":"http","url":"https://c.example/api/ingest/rows","auth":{"type":"bearer","token":"t1"}}]}""")!;
-        Assert.Equal("https://c.example/api/ingest/snapshots", t.Url.ToString());
-        Assert.Equal("t1", t.Token);
-        Assert.Null(SegmentRoute.Snapshot("""{"reporters":[{"type":"csv","path":"x.csv"}]}"""));
     }
 
     [Fact]
@@ -463,7 +452,7 @@ public sealed class SegmentTests : IDisposable
             Status = RunStatus.Failed,
             StartedAt = new DateTimeOffset(2026, 12, 1, 8, 0, 0, TimeSpan.FromHours(2)),
             FinishedAt = new DateTimeOffset(2026, 12, 1, 8, 0, 5, TimeSpan.FromHours(2)),
-            Error = "snapshot commit rejected (400)",
+            Error = "the source was not read",
             Stats = new RunStats { Files = 2, FilesFailed = 1, Records = 9, Bytes = 10, Rows = 7, Rejected = 1, DurationMs = 5000, RowsPerSec = 1.4 },
         };
         JsonObject b = JsonNode.Parse(RunReport.Body(run, result))!.AsObject();
@@ -473,7 +462,7 @@ public sealed class SegmentTests : IDisposable
         Assert.Equal("failed", (string?)b["status"]);
         Assert.Equal("2026-12-01T06:00:00.000Z", (string?)b["started_at"]);
         Assert.Equal("2026-12-01T06:00:05.000Z", (string?)b["finished_at"]);
-        Assert.Equal("snapshot commit rejected (400)", (string?)b["error"]);
+        Assert.Equal("the source was not read", (string?)b["error"]);
         Assert.Equal(1, (int)b["stats"]!["filesFailed"]!);
         Assert.Equal(7, (long)b["stats"]!["rows"]!);
         Assert.Equal(5000, (long)b["stats"]!["durationMs"]!);

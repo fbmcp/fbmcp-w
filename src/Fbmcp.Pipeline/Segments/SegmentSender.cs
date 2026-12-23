@@ -159,25 +159,8 @@ internal sealed class SegmentSender : IDisposable
 
     public void Cancel() => _cancel.Cancel();
 
-    /// <summary>One segment on the wire: metadata, then FC2\0 per-column sections or legacy single-frame columns.</summary>
-    private static byte[] Wire(EncodedSegment s)
-    {
-        if (s.Fc2 is { } fc2)
-        {
-            return WireFc2(s.Meta, fc2);
-        }
-        byte[] cols = s.Columns!;
-        int bound = Zstd.Bound(cols.Length);
-        byte[] buf = new byte[4 + s.Meta.Length + 8 + bound];
-        BinaryPrimitives.WriteUInt32LittleEndian(buf, (uint)s.Meta.Length);
-        s.Meta.CopyTo(buf.AsSpan(4));
-        int at = 4 + s.Meta.Length;
-        BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(at), (uint)cols.Length);
-        int n = Zstd.Compress(cols, buf.AsSpan(at + 8), level: 1);
-        BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(at + 4), (uint)n);
-        Array.Resize(ref buf, at + 8 + n);
-        return buf;
-    }
+    /// <summary>One segment on the wire: its metadata, then its FC2\0 per-column sections.</summary>
+    private static byte[] Wire(EncodedSegment s) => WireFc2(s.Meta, s.Fc2);
 
     private static byte[] WireFc2(byte[] meta, Fc2Columns f)
     {
@@ -189,7 +172,7 @@ internal sealed class SegmentSender : IDisposable
         header.Bytes("FC2\0"u8);
         header.Var((ulong)f.Rows);
         header.Var((ulong)f.Attrs.Length);
-        header.Byte(f.HasTime ? (byte)1 : (byte)0);
+        header.Byte((byte)((f.HasTime ? 1 : 0) | (f.DecimalComma ? 2 : 0)));
 
         var payload = new ByteWriter(Math.Max(256, totalRaw / 2));
 

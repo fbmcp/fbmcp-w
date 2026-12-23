@@ -1,18 +1,20 @@
 # The fbmcp system, seen from fbmcp-w
 
-fbmcp finds lines of interest in log files inside archives and shows them in a portal. fbmcp-w is the worker: it runs next to the archives, extracts and parses them, and reports the matches. The other parts of the system surround it.
+fbmcp finds lines of interest in log files inside archives, and records in APIs and databases, and shows them in a portal. fbmcp-w is the worker: it runs next to the archives, extracts and parses them, and reports the matches. The other parts of the system surround it.
 
 | Repository | Role |
 |---|---|
 | **fbme** | Extracts files from ZIP, CAB, ZIP-in-CAB and CAB-in-ZIP archives. It reports where a file's bytes lie, hands them over in pieces, or writes them to disk. |
-| **fbmp** | Parses log text into records (time, raw line, key/value attributes) and filters them. It reads files, archive byte ranges, deflate ranges or a stream. |
+| **fbmp** | Parses log text, CSV and XML exports (UTF-8, UTF-16 or a Windows or ISO code page) into records (time, raw line, key/value attributes) and filters them. It reads files, archive byte ranges, deflate ranges or a stream. |
+| **fbma** | Reads JSON from web APIs, page by page, into the same records as fbmp. |
+| **fbmq** | Reads PostgreSQL, MySQL, MariaDB, SQL Server, SQLite and DuckDB into the same records. |
 | **fbmdr** | Reports JSON or NDJSON records to CSV, JSON, XLSX, SQLite, DuckDB or any HTTP API. |
-| **fbmcp-w** | This repository. The worker: it runs the three libraries as one workflow. Plain files and Excel workbooks are read without fbme. |
+| **fbmcp-w** | This repository. The worker: it runs the libraries as one workflow. Plain files and Excel workbooks are read without fbme. |
 | **fbmcp-c** | The central server. It hands out work and configs, stores rows, summaries, run events and audit copies, and serves the portal. It also runs fbmcp-w as its workflow sandbox. |
 | **daph** | The portal: charts, rows, runs, dashboards and settings. |
 | **fbmcp-ai** | AI access, including a local MCP server that runs fbmcp-w's pipeline on local archives. |
 | **fbmcp-l** | License keys and issuing. |
-| **fbmcp-docker** | Builds fbmcp-w and the three libraries into an image. |
+| **fbmcp-docker** | Builds fbmcp-w and the libraries into an image. |
 
 ## How fbmcp-w connects
 
@@ -22,22 +24,29 @@ flowchart LR
     W["fbmcp-w"]
     E["libfbme"]
     P["libfbmp"]
+    A["libfbma"]
+    Q["libfbmq"]
     R["libfbmdr"]
     W --> E
     W --> P
+    W --> A
+    W --> Q
     W --> R
     lic[("licenses")] --> W
   end
-  W -- "agent API: config, work, leases,<br/>run events, audit" --> C["fbmcp-c"]
-  W -- "segments, measures, snapshots, run reports" --> C
+  A -- HTTPS --> api["Web APIs"]
+  Q -- SQL --> db[("Databases")]
+  W -- "agent API: config, work, leases,<br/>source cursors, run events, audit" --> C["fbmcp-c"]
+  W -- "segments, measures, run reports" --> C
   R -- "summaries, categories, rules<br/>(fbmdr http reporter)" --> C
   C --> PG[("PostgreSQL")]
   D["daph"] -- "operator API" --> C
 ```
 
-- **Libraries.** fbme, fbmp and fbmdr are shared libraries loaded into fbmcp-w's process. They never call each other: fbmcp-w passes fbme's output to fbmp, and fbmp's records to fbmdr or to its own segment encoder.
+- **Libraries.** fbme, fbmp, fbma, fbmq and fbmdr are shared libraries loaded into fbmcp-w's process. They never call each other: fbmcp-w passes fbme's output to fbmp, and the records of fbmp, fbma or fbmq to fbmdr or to its own segment encoder. fbma and fbmq are loaded when a workflow first needs them.
+- **Sources.** A workflow reads archives, an API or a database. The instance's allow-lists say which hosts a pulled workflow may reach. fbmcp-c keeps where each source was read up to, and lets one run read it at a time ([features/sources.md](features/sources.md)).
 - **Agent API.** fbmcp-w makes outbound HTTPS calls only; nothing connects in. The contract is [the agent API](api/openapi.yaml). An agent reads configs of the workflows it registered, and every pulled config passes its [workflow policy](features/workflow-policy.md) before it is written or run.
-- **Ingest API.** Rows for fbmcp-c go as compressed binary segments to `/ingest/segments`. Measures, snapshot outcomes and run reports go to their own endpoints. Summaries, categories, rules and, without segments, rows go through fbmdr's http reporter.
+- **Ingest API.** Rows for fbmcp-c go as compressed binary segments to `/ingest/segments`. Measures and run reports go to their own endpoints. For a `dedupe` workflow fbmcp-c stores each row once and computes the totals from the rows it keeps. Summaries, categories, rules and, without segments, rows go through fbmdr's http reporter.
 - **Downstream.** daph and fbmcp-ai see only what fbmcp-w sends through fbmcp-c. They never talk to an agent.
 
 ## An agent's life
@@ -60,6 +69,6 @@ sequenceDiagram
   end
 ```
 
-fbmcp-w is the only part that touches archives and log files. It also works without fbmcp-c: from the command line or on a timer, with fbmdr writing rows to local files or databases.
+fbmcp-w is the only part that touches archives, log files and the APIs and databases workflows read. It also works without fbmcp-c: from the command line or on a timer, with fbmdr writing rows to local files or databases.
 
 Related: [architecture.md](architecture.md), [data-flow.md](data-flow.md).

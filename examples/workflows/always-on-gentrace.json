@@ -18,7 +18,7 @@
 //   fbmcp run -w always-on-gentrace "${args[@]}"
 {
   "$schema": "../../docs/schema/workflow.schema.json",
-  "schemaVersion": 1,
+  "schemaVersion": 10,
   "id": "always-on-gentrace",
   "description": "Trace records from GenTrace.xml inside ALWAYS ON LOGS CABs",
 

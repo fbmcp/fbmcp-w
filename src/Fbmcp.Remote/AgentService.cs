@@ -86,6 +86,13 @@ public sealed record AgentContext
     public string? FbmpLicensePath { get; init; }
 
     public string? FbmdrLicensePath { get; init; }
+
+    public string? FbmaLicensePath { get; init; }
+
+    public string? FbmqLicensePath { get; init; }
+
+    /// <summary>Scheduled reads of workflow sources (docs/features/sources.md). Each takes a run slot.</summary>
+    public SourceScheduler? Sources { get; init; }
 }
 
 /// <summary>The worker license became invalid or expired while serving.</summary>
@@ -187,6 +194,7 @@ public sealed class AgentService : IDisposable
                 PeriodicAsync(ShipAuditAsync, _ctx.Options.AuditShipInterval, token),
                 PeriodicAsync(ReportStorageAsync, _ctx.Options.StorageReportInterval, token),
                 CyclesAsync(token),
+                SourcesAsync(token),
             ];
 
             TimeSpan errorDelay = _ctx.Options.ErrorDelay;
@@ -464,9 +472,22 @@ public sealed class AgentService : IDisposable
             FbmeLicensePath = _ctx.FbmeLicensePath,
             FbmpLicensePath = _ctx.FbmpLicensePath,
             FbmdrLicensePath = _ctx.FbmdrLicensePath,
+            FbmaLicensePath = _ctx.FbmaLicensePath,
+            FbmqLicensePath = _ctx.FbmqLicensePath,
+            Runtime = _instance.Runtime,
+            // In remote mode fbmcp-c keeps the cursor and the read lease (docs/features/sources.md).
+            Cursors = new RemoteCursorStore(_ctx.Api, _ctx.Log),
             Api = ApiCredential.From(_ctx.Instance),
         };
-        return await Task.Run(() => WorkflowRunner.Run(request, ct), CancellationToken.None).ConfigureAwait(false);
+        try
+        {
+            return await Task.Run(() => WorkflowRunner.Run(request, ct), CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (SourceBusyException ex)
+        {
+            // Another read holds the source: nothing was read; the work item ends with this error.
+            return Rejected(runId, AgentId, item.WorkflowId, workDir, started, ex.Message);
+        }
     }
 
     /// <summary>A failed result for work that did not get to run; also written as run.json.</summary>
@@ -575,6 +596,19 @@ public sealed class AgentService : IDisposable
             {
                 Log($"sync {id}: {ex.Message}");
             }
+        }
+    }
+
+    private async Task SourcesAsync(CancellationToken ct)
+    {
+        if (_ctx.Sources is null) return;
+        try
+        {
+            await _ctx.Sources.RunAsync(_slots, ct).ConfigureAwait(false);
+        }
+        catch (AuditException ex)
+        {
+            Fatal(ex);
         }
     }
 

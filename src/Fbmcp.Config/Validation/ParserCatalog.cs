@@ -30,6 +30,7 @@ public static class ParserCatalog
             ["logfmt"] = ["time_keys", .. TimeKeys],
             ["syslog"] = ["year"],
             ["csv"] = ["delimiter", "quote", "header", "quoted_newlines", "columns", "time_keys", .. TimeKeys],
+            ["xml"] = ["record_path", "inherit", "max_depth", "time_keys", .. TimeKeys],
         };
 
     /// <summary>Keys whose value fbmp reads as a boolean.</summary>

@@ -21,6 +21,9 @@ public enum RuleOutcome
 
     /// <summary>Step 1 came again with <c>onRestart: restart</c>.</summary>
     [JsonStringEnumMemberName("abandoned")] Abandoned,
+
+    /// <summary>Still waiting for its last step when the run ended, with <c>reportOpen</c>.</summary>
+    [JsonStringEnumMemberName("open")] Open,
 }
 
 /// <summary>One instance of a rule: the steps it saw and how it ended.</summary>
@@ -43,6 +46,9 @@ internal sealed class RuleInstance
     /// <summary>The last step's time, for completed and failed instances.</summary>
     public long? EndTs { get; set; }
 
+    /// <summary>For open instances: from the first step to the last time the run saw the terminal, in whole milliseconds.</summary>
+    public long? OpenMs { get; set; }
+
     /// <summary>From the first to the last step in whole milliseconds, for completed and failed instances.</summary>
     public long? DurationMs => EndTs is { } end ? (end - Start.Ts) / 1_000_000 : null;
 }
@@ -55,8 +61,8 @@ internal sealed class RuleInstance
 internal static class RuleEngine
 {
     /// <param name="lastTs">The latest time the run saw per terminal: an instance still open at the end times out when
-    /// its <c>within</c> ended before it, and is dropped otherwise.</param>
-    /// <param name="dropped">Instances still open at the end of the run that had not timed out.</param>
+    /// its <c>within</c> ended before it, and is reported open (<c>reportOpen</c>) or dropped otherwise.</param>
+    /// <param name="dropped">Instances still open at the end of the run that had not timed out and are not reported.</param>
     public static List<RuleInstance> Evaluate(
         RuleConfig rule, List<RuleHit> hits, IReadOnlyDictionary<string, long> lastTs, out long dropped)
     {
@@ -128,10 +134,16 @@ internal static class RuleEngine
 
             foreach (Open o in open)
             {
-                if (within is { } w && lastTs.TryGetValue(o.Instance.Start.Source.Terminal, out long last)
-                    && o.Instance.Start.Ts + w < last)
+                bool seen = lastTs.TryGetValue(o.Instance.Start.Source.Terminal, out long last);
+                if (within is { } w && seen && o.Instance.Start.Ts + w < last)
                 {
                     o.Instance.Outcome = RuleOutcome.Timeout;
+                    done.Add(o.Instance);
+                }
+                else if (rule.ReportOpen)
+                {
+                    o.Instance.Outcome = RuleOutcome.Open;
+                    o.Instance.OpenMs = seen ? Math.Max(0, last - o.Instance.Start.Ts) / 1_000_000 : 0;
                     done.Add(o.Instance);
                 }
                 else

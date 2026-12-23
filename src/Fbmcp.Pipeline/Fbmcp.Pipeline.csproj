@@ -5,6 +5,7 @@
   <PropertyGroup>
     <RootNamespace>Fbmcp.Pipeline</RootNamespace>
     <IsAotCompatible>true</IsAotCompatible>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <Description>fbmcp-w runs: extract with fbme, parse with fbmp, report with fbmdr.</Description>
   </PropertyGroup>
 

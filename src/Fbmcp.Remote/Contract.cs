@@ -62,6 +62,12 @@ public sealed record AgentLicensesDto
     public ModuleLicenseDto? Fbme { get; set; }
     public ModuleLicenseDto? Fbmp { get; set; }
     public ModuleLicenseDto? Fbmdr { get; set; }
+
+    /// <summary>Only for API sources. Null when the library is not on this machine.</summary>
+    public ModuleLicenseDto? Fbma { get; set; }
+
+    /// <summary>Only for database sources. Null when the library is not on this machine.</summary>
+    public ModuleLicenseDto? Fbmq { get; set; }
 }
 
 public sealed record AgentRegistration
@@ -110,6 +116,38 @@ public sealed record Lease
     public bool CancelRequested { get; set; }
 }
 
+/// <summary>The run that is about to read a workflow's source (docs/features/sources.md).</summary>
+public sealed record SourceLeaseRequest
+{
+    public string RunId { get; set; } = "";
+}
+
+/// <summary>The read lease of a source, and the cursor the read starts after.</summary>
+public sealed record SourceLease
+{
+    public string RunId { get; set; } = "";
+    public int LeaseSeconds { get; set; }
+    public DateTimeOffset ExpiresAt { get; set; }
+    public SourceCursorDocument? Cursor { get; set; }
+}
+
+public sealed record SourceCursorDocument
+{
+    public string Fingerprint { get; set; } = "";
+    public string Cursor { get; set; } = "";
+    public string? RunId { get; set; }
+    public DateTimeOffset? SavedAt { get; set; }
+}
+
+/// <summary>Where a run that read the whole source ended; stored once fbmcp-c holds <see cref="Rows"/> rows of it.</summary>
+public sealed record SourceCursorSave
+{
+    public string RunId { get; set; } = "";
+    public string Fingerprint { get; set; } = "";
+    public string Cursor { get; set; } = "";
+    public long? Rows { get; set; }
+}
+
 public sealed record RemoteRunEvent
 {
     public long Seq { get; set; }
@@ -151,4 +189,7 @@ public sealed record AuditBatchResult
 [JsonSerializable(typeof(RunEventBatch))]
 [JsonSerializable(typeof(AuditBatch))]
 [JsonSerializable(typeof(AuditBatchResult))]
+[JsonSerializable(typeof(SourceLeaseRequest))]
+[JsonSerializable(typeof(SourceLease))]
+[JsonSerializable(typeof(SourceCursorSave))]
 public sealed partial class RemoteJsonContext : JsonSerializerContext;

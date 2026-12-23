@@ -62,7 +62,7 @@ internal static class RuleReport
 
     /// <summary>
     /// A rule row: the first step's line as a detail row (docs/features/bridge.md), plus
-    /// <c>rule</c>, <c>outcome</c>, <c>failed_step</c>, <c>end_ts</c>, <c>duration_ms</c>, and in <c>attrs</c> each
+    /// <c>rule</c>, <c>outcome</c>, <c>failed_step</c>, <c>end_ts</c>, <c>duration_ms</c>, <c>open_ms</c>, and in <c>attrs</c> each
     /// seen step's time from the start, file, line and text, and the captures.
     /// </summary>
     public static void WriteRow(Utf8JsonWriter w, RuleInstance inst, byte[] run)
@@ -86,6 +86,7 @@ internal static class RuleReport
         if (inst.FailedStep is { } f) w.WriteString("failed_step"u8, f);
         if (inst.EndTs is { } end) w.WriteNumber("end_ts"u8, end);
         if (inst.DurationMs is { } d) w.WriteNumber("duration_ms"u8, d);
+        if (inst.OpenMs is { } so) w.WriteNumber("open_ms"u8, so);
 
         w.WriteStartObject("attrs"u8);
         RuleConfig rule = inst.Rule;

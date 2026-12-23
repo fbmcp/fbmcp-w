@@ -3,8 +3,11 @@
 
 using System.Collections.Concurrent;
 using System.Globalization;
+using Fbma;
 using Fbme;
 using Fbmp;
+using Fbmq;
+using Fbmcp.Native;
 
 namespace Fbmcp.Pipeline;
 
@@ -59,5 +62,22 @@ internal static class SharedContexts
             MaxCpuPercent = o.MaxCpuPercent is > 0 and < 100 ? Math.Min(o.MaxCpuPercent, BudgetPercent) : BudgetPercent,
         };
         return Fbmp.GetOrAdd((sized, licensePath), k => new Lazy<FbmpContext>(() => new FbmpContext(k.Options, k.LicensePath))).Value;
+    }
+
+    private static readonly ConcurrentDictionary<string, Lazy<FbmaContext>> Fbma = new(StringComparer.Ordinal);
+    private static readonly ConcurrentDictionary<string, Lazy<FbmqContext>> Fbmq = new(StringComparer.Ordinal);
+
+    /// <summary>The shared fbma context of a license file (null: fbma's own search). fbma contexts hold only the license.</summary>
+    public static FbmaContext ForFbma(string? licensePath)
+    {
+        NativeLibraries.LoadSource(NativeLibraries.FbmaName);
+        return Fbma.GetOrAdd(licensePath ?? "", k => new Lazy<FbmaContext>(() => new FbmaContext(k.Length == 0 ? null : k))).Value;
+    }
+
+    /// <summary>The shared fbmq context of a license file (null: fbmq's own search). fbmq contexts hold only the license.</summary>
+    public static FbmqContext ForFbmq(string? licensePath)
+    {
+        NativeLibraries.LoadSource(NativeLibraries.FbmqName);
+        return Fbmq.GetOrAdd(licensePath ?? "", k => new Lazy<FbmqContext>(() => new FbmqContext(k.Length == 0 ? null : k))).Value;
     }
 }

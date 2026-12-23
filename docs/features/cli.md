@@ -6,8 +6,8 @@ Every feature is reached through one program, `fbmcp`. The instance config is `-
 
 | Command | What it does |
 |---|---|
-| `fbmcp version` | Prints the versions of fbmcp-w, fbme, fbmp and fbmdr. |
-| `fbmcp run -w <id> -a <archive>… [--set k=v] [--json]` | Runs one workflow on the archives. `--json` prints the full result. |
+| `fbmcp version` | Prints the versions of fbmcp-w, fbme, fbmp, fbmdr, fbma and fbmq. For fbma and fbmq it says why when the library cannot load. |
+| `fbmcp run -w <id> [-a <archive>…] [--set k=v] [--json]` | Runs one workflow on the archives, or reads its source once ([sources.md](sources.md)); a source workflow takes no `-a`. `--json` prints the full result. |
 | `fbmcp cycle [-a <archive>…] [--json]` | Runs every workflow on the archives or on `cycle.inputDir`, then backs the archives up. |
 | `fbmcp validate [-w <id>] [--set k=v] [--no-native]` | Checks the instance config and the workflows. `--no-native` skips the checks that load the libraries. |
 | `fbmcp config show [-w <id>] [--set k=v] [--sources]` | Prints the effective config with defaults filled in. `--sources` shows which layer set each value. |
@@ -22,8 +22,8 @@ Every feature is reached through one program, `fbmcp`. The instance config is `-
 | `fbmcp audit ship` | Sends the audit entries fbmcp-c does not have yet. |
 | `fbmcp sandbox --dir <dir> --input <name> [--max-detail N]` | Runs a workflow from stdin on one input and prints what it found as JSON. Used by fbmcp-c's sandbox. |
 | `fbmcp serve` | Runs as a service: remote work, config sync and scheduled cycles. |
-| `fbmcp license status [--json]` | Shows the license state of fbmcp-w, fbme, fbmp and fbmdr. |
-| `fbmcp license verify <file> [-p fbmcp-w\|fbme\|fbmp\|fbmdr]` | Verifies one license file offline. |
+| `fbmcp license status [--json]` | Shows the license state of fbmcp-w, fbme, fbmp, fbmdr, fbma and fbmq. |
+| `fbmcp license verify <file> [-p fbmcp-w\|fbme\|fbmp\|fbmdr\|fbma\|fbmq]` | Verifies one license file offline. |
 
 Commands that change state write `command.started` and `command.finished` and refuse to start when the audit trail cannot be written.
 

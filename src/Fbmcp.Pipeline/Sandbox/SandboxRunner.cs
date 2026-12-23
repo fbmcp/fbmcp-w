@@ -116,8 +116,8 @@ public static partial class SandboxRunner
         Fbmcp.Audit.PrivateDirectory.Create(configDir);
 
         List<ConfigIssue> refused = Refuse(request.Workflow);
-        string? archive = PrepareInput(request.Workflow, inputDir, request.InputName, refused);
-        if (refused.Count > 0 || archive is null)
+        PreparedInput? prepared = PrepareInput(request.Workflow, inputDir, request.InputName, refused);
+        if (refused.Count > 0 || prepared is null)
         {
             return new SandboxResult { Status = "invalid", Issues = refused };
         }
@@ -133,7 +133,13 @@ public static partial class SandboxRunner
         AddIssues(issues, original.Issues, configFile);
         AddIssues(issues, ConfigValidator.ValidateWorkflow(original), configFile);
 
-        JsonObject rewritten = Rewrite(request.Workflow, outDir);
+        JsonObject rewritten = Rewrite(request.Workflow, outDir, prepared.Kind);
+        string configuredKind = request.Workflow["extract"]?["kind"] is JsonValue kv && kv.TryGetValue(out string? kvs) ? kvs : "zip";
+        if (prepared.Kind != configuredKind)
+        {
+            issues.Add(ConfigIssue.Warning("workflow", "extract.kind",
+                $"this workflow reads '{configuredKind}'; the upload is '{prepared.Kind}', so the sandbox ran it as that. Everything after extraction is the workflow's own."));
+        }
         if (WritesToDisk(request.Workflow))
         {
             issues.Add(ConfigIssue.Warning("workflow", "extract.strategy",
@@ -152,7 +158,7 @@ public static partial class SandboxRunner
         RunResult result = WorkflowRunner.Run(new RunRequest
         {
             Workflow = run,
-            Archives = [archive],
+            Archives = [prepared.Path],
             WorkDir = Path.Combine(dir, "work"),
             AllowedInputRoots = [inputDir],
             Observer = observer,
@@ -249,13 +255,26 @@ public static partial class SandboxRunner
     /// The folder strategy becomes auto: it would write every extracted byte to disk, and fbme's output limits
     /// cannot be set from here, so a small zip bomb could fill the server's disk before the run's time limit.
     /// Auto reads the same files, in memory, under the sandbox's memory cap.
+    /// <paramref name="kind"/> is the <c>extract.kind</c> the upload itself needs (see <see cref="PrepareInput"/>).
     /// </summary>
-    internal static JsonObject Rewrite(JsonObject workflow, string outDir)
+    internal static JsonObject Rewrite(JsonObject workflow, string outDir, string kind)
     {
         var copy = (JsonObject)workflow.DeepClone();
-        if (WritesToDisk(copy) && copy["extract"] is JsonObject extract)
+        var extract = copy["extract"] as JsonObject;
+        if (extract is not null)
         {
-            extract["strategy"] = "auto";
+            if (WritesToDisk(copy))
+            {
+                extract["strategy"] = "auto";
+            }
+            // The upload decides how it is read, not the config: format and innerFormat would override the kind.
+            extract["kind"] = kind;
+            extract.Remove("format");
+            extract.Remove("innerFormat");
+        }
+        else
+        {
+            copy["extract"] = new JsonObject { ["kind"] = kind };
         }
         var report = copy["report"] as JsonObject ?? [];
         report.Remove("runtime");
@@ -280,39 +299,146 @@ public static partial class SandboxRunner
         return copy;
     }
 
+    /// <summary>What the sandbox runs: the file to hand fbme, and the <c>extract.kind</c> it must be read with.</summary>
+    internal sealed record PreparedInput(string Path, string Kind);
+
     /// <summary>
-    /// The archive to run. Workflows read zip and cab archives only (<c>extract.kind</c>), so a paste or a plain
-    /// log file is put into a zip of its own, named after it (<c>app.log</c> → <c>app.log.zip</c>), in the folder
-    /// the workflow looks in (<c>extract.folder</c>), for a workflow of kind zip. Null, with an issue, when the
-    /// input cannot be run.
+    /// The input to run, whatever was uploaded or pasted. The sandbox reads the file itself instead of trusting the
+    /// workflow's <c>extract.kind</c>: a zip, a cab, a nested archive, an Excel workbook, a gzip of any of these, a
+    /// plain file or pasted text all run against any workflow, and the kind the run needs comes back with the path.
+    /// A plain file or a paste is put into a zip of its own, named after it (<c>app.log</c> → <c>app.log.zip</c>) in
+    /// the folder the workflow looks in (<c>extract.folder</c>), so a workflow that reads archives sees its own
+    /// folder and name patterns. Null, with an issue, when the input cannot be read at all.
     /// </summary>
-    internal static string? PrepareInput(JsonObject workflow, string inputDir, string name, List<ConfigIssue> issues)
+    internal static PreparedInput? PrepareInput(JsonObject workflow, string inputDir, string name, List<ConfigIssue> issues)
     {
         string input = Path.Combine(inputDir, name);
+        if (Gunzip(ref input, ref name, inputDir, issues) is false)
+        {
+            return null;
+        }
+        string configured = workflow["extract"]?["kind"] is JsonValue k && k.TryGetValue(out string? ks) ? ks : "zip";
+        return Sniff(input) switch
+        {
+            InputFormat.Zip => new PreparedInput(input, ZipKind(input, configured)),
+            InputFormat.Xlsx => new PreparedInput(input, "xlsx"),
+            InputFormat.Cab => new PreparedInput(input, configured is "cab" or "cabWithZip" or "cabWithCab" ? configured : "cab"),
+            _ => Plain(workflow, inputDir, name, input, configured),
+        };
+    }
+
+    private enum InputFormat
+    {
+        Plain,
+        Zip,
+        Xlsx,
+        Cab,
+    }
+
+    /// <summary>What the first bytes of the input say it is.</summary>
+    private static InputFormat Sniff(string input)
+    {
         Span<byte> head = stackalloc byte[4];
         int n;
         using (FileStream f = File.OpenRead(input))
         {
             n = f.ReadAtLeast(head, 4, throwOnEndOfStream: false);
         }
-        bool zip = n == 4 && head[0] == (byte)'P' && head[1] == (byte)'K' && head[2] is 3 or 5;
-        bool cab = n == 4 && head.SequenceEqual("MSCF"u8);
-        bool gzip = n >= 2 && head[0] == 0x1F && head[1] == 0x8B;
-        if (zip || cab)
+        if (n == 4 && head.SequenceEqual("MSCF"u8)) return InputFormat.Cab;
+        if (n == 4 && head[0] == (byte)'P' && head[1] == (byte)'K' && head[2] is 3 or 5 or 7)
         {
-            return input;
+            return IsWorkbook(input) ? InputFormat.Xlsx : InputFormat.Zip;
         }
-        if (gzip)
+        return InputFormat.Plain;
+    }
+
+    /// <summary>A zip is an Excel workbook when it holds the workbook part.</summary>
+    private static bool IsWorkbook(string input)
+    {
+        try
         {
-            issues.Add(ConfigIssue.Error("input", "", "gzip files are not supported: upload a .zip or .cab archive, or the text itself"));
+            using ZipArchive z = ZipFile.OpenRead(input);
+            return z.Entries.Any(e => e.FullName.Equals("xl/workbook.xml", StringComparison.OrdinalIgnoreCase));
+        }
+        catch (Exception ex) when (ex is InvalidDataException or IOException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>A zip of cab files is read as a nested archive, whatever the workflow's own kind is.</summary>
+    private static string ZipKind(string input, string configured)
+    {
+        if (configured is "zipWithCab" or "zip")
+        {
+            try
+            {
+                using ZipArchive z = ZipFile.OpenRead(input);
+                bool cabs = z.Entries.Any(e => e.FullName.EndsWith(".cab", StringComparison.OrdinalIgnoreCase));
+                return cabs ? "zipWithCab" : configured;
+            }
+            catch (Exception ex) when (ex is InvalidDataException or IOException)
+            {
+                return configured;
+            }
+        }
+        return "zip";
+    }
+
+    /// <summary>
+    /// A gzip is unpacked first, so a <c>.log.gz</c> or a <c>.zip.gz</c> runs as the file inside it. False when it
+    /// cannot be unpacked.
+    /// </summary>
+    private static bool? Gunzip(ref string input, ref string name, string inputDir, List<ConfigIssue> issues)
+    {
+        Span<byte> head = stackalloc byte[2];
+        using (FileStream f = File.OpenRead(input))
+        {
+            if (f.ReadAtLeast(head, 2, throwOnEndOfStream: false) < 2 || head[0] != 0x1F || head[1] != 0x8B)
+            {
+                return null;
+            }
+        }
+        string stem = name.EndsWith(".gz", StringComparison.OrdinalIgnoreCase) ? name[..^3]
+            : name.EndsWith(".tgz", StringComparison.OrdinalIgnoreCase) ? name[..^4] + ".tar"
+            : name + ".out";
+        string dir = Path.Combine(inputDir, "unpacked");
+        Directory.CreateDirectory(dir);
+        string unpacked = Path.Combine(dir, stem);
+        try
+        {
+            using (FileStream src = File.OpenRead(input))
+            using (var gz = new GZipStream(src, CompressionMode.Decompress))
+            using (FileStream dst = File.Create(unpacked))
+            {
+                gz.CopyTo(dst);
+            }
+        }
+        catch (Exception ex) when (ex is InvalidDataException or IOException)
+        {
+            issues.Add(ConfigIssue.Error("input", "", "the gzip file could not be unpacked: upload the file itself"));
+            return false;
+        }
+        if (new FileInfo(unpacked).Length == 0)
+        {
+            // A truncated member can unpack to nothing: read the upload as it is instead of an empty file.
+            issues.Add(ConfigIssue.Warning("input", "", "the gzip file held nothing readable; it was read as it is"));
             return null;
         }
-        string kind = workflow["extract"]?["kind"] is JsonValue k && k.TryGetValue(out string? ks) ? ks : "zip";
-        if (kind != "zip")
+        input = unpacked;
+        name = stem;
+        return true;
+    }
+
+    /// <summary>
+    /// A plain file or a paste: read as it is for a workflow that reads files or workbooks, else put into a zip of
+    /// its own so the workflow's folder and name patterns still apply.
+    /// </summary>
+    private static PreparedInput Plain(JsonObject workflow, string inputDir, string name, string input, string configured)
+    {
+        if (configured is "file" or "xlsx")
         {
-            issues.Add(ConfigIssue.Error("input", "extract.kind",
-                $"this workflow reads '{kind}' archives: upload one; pasted text and plain files work with kind 'zip' only"));
-            return null;
+            return new PreparedInput(input, "file");
         }
         string folder = workflow["extract"]?["folder"] is JsonValue fv && fv.TryGetValue(out string? fs) ? fs.Trim('/', '\\') : "";
         if (folder.Split('/', '\\').Any(p => p is ".." or ".") || Path.IsPathRooted(folder))
@@ -330,7 +456,7 @@ public static partial class SandboxRunner
         {
             z.CreateEntryFromFile(input, folder.Length > 0 ? folder.Replace('\\', '/') + "/" + entry : entry, CompressionLevel.Optimal);
         }
-        return wrapped;
+        return new PreparedInput(wrapped, "zip");
     }
 
     /// <summary>The log's name inside a wrapped archive: the stem, with the first extension extract.match wants.</summary>

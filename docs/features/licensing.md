@@ -1,6 +1,6 @@
 # Licensing
 
-fbmcp-w, fbme, fbmp and fbmdr each need an offline license file. fbmcp-w checks its own license and hands the fbme, fbmp and fbmdr license paths to the native libraries, which check theirs.
+fbmcp-w, fbme, fbmp and fbmdr each need an offline license file. fbmcp-w checks its own license and hands the fbme, fbmp and fbmdr license paths to the native libraries, which check theirs. A workflow that reads an API also needs a license for fbma, and one that reads a database for fbmq.
 
 ## The token
 
@@ -31,7 +31,7 @@ fbmcp-w's own license, first found wins:
 4. `<license.dir>/fbmcp-w.lic` (default `./licenses`);
 5. `./fbmcp-w.lic`, then the file next to the program, then `/etc/fbm/fbmcp-w.lic` (Windows: `%ProgramData%\fbm\fbmcp-w.lic`).
 
-fbme, fbmp and fbmdr: `license.fbmePath` / `license.fbmpPath` / `license.fbmdrPath`, else `<license.dir>/fbme.lic` / `fbmp.lic` / `fbmdr.lic` if it exists. Otherwise the libraries look on their own.
+fbme, fbmp and fbmdr: `license.fbmePath` / `license.fbmpPath` / `license.fbmdrPath`, else `<license.dir>/fbme.lic` / `fbmp.lic` / `fbmdr.lic` if it exists. Otherwise the libraries look on their own. fbma and fbmq work the same way (`license.fbmaPath`, `license.fbmqPath`, `fbma.lic`, `fbmq.lic`).
 
 ```jsonc
 "license": { "dir": "./licenses", "path": null, "fbmePath": null, "fbmpPath": null, "fbmdrPath": null }
@@ -43,12 +43,13 @@ fbme, fbmp and fbmdr: `license.fbmePath` / `license.fbmpPath` / `license.fbmdrPa
 - `serve` checks again before it polls for each work item and stops when the license is no longer usable.
 - The fbme and fbmp license paths go into the shared native contexts and into the native validation of workflows.
 - Every fbmdr context of a run gets the fbmdr license path. An unusable fbmdr license fails the run before it reads any input.
-- On register, the agent sends the state of all four licenses to fbmcp-c.
+- On register, the agent sends the state of the four licenses to fbmcp-c, and of fbma's and fbmq's.
+- A missing fbma or fbmq license stops only the workflows that need it.
 
 ## Commands
 
 ```sh
-fbmcp license status [--json]                   # all four; exit 4 if one is not usable
+fbmcp license status [--json]                   # all six; exit 4 if fbmcp-w's, fbme's, fbmp's or fbmdr's is not usable
 fbmcp license verify my.lic --product fbme      # one file, offline
 ```
 

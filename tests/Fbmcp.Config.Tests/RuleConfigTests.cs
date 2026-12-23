@@ -15,8 +15,8 @@ public sealed class RuleConfigTests : IDisposable
 
     public void Dispose() => _files.Dispose();
 
-    private static string WithRules(string rules, int schemaVersion = 3, string parse = """{ "parser": "lines" }""") =>
-        TestFiles.MinimalWorkflow(parse: parse, extra: $$""", "schemaVersion": {{schemaVersion}}, "rules": {{rules}}""");
+    private static string WithRules(string rules, string parse = """{ "parser": "lines" }""") =>
+        TestFiles.MinimalWorkflow(parse: parse, extra: $$""", "rules": {{rules}}""");
 
     private List<ConfigIssue> Validate(string json)
     {
@@ -91,9 +91,59 @@ public sealed class RuleConfigTests : IDisposable
         Assert.Contains(count.Issues, i => i.Severity == IssueSeverity.Error);
     }
 
+    private static string WithConditions(string conditions) => TestFiles.MinimalWorkflow(
+        parse: """{ "parser": "lines" }""",
+        extra: $$""", "rules": { "conditions": {{conditions}} }, "categories": { "entries": [ { "name": "occupancy", "attr": "occupancy" }, { "name": "property", "attr": "property" } ] }""");
+
     [Fact]
-    public void Rules_need_schema_version_3() =>
-        HasError(Validate(WithRules(Payment, schemaVersion: 2)), "rules", "schemaVersion 3");
+    public void A_condition_rule_and_its_display_are_valid_without_event_rules()
+    {
+        Assert.DoesNotContain(Validate(WithConditions("""
+            [ { "name": "quiet", "field": "occupancy", "by": "property", "weekdays": [ "sat", "sun" ],
+                "start": { "op": "below", "value": 0.4 }, "end": { "op": "above", "value": 0.7 }, "minBuckets": 2,
+                "display": { "question": "When were we quiet?", "caseOne": "quiet period", "layout": "periods",
+                             "outcomes": { "completed": { "label": "Quiet", "tone": "bad" } },
+                             "impact": { "label": "Occupancy", "field": "occupancy", "lastYear": true } } } ]
+            """)), i => i.Severity == IssueSeverity.Error);
+    }
+
+    [Fact]
+    public void Condition_rules_refuse_unknown_fields_and_limits_that_never_hold()
+    {
+        List<ConfigIssue> issues = Validate(WithConditions("""
+            [ { "name": "a", "field": "missing", "start": { "op": "below", "value": 1 } },
+              { "name": "a", "field": "occupancy", "start": { "op": "below", "value": 0.4 }, "end": { "op": "above", "value": 0.2 } },
+              { "name": "b", "field": "occupancy", "start": { "op": "above", "value": 0, "compareTo": "usual" }, "end": { "op": "above", "value": 1 } },
+              { "name": "c", "field": "occupancy", "bucket": "month", "weekdays": [ "sat" ], "start": { "op": "above", "value": 2, "compareTo": "usual" },
+                "display": { "splitBy": "property", "layout": "change" } } ]
+            """));
+        HasError(issues, "rules.conditions[0].field", "is not stored");
+        HasError(issues, "rules.conditions[1].name", "appears twice");
+        HasError(issues, "rules.conditions[1].end.value", "wrong side");
+        HasError(issues, "rules.conditions[2].start.value", "above 0");
+        HasError(issues, "rules.conditions[2].end.op", "other side");
+        HasError(issues, "rules.conditions[3].weekdays");
+        HasError(issues, "rules.conditions[3].start.compareTo");
+        HasError(issues, "rules.conditions[3].display.splitBy");
+        HasError(issues, "rules.conditions[3].display.layout");
+    }
+
+    [Fact]
+    public void A_display_names_captured_columns_and_real_outcomes()
+    {
+        List<ConfigIssue> issues = Validate(WithRules("""
+            { "entries": [ { "name": "r", "steps": [ { "name": "a", "filter": { "contains": "a" } }, { "name": "b", "filter": { "contains": "b" } } ],
+                "capture": [ { "step": "a", "attr": "price" } ],
+                "display": { "splitBy": "district", "layout": "change", "minLength": "2 days",
+                             "outcomes": { "done": { "label": "Done" } },
+                             "impact": { "label": "Price", "kind": "change", "field": "b_price", "from": "a_price" } } } ] }
+            """));
+        HasError(issues, "rules.entries[0].display.splitBy", "add it to capture");
+        HasError(issues, "rules.entries[0].display.minLength");
+        HasError(issues, "rules.entries[0].display.outcomes.done");
+        HasError(issues, "rules.entries[0].display.impact.field", "b_price");
+        Assert.DoesNotContain(issues, i => i.Path == "rules.entries[0].display.impact.from");
+    }
 
     [Theory]
     [InlineData("500ms", 500_000_000L)]

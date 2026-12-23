@@ -1,13 +1,13 @@
 # Copyright (c) 2026 Ioannis Brant-Ioannidis
 # SPDX-License-Identifier: MIT
 
-# Builds the native libraries from fbme, fbmp and fbmdr, then builds, tests and packages
-# fbmcp-w against them (uploaded as dist-<platform> artifacts). The four repos are checked
+# Builds the native libraries from fbme, fbmp, fbma, fbmq and fbmdr, then builds, tests and packages
+# fbmcp-w against them (uploaded as dist-<platform> artifacts). The repos are checked
 # out side by side, the same layout as on a developer machine. The library tags are pinned
 # in .github/dependencies.env.
 #
 # Every build trusts only fbmcp-l's real license keys. The tests use real licenses from the
-# FBME_LICENSE, FBMP_LICENSE and FBMCP_W_LICENSE secrets (docs/features/licensing.md).
+# FBME_LICENSE, FBMP_LICENSE, FBMA_LICENSE, FBMQ_LICENSE, FBMDR_LICENSE and FBMCP_W_LICENSE secrets (docs/features/licensing.md).
 #
 # Every job must pass, Windows included: fbmcp-c's CI and packages download the windows-x64 package.
 #
@@ -30,6 +30,8 @@ env:
   FBMP_LICENSE: ${{ secrets.FBMP_LICENSE }}
   FBMCP_W_LICENSE: ${{ secrets.FBMCP_W_LICENSE }}
   FBMDR_LICENSE: ${{ secrets.FBMDR_LICENSE }}
+  FBMA_LICENSE: ${{ secrets.FBMA_LICENSE }}
+  FBMQ_LICENSE: ${{ secrets.FBMQ_LICENSE }}
 
 jobs:
   unix:
@@ -65,6 +67,18 @@ jobs:
           token: ${{ secrets.FBMCP_REPOS_TOKEN || github.token }}
       - uses: actions/checkout@v5
         with:
+          repository: fbmcp/fbma
+          ref: ${{ env.FBMA_REF }}
+          path: fbma
+          token: ${{ secrets.FBMCP_REPOS_TOKEN || github.token }}
+      - uses: actions/checkout@v5
+        with:
+          repository: fbmcp/fbmq
+          ref: ${{ env.FBMQ_REF }}
+          path: fbmq
+          token: ${{ secrets.FBMCP_REPOS_TOKEN || github.token }}
+      - uses: actions/checkout@v5
+        with:
           repository: fbmcp/fbmdr
           ref: ${{ env.FBMDR_REF }}
           path: fbmdr
@@ -72,12 +86,13 @@ jobs:
 
       - name: Install native build dependencies (macOS)
         if: runner.os == 'macOS'
-        run: brew install pcre2
+        run: brew install pcre2 libpq sqlite duckdb mariadb-connector-c unixodbc freetds
       - name: Install native build dependencies (Linux)
         if: runner.os == 'Linux'
         run: >-
           sudo apt-get update &&
           sudo apt-get install -y cmake ninja-build clang patchelf zlib1g-dev libpcre2-dev libcurl4-openssl-dev
+          && sudo bash fbmcp-w/scripts/install-source-deps.sh
 
       - uses: actions/setup-dotnet@v4
         with:

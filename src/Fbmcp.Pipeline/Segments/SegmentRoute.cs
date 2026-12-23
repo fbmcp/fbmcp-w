@@ -46,11 +46,11 @@ internal static partial class SegmentRoute
     }
 
     /// <summary>
-    /// Where a snapshot run's commit goes: /ingest/snapshots next to the last report reporter to fbmcp-c's /ingest/rows,
-    /// with its bearer token (docs/features/datasets.md). Null when no reporter goes to fbmcp-c. FBMCP_SEGMENTS does not
-    /// matter: the rows may travel as JSON, the commit is the same.
+    /// Where a finished run is reported: /ingest/runs next to the last reporter to fbmcp-c's /ingest/rows, with its bearer
+    /// token. Null without such a reporter or without a token, so an agent that is not remote-enabled reports nothing
+    /// (docs/features/run-report.md). FBMCP_SEGMENTS does not matter: the rows may travel as JSON, the report is the same.
     /// </summary>
-    public static SegmentTarget? Snapshot(string fbmdrConfig)
+    public static SegmentTarget? Runs(string fbmdrConfig)
     {
         if (JsonNode.Parse(fbmdrConfig) is not JsonObject config || config["reporters"] is not JsonArray reporters) return null;
         for (int i = reporters.Count - 1; i >= 0; i--)
@@ -63,20 +63,12 @@ internal static partial class SegmentRoute
             }
             string path = uri.AbsolutePath.TrimEnd('/');
             string? token = r["auth"] is JsonObject auth && (string?)auth["type"] == "bearer" ? Expand((string?)auth["token"]) : null;
-            return new SegmentTarget(new UriBuilder(uri) { Path = path[..^"/rows".Length] + "/snapshots" }.Uri, token);
+            return token is { Length: > 0 }
+                ? new SegmentTarget(new UriBuilder(uri) { Path = path[..^"/rows".Length] + "/runs" }.Uri, token)
+                : null;
         }
         return null;
     }
-
-    /// <summary>
-    /// Where a finished run is reported: /ingest/runs next to the last reporter to fbmcp-c's /ingest/rows, with its bearer
-    /// token. Null without such a reporter or without a token, so an agent that is not remote-enabled reports nothing
-    /// (docs/features/run-report.md).
-    /// </summary>
-    public static SegmentTarget? Runs(string fbmdrConfig) =>
-        Snapshot(fbmdrConfig) is { Token.Length: > 0 } t
-            ? t with { Url = new UriBuilder(t.Url) { Path = t.Url.AbsolutePath.TrimEnd('/')[..^"/snapshots".Length] + "/runs" }.Uri }
-            : null;
 
     /// <summary>fbmcp-c's /ingest/measures next to its /ingest/segments, with the same token (docs/features/measures.md).</summary>
     public static SegmentTarget Measures(SegmentTarget segments)

@@ -22,9 +22,11 @@ internal static class TestLicenseBootstrap
         SetIfUnset("FBMP_LICENSE", "fbmp");
         SetIfUnset("FBMCP_W_LICENSE", "fbmcp-w");
         SetIfUnset("FBMDR_LICENSE", "fbmdr");
+        SetIfUnset("FBMA_LICENSE", "fbma");
+        SetIfUnset("FBMQ_LICENSE", "fbmq");
     }
 
-    /// <summary>A real, usable license for <paramref name="product"/> (fbme, fbmp, fbmdr or fbmcp-w).</summary>
+    /// <summary>A real, usable license for <paramref name="product"/> (fbme, fbmp, fbma, fbmq, fbmdr or fbmcp-w).</summary>
     internal static string RealLicense(string product) =>
         Environment.GetEnvironmentVariable(EnvVar(product)) is { Length: > 0 } token
             ? token.Trim()
@@ -44,6 +46,8 @@ internal static class TestLicenseBootstrap
         "fbmp" => "FBMP_LICENSE",
         "fbmcp-w" => "FBMCP_W_LICENSE",
         "fbmdr" => "FBMDR_LICENSE",
+        "fbma" => "FBMA_LICENSE",
+        "fbmq" => "FBMQ_LICENSE",
         _ => throw new ArgumentOutOfRangeException(nameof(product), product, "Unknown product."),
     };
 

@@ -14,7 +14,7 @@ namespace Fbmcp.Config.Native;
 /// config keys meet native fields; the parity tests check that every native field is reached.
 /// Pass resolved configs (with <c>${env:}</c> replaced).
 /// </summary>
-public static class NativeMapping
+public static partial class NativeMapping
 {
     private const ulong Mb = 1024 * 1024;
 
@@ -26,7 +26,9 @@ public static class NativeMapping
             native.Fbme is null ? null : resolvePath(native.Fbme),
             native.Fbmp is null ? null : resolvePath(native.Fbmp),
             native.Fbmdr is null ? null : resolvePath(native.Fbmdr),
-            native.CheckVersions);
+            native.CheckVersions,
+            native.Fbma is null ? null : resolvePath(native.Fbma),
+            native.Fbmq is null ? null : resolvePath(native.Fbmq));
     }
 
     public static FbmeContextOptions ToFbmeContextOptions(ExtractContextConfig c)
@@ -178,6 +180,19 @@ public static class NativeMapping
                 TextEncoding.Utf8 => FbmpEncoding.Utf8,
                 TextEncoding.Utf16Le => FbmpEncoding.Utf16Le,
                 TextEncoding.Utf16Be => FbmpEncoding.Utf16Be,
+                TextEncoding.Windows1250 => FbmpEncoding.Windows1250,
+                TextEncoding.Windows1251 => FbmpEncoding.Windows1251,
+                TextEncoding.Windows1252 => FbmpEncoding.Windows1252,
+                TextEncoding.Windows1253 => FbmpEncoding.Windows1253,
+                TextEncoding.Windows1254 => FbmpEncoding.Windows1254,
+                TextEncoding.Windows1255 => FbmpEncoding.Windows1255,
+                TextEncoding.Windows1256 => FbmpEncoding.Windows1256,
+                TextEncoding.Windows1257 => FbmpEncoding.Windows1257,
+                TextEncoding.Windows1258 => FbmpEncoding.Windows1258,
+                TextEncoding.Iso88591 => FbmpEncoding.Iso8859_1,
+                TextEncoding.Iso88592 => FbmpEncoding.Iso8859_2,
+                TextEncoding.Iso88597 => FbmpEncoding.Iso8859_7,
+                TextEncoding.Iso885915 => FbmpEncoding.Iso8859_15,
                 _ => throw new ArgumentOutOfRangeException(nameof(o)),
             },
         };
@@ -215,50 +230,57 @@ public static class NativeMapping
         return tags;
     }
 
-    private static FbmpFilter Compile(FilterNode f)
+    private static FbmpFilter Compile(FilterNode f) => Compile(f, FbmpOps);
+
+    private static readonly FilterOps<FbmpFilter> FbmpOps = new(
+        FbmpFilter.All, FbmpFilter.None, FbmpFilter.TimeRange,
+        (op, value, ci) => FbmpFilter.Text((FbmpTextOp)op, value, ci),
+        (key, op, value, ci) => FbmpFilter.Attribute(key, (FbmpTextOp)op, value, ci),
+        FbmpFilter.Regex, FbmpFilter.And, FbmpFilter.Or, FbmpFilter.Not);
+
+    /// <summary>Builds a filter with one library's filter functions. Text ops: 0 contains, 1 equals, 2 prefix, 3 exists.</summary>
+    internal static T Compile<T>(FilterNode f, FilterOps<T> ops) where T : class, IDisposable
     {
-        IReadOnlyList<string> ops = f.Operators();
-        if (ops.Count != 1)
+        IReadOnlyList<string> names = f.Operators();
+        if (names.Count != 1)
         {
-            throw new ArgumentException($"A filter node needs exactly one operator, not {ops.Count}.", nameof(f));
+            throw new ArgumentException($"A filter node needs exactly one operator, not {names.Count}.", nameof(f));
         }
-        switch (ops[0])
+        switch (names[0])
         {
-            case "all": return FbmpFilter.All();
-            case "none": return FbmpFilter.None();
-            case "timeRange": return FbmpFilter.TimeRange(f.TimeRange!.From, f.TimeRange.To);
-            case "contains": return Text(f, FbmpTextOp.Contains, f.Contains!);
-            case "equals": return Text(f, FbmpTextOp.Equals, f.EqualTo!);
-            case "prefix": return Text(f, FbmpTextOp.Prefix, f.Prefix!);
-            case "exists": return FbmpFilter.Attribute(f.Attribute!, FbmpTextOp.Exists, "");
-            case "regex": return FbmpFilter.Regex(f.Attribute, f.Regex!, f.CaseInsensitive);
+            case "all": return ops.All();
+            case "none": return ops.None();
+            case "timeRange": return ops.TimeRange(f.TimeRange!.From, f.TimeRange.To);
+            case "contains": return Text(f, 0, f.Contains!, ops);
+            case "equals": return Text(f, 1, f.EqualTo!, ops);
+            case "prefix": return Text(f, 2, f.Prefix!, ops);
+            case "exists": return ops.Attribute(f.Attribute!, 3, "", false);
+            case "regex": return ops.Regex(f.Attribute, f.Regex!, f.CaseInsensitive);
             case "not":
-                using (FbmpFilter inner = Compile(f.Not!))
+                using (T inner = Compile(f.Not!, ops))
                 {
-                    return FbmpFilter.Not(inner);
+                    return ops.Not(inner);
                 }
             default:
-                return Combine(ops[0] == "and" ? f.And! : f.Or!, ops[0] == "and");
+                return Combine(names[0] == "and" ? f.And! : f.Or!, names[0] == "and", ops);
         }
     }
 
-    private static FbmpFilter Text(FilterNode f, FbmpTextOp op, string value) =>
-        f.Attribute is null
-            ? FbmpFilter.Text(op, value, f.CaseInsensitive)
-            : FbmpFilter.Attribute(f.Attribute, op, value, f.CaseInsensitive);
+    private static T Text<T>(FilterNode f, int op, string value, FilterOps<T> ops) where T : class, IDisposable =>
+        f.Attribute is null ? ops.Text(op, value, f.CaseInsensitive) : ops.Attribute(f.Attribute, op, value, f.CaseInsensitive);
 
-    private static FbmpFilter Combine(IReadOnlyList<FilterNode> items, bool and)
+    private static T Combine<T>(IReadOnlyList<FilterNode> items, bool and, FilterOps<T> ops) where T : class, IDisposable
     {
         if (items.Count == 0)
         {
             throw new ArgumentException($"'{(and ? "and" : "or")}' needs at least one filter.", nameof(items));
         }
-        FbmpFilter acc = Compile(items[0]);
+        T acc = Compile(items[0], ops);
         for (int i = 1; i < items.Count; i++)
         {
-            using FbmpFilter next = Compile(items[i]);
-            using FbmpFilter previous = acc;
-            acc = and ? FbmpFilter.And(previous, next) : FbmpFilter.Or(previous, next);
+            using T next = Compile(items[i], ops);
+            using T previous = acc;
+            acc = and ? ops.And(previous, next) : ops.Or(previous, next);
         }
         return acc;
     }
@@ -335,18 +357,19 @@ public static class NativeMapping
 }
 
 /// <summary>The compiled step filters of a workflow's rules, and which rule and step each one is.</summary>
-public sealed class RuleTags : IDisposable
+/// <summary>The tags of a workflow's rule steps for one library, and the rule and step of each.</summary>
+public class RuleTags<T> : IDisposable where T : class, IDisposable
 {
-    private readonly List<FbmpFilter> _filters = [];
+    private readonly List<T> _filters = [];
     private readonly List<(int Rule, int Step)> _owners = [];
 
-    /// <summary>The fbmp tags, for <see cref="FbmpSession"/>; null when there are none.</summary>
-    public IReadOnlyList<FbmpFilter>? Filters => _filters.Count == 0 ? null : _filters;
+    /// <summary>The tags, for the library's session; null when there are none.</summary>
+    public IReadOnlyList<T>? Filters => _filters.Count == 0 ? null : _filters;
 
     /// <summary>The rule and step of tag <c>k</c> (mask bit <c>k + 1</c>).</summary>
     public IReadOnlyList<(int Rule, int Step)> Owners => _owners;
 
-    internal void Add(FbmpFilter filter, int rule, int step)
+    internal void Add(T filter, int rule, int step)
     {
         _filters.Add(filter);
         _owners.Add((rule, step));
@@ -354,10 +377,26 @@ public sealed class RuleTags : IDisposable
 
     public void Dispose()
     {
-        foreach (FbmpFilter f in _filters)
+        foreach (T f in _filters)
         {
             f.Dispose();
         }
         _filters.Clear();
+        GC.SuppressFinalize(this);
     }
 }
+
+/// <summary>The fbmp tags of a workflow's rule steps.</summary>
+public sealed class RuleTags : RuleTags<FbmpFilter>;
+
+/// <summary>One library's filter functions, so one compiler builds filters for each.</summary>
+internal sealed record FilterOps<T>(
+    Func<T> All,
+    Func<T> None,
+    Func<long, long, T> TimeRange,
+    Func<int, string, bool, T> Text,
+    Func<string, int, string, bool, T> Attribute,
+    Func<string?, string, bool, T> Regex,
+    Func<T, T, T> And,
+    Func<T, T, T> Or,
+    Func<T, T> Not) where T : class, IDisposable;

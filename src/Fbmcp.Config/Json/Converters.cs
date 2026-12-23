@@ -105,7 +105,8 @@ public sealed class TimestampNsConverter : JsonConverter<long>
 
 /// <summary>
 /// Accepts either shorthand role strings (<c>"dimension"</c>) or rich field objects (<c>{"role":"measure","unit":"GBP"}</c>)
-/// inside <c>dataset.fields</c>. Writes shorthand values back as plain strings so v4 hashes are unchanged.
+/// inside <c>dataset.fields</c>. A value given as a plain string is written back as one, so a config round-trips
+/// unchanged and its hash does not move.
 /// </summary>
 public sealed class DatasetFieldsConverter : JsonConverter<Dictionary<string, DatasetFieldConfig>>
 {
@@ -289,4 +290,45 @@ public sealed class DatasetFieldsConverter : JsonConverter<Dictionary<string, Da
         FieldPolarity.Neutral => "neutral",
         _ => "neutral",
     };
+}
+
+/// <summary>
+/// <c>dataset.key</c>: one field name, or a list of them. One field is written back as a plain string, so configs
+/// with a single key keep their hash.
+/// </summary>
+public sealed class DatasetKeyConverter : JsonConverter<List<string>>
+{
+    public override List<string> Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        if (reader.TokenType == JsonTokenType.String)
+        {
+            return [reader.GetString()!];
+        }
+        if (reader.TokenType != JsonTokenType.StartArray)
+        {
+            throw new JsonException("dataset.key must be a field name or a list of field names");
+        }
+        var keys = new List<string>();
+        while (reader.Read() && reader.TokenType != JsonTokenType.EndArray)
+        {
+            if (reader.TokenType != JsonTokenType.String)
+            {
+                throw new JsonException("dataset.key must be a list of field names");
+            }
+            keys.Add(reader.GetString()!);
+        }
+        return keys;
+    }
+
+    public override void Write(Utf8JsonWriter writer, List<string> value, JsonSerializerOptions options)
+    {
+        if (value.Count == 1)
+        {
+            writer.WriteStringValue(value[0]);
+            return;
+        }
+        writer.WriteStartArray();
+        foreach (string k in value) writer.WriteStringValue(k);
+        writer.WriteEndArray();
+    }
 }

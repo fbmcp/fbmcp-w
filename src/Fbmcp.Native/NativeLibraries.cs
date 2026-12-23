@@ -13,14 +13,16 @@ namespace Fbmcp.Native;
 /// A null value means the default: <c>runtimes/&lt;rid&gt;/native/</c> next to the app, then the app folder.
 /// </summary>
 /// <param name="CheckVersions">Refuse libraries that report other versions than the ones fbmcp-w was built and tested with.</param>
-public sealed record NativeLibraryPaths(string? Fbme = null, string? Fbmp = null, string? Fbmdr = null, bool CheckVersions = true);
+public sealed record NativeLibraryPaths(
+    string? Fbme = null, string? Fbmp = null, string? Fbmdr = null, bool CheckVersions = true, string? Fbma = null, string? Fbmq = null);
 
-/// <summary>The versions of the loaded native libraries.</summary>
-public sealed record NativeVersions(string Fbme, string Fbmp, string Fbmdr, string FbmdrFeatures);
+/// <summary>The versions of the native libraries. <c>Fbma</c> and <c>Fbmq</c> are set only in the versions recorded at build time.</summary>
+public sealed record NativeVersions(string Fbme, string Fbmp, string Fbmdr, string FbmdrFeatures, string Fbma = "", string Fbmq = "");
 
 /// <summary>
 /// Finds and loads fbme, fbmp and fbmdr, and checks their versions. Call <see cref="Initialize"/> once at startup to
-/// use paths from the config. The bindings live in the library repos (fbme, fbmp and fbmdr, under bindings/csharp);
+/// use paths from the config. fbma and fbmq are loaded by <see cref="LoadSource"/> when a source needs them: they link
+/// database and HTTP client libraries that a machine that only reads files may not have. The bindings live in the library repos (under bindings/csharp);
 /// Initialize points each one at the file it loaded. Without that call each binding finds its library in
 /// <c>runtimes/&lt;rid&gt;/native/</c> on first use, and no version is checked.
 /// </summary>
@@ -29,10 +31,16 @@ public static class NativeLibraries
     internal const string FbmeName = "fbme";
     internal const string FbmpName = "fbmp";
     internal const string FbmdrName = "fbmdr";
+    /// <summary>The library that reads APIs.</summary>
+    public const string FbmaName = "fbma";
+
+    /// <summary>The library that reads databases.</summary>
+    public const string FbmqName = "fbmq";
 
     private static readonly object Gate = new();
     private static NativeLibraryPaths? _paths;
     private static string? _failure;
+    private static readonly Dictionary<string, (string Version, string? Failure)> Sources = new(StringComparer.Ordinal);
 
     static NativeLibraries()
     {
@@ -70,7 +78,7 @@ public static class NativeLibraries
             (nint fbmp, string fbmpPath) = Load(FbmpName, paths.Fbmp);
             (nint fbmdr, string fbmdrPath) = Load(FbmdrName, paths.Fbmdr);
 
-            // Each binding (in the fbme, fbmp and fbmdr repos) has its own resolver, which reads its variable on
+            // Each binding (in its library's repo) has its own resolver, which reads its variable on
             // first use. Loading the same file again gives the handle loaded here.
             Environment.SetEnvironmentVariable(global::Fbme.FbmeLibrary.EnvironmentVariable, fbmePath);
             Environment.SetEnvironmentVariable(global::Fbmp.FbmpLibrary.EnvironmentVariable, fbmpPath);
@@ -105,6 +113,42 @@ public static class NativeLibraries
                 _failure = fbmdrAttestErr;
                 throw new InvalidOperationException(fbmdrAttestErr);
             }
+        }
+    }
+
+    /// <summary>
+    /// Loads <see cref="FbmaName"/> or <see cref="FbmqName"/>, checked like the others, and returns its version. Call it before
+    /// the library's binding is used; after the first time it does nothing.
+    /// </summary>
+    /// <exception cref="DllNotFoundException">The library, or one it links, is not on this machine. A later call tries again.</exception>
+    /// <exception cref="InvalidOperationException">It is not the library fbmcp-w was built with. Every later call fails too.</exception>
+    public static string LoadSource(string name)
+    {
+        EnsureInitialized();
+        lock (Gate)
+        {
+            if (_failure is not null)
+            {
+                throw new InvalidOperationException(_failure);
+            }
+            if (!Sources.TryGetValue(name, out (string Version, string? Failure) source))
+            {
+                bool api = name == FbmaName;
+                (nint handle, string path) = Load(name, api ? _paths!.Fbma : _paths!.Fbmq);
+                Environment.SetEnvironmentVariable(
+                    api ? global::Fbma.FbmaLibrary.EnvironmentVariable : global::Fbmq.FbmqLibrary.EnvironmentVariable, path);
+                string version = ReadVersion(handle, $"{name}_version");
+                string? failure = null;
+                if (_paths.CheckVersions && ExpectedVersions() is { } expected)
+                {
+                    string wanted = api ? expected.Fbma : expected.Fbmq;
+                    failure = wanted == version ? null : Mismatch([$"{name} {version} (expected {wanted})"]);
+                }
+                failure ??= VerifyNativeAttestation(handle, name, $"{name}_attest", version);
+                source = (version, failure);
+                Sources[name] = source;
+            }
+            return source.Failure is null ? source.Version : throw new InvalidOperationException(source.Failure);
         }
     }
 
@@ -193,7 +237,8 @@ public static class NativeLibraries
         System.Text.Json.JsonElement root = doc.RootElement;
         return new NativeVersions(
             root.GetProperty("fbme").GetString() ?? "", root.GetProperty("fbmp").GetString() ?? "",
-            root.GetProperty("fbmdr").GetString() ?? "", "");
+            root.GetProperty("fbmdr").GetString() ?? "", "",
+            root.GetProperty("fbma").GetString() ?? "", root.GetProperty("fbmq").GetString() ?? "");
     }
 
     /// <summary>A message naming every library whose version differs, or null if they all match.</summary>
@@ -203,11 +248,13 @@ public static class NativeLibraries
         if (expected.Fbme != actual.Fbme) diffs.Add($"fbme {actual.Fbme} (expected {expected.Fbme})");
         if (expected.Fbmp != actual.Fbmp) diffs.Add($"fbmp {actual.Fbmp} (expected {expected.Fbmp})");
         if (expected.Fbmdr != actual.Fbmdr) diffs.Add($"fbmdr {actual.Fbmdr} (expected {expected.Fbmdr})");
-        return diffs.Count == 0 ? null
-            : $"The native libraries are not the ones fbmcp-w was built with: {string.Join(", ", diffs)}. " +
+        return diffs.Count == 0 ? null : Mismatch(diffs);
+    }
+
+    private static string Mismatch(List<string> diffs) =>
+              $"The native libraries are not the ones fbmcp-w was built with: {string.Join(", ", diffs)}. " +
               "Rebuild fbmcp-w against them (scripts/build-native.sh, then dotnet build and dotnet test), " +
               "or set native.checkVersions to false at your own risk.";
-    }
 
     /// <summary>Loads the libraries with the default paths if <see cref="Initialize"/> was not called.</summary>
     internal static void EnsureInitialized()
@@ -218,7 +265,7 @@ public static class NativeLibraries
         }
     }
 
-    /// <summary>Reads the version of each library. Loads them first if needed.</summary>
+    /// <summary>Reads the version of fbme, fbmp and fbmdr. Loads them first if needed.</summary>
     public static NativeVersions GetVersions()
     {
         EnsureInitialized();
@@ -231,18 +278,22 @@ public static class NativeLibraries
 
     private static nint Resolve(string name, Assembly assembly, DllImportSearchPath? searchPath)
     {
-        // fbme, fbmp and fbmdr are found by their bindings' own resolvers; only zstd is found here.
+        // The fbm libraries are found by their bindings' own resolvers; only zstd is found here.
         return name == Zstd.Library ? Zstd.Load(assembly, searchPath) : 0;
     }
 
     private static (nint Handle, string Path) Load(string name, string? configured)
     {
         string path = Find(name, configured);
-        if (!NativeLibrary.TryLoad(path, out nint handle))
+        try
         {
-            throw new DllNotFoundException($"Cannot load {name} from '{path}'.");
+            return (NativeLibrary.Load(path), path);
         }
-        return (handle, path);
+        catch (DllNotFoundException ex)
+        {
+            // The system's reason names the missing library when it is one that this library links.
+            throw new DllNotFoundException($"Cannot load {name} from '{path}': {ex.Message}", ex);
+        }
     }
 
     /// <summary>Turns a configured file or folder, or the defaults, into the library's file path.</summary>

@@ -5,7 +5,9 @@ A rule answers a business question about the log lines of a workflow:
 - **duration:** how long does it take from a start line to an end line?
 - **sequence:** did lines x1, x2, x3 happen in this order for the same transaction, with other lines between them?
 
-Counting lines is not a rule: the main filter selects the lines and the summary and categories count them. Rules run in the agent, in the same pass that parses and filters. They need `schemaVersion` 3.
+- **condition:** when was a stored value outside its limits (occupancy under 40%)?
+
+Counting lines is not a rule: the main filter selects the lines and the summary and categories count them. Duration and sequence rules (`entries`) run in the agent, in the same pass that parses and filters. Condition rules (`conditions`) are checked here and evaluated by fbmcp-c on the rows it stores, so they cover past data at once.
 
 ## A workflow that only runs rules
 
@@ -18,7 +20,7 @@ portal does not list it as a workflow of events. It reads the archives once more
 ## Config
 
 ```jsonc
-"schemaVersion": 3,
+"schemaVersion": 10,
 "rules": {
   "entries": [
     { "name": "payment", "kind": "sequence",
@@ -32,6 +34,12 @@ portal does not list it as a workflow of events. It reads the archives once more
       "capture": [ { "step": "start", "attr": "amount" } ] },
     { "name": "card-read", "kind": "duration", "within": "30s",
       "steps": [ { "filter": { "contains": "CARD INSERTED" } }, { "filter": { "contains": "CARD READ" } } ] }
+  ],
+  "conditions": [
+    { "name": "quiet-period", "field": "occupancy", "by": "property_id",
+      "start": { "op": "below", "value": 0.4 }, "end": { "op": "above", "value": 0.7 },
+      "display": { "question": "When were we quiet?", "caseOne": "quiet period", "caseMany": "quiet periods",
+                   "outcomes": { "completed": { "label": "Quiet", "tone": "bad" } } } }
   ],
   "rowReporters": [ { "type": "csv", "path": "out/rules.csv" } ],
   "summaryReporters": [ { "type": "csv", "path": "out/rule-summary.csv" } ]
@@ -54,8 +62,41 @@ portal does not list it as a workflow of events. It reads the archives once more
 | `rows` | Whether each instance becomes a rule row. | `true` |
 | `keepStepText` | Whether rule rows keep each step's text, at most 512 characters. | `true` |
 | `maxHits` | The most step lines buffered for the rule in one run. Further lines are counted as `truncated`. | 1,000,000 |
+| `reportOpen` | Whether an instance still open when the run ends is reported as `open`, with its length so far, instead of `abandoned`. | `false` |
+| `display` | How the rule reads on the dashboards, see below. | plain words from the name |
 | `rowReporters` | fbmdr reporters for rule rows. Empty: no rule rows are written. | none |
 | `summaryReporters` | fbmdr reporters for rule summaries. Empty: summaries are only in the run result. | none |
+
+### Conditions
+
+One series per value of `by`, one number per bucket. A case starts when the number passes `start` and lasts until it passes `end`, or, without `end`, until it no longer passes `start`.
+
+| Field | Meaning | Default |
+|---|---|---|
+| `name`, `description` | As for `entries`; names are unique over both lists. | `name` required |
+| `field` | The dataset measure to watch. | required, except with `agg` `count` |
+| `agg` | How a bucket's rows become one number: `avg`, `sum`, `min`, `max`, `count`. | `avg` |
+| `by` | A dataset dimension; each value has its own cases. Never a personal field. | everything together |
+| `where` | Only rows with these values, `{ "field": "value" }`. | all rows |
+| `bucket` | `hour`, `day` or `month`. | `day` |
+| `weekdays` | Only these days, `["sat", "sun"]`. | every day |
+| `start`, `end` | `op` `below` or `above`, `value`, and `compareTo`: `fixed`, `usual` (times the median of the `usualDays` before) or `lastYear` (times the same dates a year earlier). | `start` required, `fixed` |
+| `usualDays` | How many days make the usual value, 2-366. | 30 |
+| `minBuckets` | Shorter cases are left out. | 1 |
+| `display` | As below. | |
+
+### Display
+
+| Field | Meaning | Default |
+|---|---|---|
+| `question` | The title of the rule's section. | the description, or the name in words |
+| `caseOne`, `caseMany` | What one and several cases are called. | `case`, `cases` |
+| `outcomes.<outcome>` | `label`, `tone` (`good`, `bad`, `neutral`) and `hide` (left out everywhere). Bad outcomes drive the alerts and the reports. | plain labels; `failed` and `timeout` are bad |
+| `splitBy` | What entries are grouped by: `terminal` or a captured column. Conditions are split by `by`. | none |
+| `impact` | A number per case: `label`, `field`, `unit`; `kind` `change` with `from` compares two captured numbers; `lastYear` compares with the same dates a year earlier. | none |
+| `layout` | `periods`, `groups`, `trend` or `change`. | chosen from the rule |
+| `show` | `always`, `problems` (only when there is one) or `never`. | `always` |
+| `minLength` | Shorter cases do not count, such as `1h`. | none |
 
 Validation limits:
 
@@ -94,6 +135,7 @@ At the end of the run every rule's lines are sorted per key by time, then file, 
 |---|---|
 | `rule`, `outcome`, `failed_step` | `failed_step` only for failed instances. |
 | `end_ts`, `duration_ms` | Completed and failed only, in whole milliseconds. |
+| `open_ms` | Open only: how long the instance had lasted at the last line read. |
 | `<step>_ms`, `<step>_file`, `<step>_line` | Each step seen: its time from the first step, its file and line. |
 | `<step>_raw` | With `keepStepText`. |
 | captures | From `capture`. |

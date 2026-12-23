@@ -26,10 +26,12 @@ A worksheet becomes CSV as follows:
 
 - Each cell gives its value: the text of a string, the cached value of a formula, `TRUE` or `FALSE`, or an error's text such as `#N/A`.
 - A number with a date or time format becomes ISO 8601 text. Both the 1900 and the 1904 date systems are read.
-- Blank rows are left out. The first row left is the header, and shorter rows are padded to its width. Empty cells between filled ones stay empty fields.
+- Blank rows are left out. `extract.skipRows` then skips a title block, and the first row left is the header. Shorter rows are padded to its width. Empty cells between filled ones stay empty fields.
 - The CSV uses commas, double quotes and `\n`. fbmcp-w sets the csv parser's `delimiter`, `quote`, `header` and `quoted_newlines` itself, so the config may not set them.
 
 Neither kind needs an fbme license. Both need `parse.parser` to fit the data: `xlsx` needs `csv`. `match.globs` and `match.extensions` are allowed: in a cycle they pick which files of the input folder the workflow reads. Settings that only make sense for archives are refused.
+
+Exports in a Windows or ISO code page are read with `parse.options.encoding` (`windows1250` to `windows1258`, `iso88591`, `iso88592`, `iso88597`, `iso885915`); `auto` also follows an XML declaration. XML exports use the `xml` parser.
 
 Written dates, such as `15/09/2025 08:56`, are read by fbmp. Set `parse.settings.date_order` (`dmy`, `mdy` or `ymd`) when day and month could be swapped, and `time_zone` (an IANA name such as `Europe/Lisbon`, or an offset) for times written without one.
 

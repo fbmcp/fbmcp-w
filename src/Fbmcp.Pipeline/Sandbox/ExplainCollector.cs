@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Ioannis Brant-Ioannidis
 // SPDX-License-Identifier: MIT
 
-using Fbmp;
 
 namespace Fbmcp.Pipeline.Sandbox;
 
@@ -41,14 +40,14 @@ internal sealed class ExplainCollector
         _stepNames = stepNames;
     }
 
-    public void Add(IReadOnlyList<FbmpBatchView> batches, FileSource source)
+    public void Add(IReadOnlyList<RecordBatchView> batches, FileSource source)
     {
         FilterExplainer explainer = _explainer ?? throw new InvalidOperationException("Bind first.");
         lock (_gate)
         {
             for (int b = 0; b < batches.Count; b++)
             {
-                FbmpBatchView batch = batches[b];
+                RecordBatchView batch = batches[b];
                 int n = batch.Count;
                 for (int i = 0; i < n; i++)
                 {

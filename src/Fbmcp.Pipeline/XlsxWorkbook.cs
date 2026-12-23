@@ -75,12 +75,12 @@ internal sealed class XlsxWorkbook : IDisposable
     /// <summary>The worksheets, in workbook order. Hidden sheets are included.</summary>
     public IReadOnlyList<XlsxSheet> Sheets { get; }
 
-    public static XlsxWorkbook Open(string path)
+    public static XlsxWorkbook Open(string path, bool decimalComma = false)
     {
         ZipArchive zip = ZipFile.OpenRead(path);
         try
         {
-            return new XlsxWorkbook(zip);
+            return new XlsxWorkbook(zip) { _decimalComma = decimalComma };
         }
         catch
         {
@@ -88,6 +88,8 @@ internal sealed class XlsxWorkbook : IDisposable
             throw;
         }
     }
+
+    private bool _decimalComma;
 
     public void Dispose() => _zip.Dispose();
 
@@ -164,6 +166,8 @@ internal sealed class XlsxWorkbook : IDisposable
                 "inlineStr" => inline ?? raw ?? "",
                 "b" => raw == "1" ? "TRUE" : raw == "0" ? "FALSE" : raw ?? "",
                 "n" when raw is not null && (uint)style < (uint)dateStyles.Length && dateStyles[style] => DateText(raw),
+                // Number cells are stored with a point; written as the workflow's other numbers are.
+                "n" when _decimalComma => raw?.Replace('.', ',') ?? "",
                 _ => raw ?? "",
             };
             while (row.Count < column) row.Add("");

@@ -6,13 +6,15 @@
     <RootNamespace>Fbmcp.Native</RootNamespace>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <IsAotCompatible>true</IsAotCompatible>
-    <Description>The native library loader and version check for fbme, fbmp and fbmdr, and the zstd binding. The fbme, fbmp and fbmdr bindings are in their own repos.</Description>
+    <Description>The native library loader and version check for fbme, fbmp, fbma, fbmq and fbmdr, and the zstd binding. Each library's binding is in its own repo.</Description>
   </PropertyGroup>
 
   <ItemGroup>
     <!-- Each library's C# binding lives in its own repo (docs/features/native-interop.md). -->
     <ProjectReference Include="$(FbmcpSrc)/fbme/bindings/csharp/Fbme/Fbme.csproj" />
     <ProjectReference Include="$(FbmcpSrc)/fbmp/bindings/csharp/Fbmp/Fbmp.csproj" />
+    <ProjectReference Include="$(FbmcpSrc)/fbma/bindings/csharp/Fbma/Fbma.csproj" />
+    <ProjectReference Include="$(FbmcpSrc)/fbmq/bindings/csharp/Fbmq/Fbmq.csproj" />
     <ProjectReference Include="$(FbmcpSrc)/fbmdr/bindings/csharp/Fbmdr/Fbmdr.csproj" />
   </ItemGroup>
 
@@ -28,6 +30,10 @@
                      Condition="Exists('$(FbmcpSrc)/fbme/src/license/pubkeys.generated.h')" />
     <AdditionalFiles Include="$(FbmcpSrc)/fbmp/src/license/pubkeys.generated.h"
                      Condition="Exists('$(FbmcpSrc)/fbmp/src/license/pubkeys.generated.h')" />
+    <AdditionalFiles Include="$(FbmcpSrc)/fbma/src/license/pubkeys.generated.h"
+                     Condition="Exists('$(FbmcpSrc)/fbma/src/license/pubkeys.generated.h')" />
+    <AdditionalFiles Include="$(FbmcpSrc)/fbmq/src/license/pubkeys.generated.h"
+                     Condition="Exists('$(FbmcpSrc)/fbmq/src/license/pubkeys.generated.h')" />
     <AdditionalFiles Include="$(FbmcpSrc)/fbmdr/src/license/pubkeys.generated.h"
                      Condition="Exists('$(FbmcpSrc)/fbmdr/src/license/pubkeys.generated.h')" />
   </ItemGroup>

@@ -14,12 +14,15 @@ namespace Fbmcp.Config.Model;
 /// </summary>
 public sealed record WorkflowConfig
 {
+    /// <summary>The only config format version fbmcp-w reads and writes.</summary>
+    public const int CurrentSchemaVersion = 10;
+
     [JsonPropertyName("$schema")]
     [Description("Optional link to the JSON Schema, for editors. Ignored by fbmcp-w.")]
     public string? Schema { get; set; }
 
-    [Description("The config format version. Must be 1, 2 (adds categories), 3 (adds rules), 4 (adds dataset), 5 (adds derive, rich dataset.fields, dataset.group and extract.skipRows) or 6 (adds dataset.dashboard presets).")]
-    public int SchemaVersion { get; set; } = 1;
+    [Description("The config format version. Must be 9.")]
+    public int SchemaVersion { get; set; } = CurrentSchemaVersion;
 
     [Description("The workflow id. Must match the file name.")]
     public string Id { get; set; } = "";
@@ -28,6 +31,9 @@ public sealed record WorkflowConfig
     public long Revision { get; set; }
 
     public string? Description { get; set; }
+
+    [Description("Where the records come from when it is not archives or files: an API (fbma) or a database (fbmq). Null: archives and files (extract and parse.parser).")]
+    public SourceConfig? Source { get; set; }
 
     [Description("fbme: which archives and files to extract, and how.")]
     public ExtractConfig Extract { get; set; } = new();
@@ -50,14 +56,17 @@ public sealed record WorkflowConfig
     [Description("Workflow-defined categories of findings: a value derived per row is counted per UTC day and reported apart from the rows.")]
     public CategoriesConfig Categories { get; set; } = new();
 
-    [Description("Business rules: counts, durations and sequences of step lines, found next to parse.filter. Requires schemaVersion 3.")]
+    [Description("Business rules: counts, durations and sequences of step lines, found next to parse.filter.")]
     public RulesConfig? Rules { get; set; }
 
-    [Description("What the rows are and what each field is for, so the portal shows charts that fit. Null: events. Requires schemaVersion 4.")]
+    [Description("What the rows are and what each field is for, so the portal shows charts that fit. Null: events.")]
     public DatasetConfig? Dataset { get; set; }
 
-    [Description("Unified row-level derivations evaluated during ingestion: filename/path/sheet captures, lookups, regex rules, numeric bucketing, or arithmetic expressions. Requires schemaVersion 5.")]
+    [Description("Unified row-level derivations evaluated during ingestion: filename/path/sheet captures, lookups, regex rules, numeric bucketing, or arithmetic expressions.")]
     public IReadOnlyList<DeriveConfig>? Derive { get; set; }
+
+    [Description("Optional stay-night / date-range row expansion (explodes [startAttr, endAttr) into one row per night).")]
+    public ExpandConfig? Expand { get; set; }
 
     public WorkflowAuditConfig Audit { get; set; } = new();
 }
@@ -96,7 +105,7 @@ public sealed record ExtractConfig
 
     public HintsConfig Hints { get; set; } = new();
 
-    [Description("kind file or xlsx: number of leading rows to skip before parsing (0-1000). Requires schemaVersion 5.")]
+    [Description("kind file or xlsx: number of leading rows to skip before parsing (0-1000).")]
     public int SkipRows { get; set; }
 }
 
@@ -186,7 +195,7 @@ public sealed record ParseConfig
 {
     public ParseContextConfig Context { get; set; } = new();
 
-    [Description("lines, pattern, jsonl, syslog, logfmt, csv, or a plugin's parser name.")]
+    [Description("lines, pattern, jsonl, syslog, logfmt, csv, xml, or a plugin's parser name.")]
     public string Parser { get; set; } = "lines";
 
     [Description("The parser's settings. Values may be strings, numbers, booleans or lists of strings.")]
@@ -194,6 +203,13 @@ public sealed record ParseConfig
     public Dictionary<string, string> Settings { get; set; } = [];
 
     public ParseOptionsConfig Options { get; set; } = new();
+
+    [Description("How the files write decimals: \".\" (1,234.50) or \",\" (1.234,50 or 1 234,50). Stored text is not changed.")]
+    [JsonPropertyName("decimal")]
+    public string DecimalMark { get; set; } = ".";
+
+    /// <summary>True when numbers are written with a decimal comma.</summary>
+    public bool DecimalComma() => DecimalMark == ",";
 
     [Description("Which records to keep. Null keeps all.")]
     public FilterNode? Filter { get; set; }
@@ -303,17 +319,19 @@ public sealed record DatasetConfig
     [Description("events (something happened at a time; the default), records (one thing as it is, no time axis) or measurements (a value measured at a time or for a period).")]
     public DatasetShape Shape { get; set; } = DatasetShape.Events;
 
-    [Description("append (every run adds its rows; the default) or snapshot (every successful run is the whole dataset and replaces the workflow's earlier runs in fbmcp-c). snapshot needs a report reporter to fbmcp-c's /ingest/rows.")]
-    public DatasetMode Mode { get; set; } = DatasetMode.Append;
+    [Description("true: fbmcp-c stores a row only once. A row read again unchanged is not added, and with key, only the latest version of each key counts; older versions are kept for as-of reads. fbmcp-c then computes the summaries, categories and measures itself. Needs a report reporter to fbmcp-c's /ingest/rows.")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Dedupe { get; set; }
 
-    [Description("The field that identifies one thing, for example a student id. It must be a report attribute with role id.")]
-    public string? Key { get; set; }
+    [Description("What identifies one thing: a field (for example a student id, with role id), or a list of fields that together identify it (for example [\"@source\", \"property_id\", \"@time\"]). @source is the row's terminal and @time its time. With dedupe, a newer row of the same key replaces the older one.")]
+    [JsonConverter(typeof(DatasetKeyConverter))]
+    public List<string>? Key { get; set; }
 
     [Description("Report or derived attributes and their role (shorthand string or object with role, label, unit, format, defaultAgg, polarity). Personal fields are masked by fbmcp-c and may not be counted.")]
     [JsonConverter(typeof(DatasetFieldsConverter))]
     public Dictionary<string, DatasetFieldConfig> Fields { get; set; } = [];
 
-    [Description("Optional logical group name (1-64 characters). Requires schemaVersion 5.")]
+    [Description("Optional logical group name (1-64 characters).")]
     public string? Group { get; set; }
 
     [Description("How the portal names the source of each row (the terminal column).")]
@@ -331,7 +349,7 @@ public sealed record DatasetConfig
     [Description("The order of a dimension's values, lowest first, for example mother_education: [none, primary, secondary, higher]. The portal lists those values in that order instead of by size. A field that is not here keeps the value order of the data (numbers in names such as \"2-5 h\" are ordered by the portal). Each field must have role dimension; at most 64 values per field.")]
     public Dictionary<string, List<string>> Order { get; set; } = [];
 
-    [Description("Dedicated dashboard preset and semantic slot bindings configured at data ingestion setup (monitoring, schools, hotels, financial, real-estate). Requires schemaVersion 6.")]
+    [Description("Dedicated dashboard preset and semantic slot bindings configured at data ingestion setup (monitoring, schools, hotels, financial, real-estate).")]
     public DatasetDashboardConfig? Dashboard { get; set; }
 }
 
@@ -479,6 +497,9 @@ public sealed record DeriveConfig
     [Description("Safe arithmetic expression over numeric attributes, e.g. \"(close - open) / open * 100\".")]
     public string? Expr { get; set; }
 
+    [Description("Whole-day difference between two date attributes (to - from), e.g. nights or lead_time.")]
+    public DeriveDateDiffConfig? DateDiffDays { get; set; }
+
     [Description("Fallback value when missing or unmatched. Empty drops the derived value.")]
     public string? Fallback { get; set; }
 
@@ -496,4 +517,168 @@ public sealed record DeriveBucketConfig
 
     [Description("Label assigned to numbers in this bucket.")]
     public string Label { get; set; } = "";
+}
+
+public sealed record DeriveDateDiffConfig
+{
+    [Description("Start date attribute name (e.g. arrival_date or booking_date).")]
+    public string From { get; set; } = "";
+
+    [Description("End date attribute name (e.g. departure_date or arrival_date).")]
+    public string To { get; set; } = "";
+}
+
+public sealed record ExpandConfig
+{
+    [Description("Inclusive start date attribute (e.g. arrival_date).")]
+    public string StartAttr { get; set; } = "";
+
+    [Description("Exclusive end date attribute (e.g. departure_date).")]
+    public string EndAttr { get; set; } = "";
+
+    [Description("Output attribute name for each expanded night date (ISO YYYY-MM-DD). Default: stay_date.")]
+    public string NightAttr { get; set; } = "stay_date";
+
+    [Description("Numeric attributes divided evenly across expanded nights (e.g. room_revenue, total_revenue).")]
+    public IReadOnlyList<string> SplitAttrs { get; set; } = [];
+
+    [Description("Safety cap on nights expanded per row (1-366, default 365).")]
+    public int MaxNights { get; set; } = 365;
+}
+
+/// <summary>
+/// An API or a database as the workflow's input (docs/features/sources.md). parse.filter and rules still apply;
+/// extract, parse.parser and terminal are not used.
+/// </summary>
+public sealed record SourceConfig
+{
+    [Description("api (fbma reads a JSON API) or db (fbmq reads a database).")]
+    public SourceKind Kind { get; set; } = SourceKind.Api;
+
+    [Description("The terminal reported on every row, for example the API's or the database's name. 1-128 characters.")]
+    public string Terminal { get; set; } = "";
+
+    [Description("kind api: the API to read.")]
+    public ApiSourceConfig? Api { get; set; }
+
+    [Description("kind db: the database to read.")]
+    public DbSourceConfig? Db { get; set; }
+
+    [Description("How often fbmcp serve and the agent read the source. Null: only when run by hand or by the portal.")]
+    public SourceScheduleConfig? Schedule { get; set; }
+}
+
+public sealed record SourceScheduleConfig
+{
+    [Description("Seconds between reads, at least 60.")]
+    public int IntervalSec { get; set; }
+}
+
+public sealed record ApiSourceConfig
+{
+    [Description("The first page's URL (https; http only for hosts in the instance's runtime.allowedHttpApiHosts). Put secrets in headers, not in the URL.")]
+    public string Url { get; set; } = "";
+
+    [Description("Query parameters added to every request.")]
+    public Dictionary<string, string> Query { get; set; } = [];
+
+    [Description("Headers sent with every request, for example Authorization. In remote mode a header value that is a secret must be ${env:NAME}.")]
+    public Dictionary<string, string> Headers { get; set; } = [];
+
+    [Description("json (one JSON document per page) or ndjson (one record per line).")]
+    public ApiFormat Format { get; set; } = ApiFormat.Json;
+
+    [Description("format json: a JSON pointer to the array of records, for example /data. Null: the body is the array.")]
+    public string? Records { get; set; }
+
+    public ApiPagingConfig Paging { get; set; } = new();
+
+    [Description("The attributes to read: name to JSON pointer, for example {\"customer\": \"/customer/id\"}. Empty: every top-level field.")]
+    public Dictionary<string, string> Fields { get; set; } = [];
+
+    [Description("The field with the record's time. Null: records have no time.")]
+    public string? TimeField { get; set; }
+
+    [Description("For a time stored as a number.")]
+    public SourceTimeUnit TimeUnit { get; set; } = SourceTimeUnit.Seconds;
+
+    [Description("For times written without a zone: minutes east of UTC.")]
+    public int TimeOffsetMinutes { get; set; }
+
+    [Description("A field that only grows (a time or a number). Each read then starts after the last one. Needs idField.")]
+    public string? CursorField { get; set; }
+
+    [Description("The field that identifies a record, so records at the last cursor value are not read twice.")]
+    public string? IdField { get; set; }
+
+    [Description("A query parameter that sends the cursor value to the API, so it filters on its side.")]
+    public string? CursorParam { get; set; }
+
+    [Description("A PEM file of certificate authorities to trust instead of the system's.")]
+    public string? CaFile { get; set; }
+
+    public ApiLimitsConfig Limits { get; set; } = new();
+}
+
+public sealed record ApiPagingConfig
+{
+    [Description("none, pageNumber, offset, nextToken, nextUrl or linkHeader.")]
+    public ApiPagingKind Kind { get; set; } = ApiPagingKind.None;
+
+    [Description("pageNumber, offset, nextToken: the query parameter that carries the page, offset or token.")]
+    public string? Param { get; set; }
+
+    [Description("pageNumber: the first page's number. Default 1.")]
+    public long First { get; set; } = 1;
+
+    [Description("The query parameter that carries the page size.")]
+    public string? SizeParam { get; set; }
+
+    [Description("The page size. pageNumber and offset need it to know the last page; 0: a short page is not detected, an empty page ends.")]
+    public long Size { get; set; }
+
+    [Description("nextToken and nextUrl: a JSON pointer to the next token or URL in the body.")]
+    public string? TokenPointer { get; set; }
+}
+
+/// <summary>fbma's limits. Zero means fbma's default.</summary>
+public sealed record ApiLimitsConfig
+{
+    public uint MaxPages { get; set; }
+    public uint MaxPageMb { get; set; }
+    public ulong MaxRecords { get; set; }
+    public uint ConnectTimeoutMs { get; set; }
+    public uint RequestTimeoutMs { get; set; }
+    public uint MaxTries { get; set; }
+    public uint MaxRetryWaitMs { get; set; }
+}
+
+public sealed record DbSourceConfig
+{
+    [Description("duckdb, mysql (MySQL and MariaDB), postgres, sqlite or sqlserver.")]
+    public string Driver { get; set; } = "";
+
+    [Description("postgres: a libpq connection string that names its host (\"host=db dbname=shop user=reader password=${env:SHOP_DB_PASSWORD}\"). mysql: \"host=db port=3306 user=reader password=${env:SHOP_DB_PASSWORD} database=shop\". sqlserver: ODBC settings without a driver (\"Server=db,1433;Database=shop;UID=reader;PWD=${env:SHOP_DB_PASSWORD}\"). sqlite and duckdb: the database file. In remote mode a password must be ${env:NAME}. Use a read-only database user; for sqlserver it is required, as fbmq cannot keep a SQL Server query from writing.")]
+    public string Connection { get; set; } = "";
+
+    [Description("A table to read (schema.table). Exactly one of table and query.")]
+    public string? Table { get; set; }
+
+    [Description("With table: the columns to read. Empty: every column.")]
+    public IReadOnlyList<string> Columns { get; set; } = [];
+
+    [Description("One read-only SELECT statement. Exactly one of table and query.")]
+    public string? Query { get; set; }
+
+    public string? TimeColumn { get; set; }
+
+    public SourceTimeUnit TimeUnit { get; set; } = SourceTimeUnit.Seconds;
+
+    public int TimeOffsetMinutes { get; set; }
+
+    [Description("A column that only grows, such as an id. Each read then starts after the last value read.")]
+    public string? CursorColumn { get; set; }
+
+    [Description("The most rows one read takes. 0: no limit. With a cursor column the next read goes on from there.")]
+    public ulong MaxRows { get; set; }
 }

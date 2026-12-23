@@ -117,6 +117,28 @@ public sealed class HttpRemoteApi : IRemoteApi, IDisposable
         return await Read(r, RemoteJsonContext.Default.AuditBatchResult, ct).ConfigureAwait(false);
     }
 
+    public async Task<SourceLease> TakeSourceLeaseAsync(string workflowId, SourceLeaseRequest request, CancellationToken ct)
+    {
+        using HttpResponseMessage r = await SendAsync(() => Post($"workflows/{Esc(workflowId)}/source/lease",
+            JsonContent.Create(request, RemoteJsonContext.Default.SourceLeaseRequest)), ct).ConfigureAwait(false);
+        return await Read(r, RemoteJsonContext.Default.SourceLease, ct).ConfigureAwait(false);
+    }
+
+    public async Task ReleaseSourceLeaseAsync(string workflowId, string runId, CancellationToken ct)
+    {
+        using HttpResponseMessage _ = await SendAsync(() => new HttpRequestMessage(HttpMethod.Delete,
+            $"workflows/{Esc(workflowId)}/source/lease?runId={Esc(runId)}"), ct).ConfigureAwait(false);
+    }
+
+    public async Task<bool> SaveSourceCursorAsync(string workflowId, SourceCursorSave save, CancellationToken ct)
+    {
+        using HttpResponseMessage r = await SendAsync(() => new HttpRequestMessage(HttpMethod.Put, $"workflows/{Esc(workflowId)}/source/cursor")
+        {
+            Content = JsonContent.Create(save, RemoteJsonContext.Default.SourceCursorSave),
+        }, ct, HttpStatusCode.Conflict).ConfigureAwait(false);
+        return r.StatusCode != HttpStatusCode.Conflict;
+    }
+
     private static HttpRequestMessage Post(string path, HttpContent content) => new(HttpMethod.Post, path) { Content = content };
 
     private static string Esc(string segment) => Uri.EscapeDataString(segment);

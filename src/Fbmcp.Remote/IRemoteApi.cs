@@ -27,6 +27,21 @@ public interface IRemoteApi
     Task PostRunEventsAsync(string runId, RunEventBatch batch, CancellationToken ct);
 
     Task<AuditBatchResult> PostAuditBatchAsync(AuditBatch batch, CancellationToken ct);
+
+    /// <summary>
+    /// Takes or renews the read lease of a workflow's source for a run, with the stored cursor.
+    /// Throws <see cref="RemoteApiException"/> with status 409 when another agent reads the source.
+    /// </summary>
+    Task<SourceLease> TakeSourceLeaseAsync(string workflowId, SourceLeaseRequest request, CancellationToken ct);
+
+    /// <summary>Ends a run's read lease without a cursor. A repeat changes nothing.</summary>
+    Task ReleaseSourceLeaseAsync(string workflowId, string runId, CancellationToken ct);
+
+    /// <summary>
+    /// Stores the cursor and ends the lease. False (409) while fbmcp-c has not stored every row of the run yet.
+    /// Throws <see cref="RemoteApiException"/> with status 412 when the run lost its lease.
+    /// </summary>
+    Task<bool> SaveSourceCursorAsync(string workflowId, SourceCursorSave save, CancellationToken ct);
 }
 
 /// <summary>The API answered with an error, or could not be reached.</summary>

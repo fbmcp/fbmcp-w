@@ -8,7 +8,7 @@ The instance config holds the settings of one machine and process. It is never s
 
 ```jsonc
 {
-  "schemaVersion": 1,
+  "schemaVersion": 10,
   "instanceId": "lab-01",                       // required, unique; on every row; the agent id
   "runtime": { "maxConcurrentRuns": 4, "workDir": "./work", "allowedInputRoots": ["/data/inbox"] },
   "native": { "fbme": null, "fbmp": null, "fbmdr": null, "checkVersions": true },
@@ -34,14 +34,14 @@ One file per workflow. The file name equals the `id`.
 | Section | Used by | Purpose |
 |---|---|---|
 | `extract` | fbme, or fbmcp-w | Archive kind, which files to take, nested archives, strategy. Kind `file` reads plain files and `xlsx` reads Excel workbooks without fbme. |
-| `parse` | fbmp | Parser, settings, options, filter and parser plugins. |
+| `parse` | fbmp | Parser, settings, options, filter and parser plugins. `decimal` (`.` or `,`, read by fbmcp-w and fbmcp-c) says how the files write numbers ([measures.md](measures.md#numbers)). |
 | `report` | fbmdr | fbmdr's config (`runtime`, `reporters`), plus `attributes`. |
 | `bridge` | fbmcp-w | `duplicateAttributes`: `first`, `last` or `array`. |
 | `terminal` | fbmcp-w | How to find each archive's terminal. |
 | `summary` | fbmcp-w, fbmdr | `groupBy` and the summary's reporters. |
-| `categories` | fbmcp-w, fbmdr | Derived findings per day and their reporters. Requires `schemaVersion` 2. |
-| `rules` | fbmp, fbmcp-w, fbmdr | Durations and sequences across log lines, with their reporters. Requires `schemaVersion` 3. |
-| `dataset` | readers | What the rows are: shape, mode, key, field roles and labels. Requires `schemaVersion` 4. |
+| `categories` | fbmcp-w, fbmdr | Derived findings per day and their reporters. |
+| `rules` | fbmp, fbmcp-w, fbmdr | Durations and sequences across log lines, with their reporters. |
+| `dataset` | readers | What the rows are: shape, key, field roles and labels. |
 | `audit` | fbmcp-w | `hashFiles`: also hash files that are read in place. |
 
 `extract` and `parse` use friendly names (`"kind": "zip"`) that map one to one onto fbme's and fbmp's C structs. A key left out behaves as the library does without it.

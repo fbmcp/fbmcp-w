@@ -1,14 +1,14 @@
 # Datasets: what the rows are
 
-A workflow config may describe its rows in a `dataset` section. fbmcp-w checks it and acts on one key, `mode`: the pipeline reads, parses and reports the same way with or without the rest. Readers use it, fbmcp-c masks personal fields, and daph picks a fitting view. `dataset` needs `schemaVersion` 4.
+A workflow config may describe its rows in a `dataset` section. fbmcp-w checks it; the pipeline reads, parses and reports the same way with or without it. Readers use it, fbmcp-c masks personal fields, and daph picks a fitting view. `dataset` needs `schemaVersion` 4.
 
 ## The section
 
 ```jsonc
 "dataset": {
   "shape": "records",                  // events (default) | records | measurements
-  "mode": "snapshot",                  // append (default) | snapshot
-  "key": "student_id",                 // the attribute that names one thing; its role must be id
+  "dedupe": true,                      // fbmcp-c stores a row read again once
+  "key": "student_id",                 // the field(s) that name one thing: "a" or ["a", "@source", "@time"]
   "fields": {                          // attribute name: role
     "student_id": "id",
     "school": "dimension",
@@ -47,37 +47,39 @@ A workflow config may describe its rows in a `dataset` section. fbmcp-w checks i
 
 `views` are fbmcp-c's tile specs without workflow and range. fbmcp-c checks them when the config is stored; fbmcp-w only keeps them, checks that each is a JSON object, and allows at most 20.
 
-A workflow without `dataset` is an `append` `events` workflow with no roles.
+A workflow without `dataset` is an `events` workflow with no roles, whose every row is stored.
 
-## Snapshots
+## Rows read again: `dedupe`
 
-`mode: snapshot` is for sources exported whole every time, such as a workbook. Every successful run is the whole dataset, and it replaces the workflow's earlier runs in fbmcp-c. `append` adds every run's rows, which suits log files.
+Exports often repeat rows: a daily bookings file lists every open booking again, and a corrected file is sent twice. With `dedupe: true`, fbmcp-c stores a row it already has only once, so totals count each row once. fbmcp-w sends every row as usual; fbmcp-c does the work after the run ends (fbmcp-c docs/features/datasets.md).
 
-At the end of a snapshot run, after every row is acknowledged, fbmcp-w posts the outcome to fbmcp-c's `/ingest/snapshots`:
+- **Same row.** Two rows are the same when their terminal, time and stored fields are equal. The line, file, archive and raw text are not compared, nor fields taken from file, archive, path or sheet names.
+- **Key.** With `key`, the rows one read has for a key are one version of one thing (every line of an order, every day of a booking). A changed version replaces the one stored before as a whole, which stays as history, so the data can be read as it stood at an earlier time (pace). `@source` is the terminal and `@time` the row's time: `["symbol", "@time"]` keeps one bar per symbol and time.
+- **Without key**, only exact repeats are dropped.
+- **Failed and cancelled runs** keep nothing. Every other run's rows count.
+- **Totals.** fbmcp-c counts summaries, categories, measures and rules from the rows it keeps. fbmcp-w still sends its own totals; fbmcp-c ignores them for these workflows.
+- **Rules.** fbmcp-c keeps each flow instance once, by its rule and first line, and the newest version of an open flow. So every rule must write rows.
 
-| The run | fbmcp-w sends | fbmcp-c |
-|---|---|---|
-| `Succeeded` with at least one file read | `commit`, with the number of match rows sent | Checks the count, deletes older runs' data, keeps this run. |
-| `Failed`, `Cancelled`, `PartiallySucceeded`, or no file read | `abort` | Deletes this run's data; the last snapshot stays. |
-
-A partial run is aborted, because a snapshot must be whole. A failed commit after retries fails the run. A failed abort is a warning: fbmcp-c removes the run's rows later. Sandbox runs send nothing.
+A single key field must be in `report.attributes` or `derive` and have role `id`. A list has 1 to 8 different fields, each in `report.attributes`, `categories` or `derive`, or `@source` or `@time`, and none a measure.
 
 ## Checks
 
 | Rule | Result |
 |---|---|
-| `dataset` with `schemaVersion` below 4. | Error |
 | An unknown `shape` or role. | Error |
 | A `personal` field not in `report.attributes`. | Error |
 | Any other field not in `report.attributes`. | Warning |
 | More than one `time` field. | Error |
 | A `time` field not in `parse.settings.time_keys`. | Warning |
 | A `time` field in a `records` dataset. | Warning |
-| `key` not in `report.attributes`, not an `id`, or `personal`. | Error |
+| A single `key` field not in `report.attributes` or `derive`, or not an `id`. | Error |
+| A `key` list with more than 8 fields, a field twice, an unknown field or a measure. | Error |
 | An empty `source.label`, `labels.one` or `labels.many`, or one longer than 32 characters. | Error |
 | `subject.field` not in `report.attributes`, or its role not `id` or `dimension`. | Error |
 | An empty or overlong `subject.label`. | Error |
-| `mode: snapshot` without a report reporter to `/ingest/rows`. | Error |
+| `dedupe` without a report reporter of type `http` to `/ingest/rows`. | Error |
+| With `dedupe`: a `measure` or `dimension` field, or a summary `attrs.X` group, that is not in `report.attributes`, `categories` or `derive`. | Error |
+| With `dedupe`: a rule with `rows: false`. | Error |
 | A `personal` field used by a category, a summary group or a rule capture. | Error |
 
 Personal fields are never counted, because a category, a summary group or a rule capture would show the value in a table that fbmcp-c does not mask.

@@ -123,7 +123,7 @@ public sealed class CycleTests : IDisposable
         attributes: """[ "Name" ]""",
         reporters: """[ { "type": "null" } ]"""), 1);
 
-    // A snapshot workflow must never run on inputs it cannot read: an empty run would replace its data with nothing.
+    // A workflow must never run on inputs it cannot read: the run would only add an empty run to its history.
     [Fact]
     public void Each_workflow_gets_only_the_inputs_it_reads_and_one_with_none_is_skipped()
     {
@@ -279,7 +279,7 @@ public sealed class CycleTests : IDisposable
         Assert.Equal([Path.Combine(input, "a.csv"), Path.Combine(input, "b.log")], found);
     }
 
-    // Two file workflows in one folder must never read each other's files: a snapshot would be replaced by the wrong rows.
+    // Two file workflows in one folder must never read each other's files: one would store the other's rows.
     [Fact]
     public void Plain_files_go_to_the_file_workflows_whose_match_takes_them()
     {

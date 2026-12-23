@@ -175,7 +175,7 @@ internal sealed class Extraction
             XlsxWorkbook book;
             try
             {
-                book = XlsxWorkbook.Open(input);
+                book = XlsxWorkbook.Open(input, _workflow.Parse.DecimalComma());
             }
             catch (Exception ex) when (ex is InvalidDataException or IOException or System.Xml.XmlException)
             {
@@ -283,10 +283,10 @@ internal sealed class Extraction
 
             using FbmpResults results = _session.ParseInputs(pendingInputs);
             int batchCount = results.BatchCount;
-            var batchesByInput = new List<FbmpBatchView>?[pendingFiles.Count];
+            var batchesByInput = new List<RecordBatchView>?[pendingFiles.Count];
             for (int b = 0; b < batchCount; b++)
             {
-                FbmpBatchView view = results.GetBatch(b);
+                RecordBatchView view = RecordBatchView.Of(results.GetBatch(b));
                 int idx = (int)view.InputIndex;
                 if ((uint)idx < (uint)batchesByInput.Length)
                 {
@@ -306,7 +306,7 @@ internal sealed class Extraction
                 }
                 string? sha = _workflow.Audit.HashFiles ? HashInPlace(pf, route) : null;
                 FbmpInputStats? input = i < inputStats.Count ? inputStats[i] : null;
-                IReadOnlyList<FbmpBatchView> fileBatches = (IReadOnlyList<FbmpBatchView>?)batchesByInput[i] ?? [];
+                IReadOnlyList<RecordBatchView> fileBatches = (IReadOnlyList<RecordBatchView>?)batchesByInput[i] ?? [];
                 ReportInput(pf, route, results, overallStatus, fileBatches, input, sha);
             }
 
@@ -526,15 +526,13 @@ internal sealed class Extraction
     /// <summary>Sends one input's parsed batches to the report and records its result. False if the report stopped.</summary>
     private bool ReportInput(
         FbmeFileRecord f, FileRoute route, FbmpResults results, FbmpStatus overallStatus,
-        IReadOnlyList<FbmpBatchView>? batches, FbmpInputStats? input, string? sha)
+        IReadOnlyList<RecordBatchView>? batches, FbmpInputStats? input, string? sha)
     {
         // fbmp reports a bad input (for example a CRC mismatch) in the input's status, while the
         // overall status can stay Ok, so both are checked.
         FbmpStatus status = overallStatus != FbmpStatus.Ok ? overallStatus : input?.Status ?? FbmpStatus.Ok;
         FileSource source = FileKey.Of(f).Source with { Terminal = _terminalOf(ArchivePath.Local(f.SourceFile)) };
-        bool written = status == FbmpStatus.Ok && (batches is not null
-            ? _sink.Write(results, batches, source)
-            : _sink.Write(results, source));
+        bool written = status == FbmpStatus.Ok && _sink.Write(results, batches ?? RecordBatchView.All(results), source);
         _onFile(new FileResult
         {
             Archive = ArchivePath.Local(f.SourceFile),

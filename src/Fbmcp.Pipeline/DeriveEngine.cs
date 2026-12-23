@@ -6,12 +6,11 @@ using System.Text;
 using System.Text.RegularExpressions;
 using Fbmcp.Config.Model;
 using Fbmcp.Pipeline.Segments;
-using Fbmp;
 
 namespace Fbmcp.Pipeline;
 
 /// <summary>
-/// Evaluates <c>derive[]</c> entries (schemaVersion 5) per row in config order.
+/// Evaluates <c>derive[]</c> entries per row in config order.
 /// Supports reading from parsed attributes, file/archive/path/sheet names (cached per <see cref="FileSource"/>),
 /// lookup maps, regex rules, numeric range buckets, and safe arithmetic expressions.
 /// </summary>
@@ -22,14 +21,14 @@ internal sealed class DeriveEngine
     private FileSource? _cachedSource;
     private string?[] _sourceValues = [];
 
-    public DeriveEngine(IReadOnlyList<DeriveConfig> entries)
+    public DeriveEngine(IReadOnlyList<DeriveConfig> entries, bool decimalComma = false)
     {
         _entries = new Entry[entries.Count];
         var names = new List<string>(entries.Count);
         var byName = new Dictionary<string, int>(StringComparer.Ordinal);
         for (int i = 0; i < entries.Count; i++)
         {
-            _entries[i] = new Entry(entries[i], i, byName);
+            _entries[i] = new Entry(entries[i], i, byName, decimalComma);
             names.Add(entries[i].Name);
             byName[entries[i].Name] = i;
         }
@@ -39,7 +38,7 @@ internal sealed class DeriveEngine
     public int Count => _entries.Length;
     public IReadOnlyList<string> Names { get; }
 
-    public void Evaluate(in FbmpBatchView batch, int rowIndex, FileSource source, string?[] output)
+    public void Evaluate(in RecordBatchView batch, int rowIndex, FileSource source, string?[] output)
     {
         string?[]? sourceVals = GetSourceValues(source);
         int begin = batch.AttrBegin(rowIndex), n = batch.AttrCount(rowIndex);
@@ -77,13 +76,18 @@ internal sealed class DeriveEngine
 
     private sealed class Entry
     {
-        private enum SourceKind { Attr, File, Archive, Path, Sheet, Expr }
+        private enum SourceKind { Attr, File, Archive, Path, Sheet, Expr, DateDiffDays }
 
         private readonly int _index;
+        private readonly bool _decimalComma;
         private readonly SourceKind _sourceKind;
         private readonly string? _sourceAttrName;
         private readonly byte[]? _sourceAttrBytes;
         private readonly int _sourceDerivedIndex = -1;
+        private readonly byte[]? _dateFromBytes;
+        private readonly int _dateFromDerivedIndex = -1;
+        private readonly byte[]? _dateToBytes;
+        private readonly int _dateToDerivedIndex = -1;
         private readonly Regex? _sourceRegex;
         private readonly Regex? _regex;
         private readonly Dictionary<string, string>? _map;
@@ -94,8 +98,9 @@ internal sealed class DeriveEngine
         private readonly string _fallback;
         private readonly int _maxLength;
 
-        public Entry(DeriveConfig config, int index, Dictionary<string, int> priorDerived)
+        public Entry(DeriveConfig config, int index, Dictionary<string, int> priorDerived, bool decimalComma)
         {
+            _decimalComma = decimalComma;
             _index = index;
             _regex = config.Regex is { Length: > 0 } re ? Compile(re) : null;
             _map = config.Map is { Count: > 0 } ? new Dictionary<string, string>(config.Map, StringComparer.Ordinal) : null;
@@ -147,6 +152,20 @@ internal sealed class DeriveEngine
                         (name, Encoding.UTF8.GetBytes(name), priorDerived.TryGetValue(name, out int idx) ? idx : -1))];
                 }
             }
+            else if (config.DateDiffDays is not null)
+            {
+                _sourceKind = SourceKind.DateDiffDays;
+                if (!priorDerived.TryGetValue(config.DateDiffDays.From, out _dateFromDerivedIndex))
+                {
+                    _dateFromDerivedIndex = -1;
+                    _dateFromBytes = Encoding.UTF8.GetBytes(config.DateDiffDays.From);
+                }
+                if (!priorDerived.TryGetValue(config.DateDiffDays.To, out _dateToDerivedIndex))
+                {
+                    _dateToDerivedIndex = -1;
+                    _dateToBytes = Encoding.UTF8.GetBytes(config.DateDiffDays.To);
+                }
+            }
         }
 
         public bool HasSourceCapture => _sourceKind is SourceKind.File or SourceKind.Archive or SourceKind.Path or SourceKind.Sheet;
@@ -167,9 +186,25 @@ internal sealed class DeriveEngine
             return PostProcess(value);
         }
 
-        public string? EvaluateRow(in FbmpBatchView batch, int begin, int attrCount, string?[] priorOutputs, string? cachedSource)
+        public string? EvaluateRow(in RecordBatchView batch, int begin, int attrCount, string?[] priorOutputs, string? cachedSource)
         {
             if (HasSourceCapture) return cachedSource;
+
+            if (_sourceKind == SourceKind.DateDiffDays)
+            {
+                ReadOnlySpan<byte> fromRaw = ReadAttrBytes(in batch, begin, attrCount, priorOutputs, _dateFromBytes ?? [], _dateFromDerivedIndex);
+                ReadOnlySpan<byte> toRaw = ReadAttrBytes(in batch, begin, attrCount, priorOutputs, _dateToBytes ?? [], _dateToDerivedIndex);
+                if (!TryParseDay(fromRaw, out DateOnly dFrom) || !TryParseDay(toRaw, out DateOnly dTo))
+                {
+                    return ApplyFallback("");
+                }
+                int days = dTo.DayNumber - dFrom.DayNumber;
+                if (_buckets.Length > 0)
+                {
+                    return BucketLabel(days) ?? ApplyFallback("");
+                }
+                return FinalizeString(days.ToString(CultureInfo.InvariantCulture));
+            }
 
             if (_sourceKind == SourceKind.Expr)
             {
@@ -180,7 +215,7 @@ internal sealed class DeriveEngine
                 for (int r = 0; r < m; r++)
                 {
                     ReadOnlySpan<byte> raw = ReadAttrBytes(in batch, begin, attrCount, priorOutputs, _exprRefs[r].KeyBytes, _exprRefs[r].DerivedIdx);
-                    if (!raw.IsEmpty && SegmentEncoder.TryNumber(raw, out double num) && double.IsFinite(num))
+                    if (!raw.IsEmpty && SegmentEncoder.TryNumber(raw, _decimalComma, out double num) && double.IsFinite(num))
                     {
                         vals[r] = num;
                         pres[r] = true;
@@ -194,7 +229,9 @@ internal sealed class DeriveEngine
                 {
                     return BucketLabel(res) ?? ApplyFallback("");
                 }
-                return FinalizeString(res.ToString("G15", CultureInfo.InvariantCulture));
+                // Written as the files write numbers, so it is read back the same way.
+                string text = res.ToString("G15", CultureInfo.InvariantCulture);
+                return FinalizeString(_decimalComma ? text.Replace('.', ',') : text);
             }
 
             ReadOnlySpan<byte> attrBytes = _sourceDerivedIndex >= 0
@@ -214,7 +251,7 @@ internal sealed class DeriveEngine
                 value = MatchRule(value);
             if (_buckets.Length > 0 && value.Length > 0)
             {
-                if (SegmentEncoder.TryNumber(Encoding.UTF8.GetBytes(value), out double num))
+                if (SegmentEncoder.TryNumber(Encoding.UTF8.GetBytes(value), _decimalComma, out double num))
                     value = BucketLabel(num) ?? "";
                 else
                     value = "";
@@ -251,15 +288,32 @@ internal sealed class DeriveEngine
             return null;
         }
 
+        private static bool TryParseDay(ReadOnlySpan<byte> utf8, out DateOnly day)
+        {
+            day = default;
+            if (utf8.IsEmpty) return false;
+            string s = Encoding.UTF8.GetString(utf8).Trim();
+            if (s.Length >= 10 && DateOnly.TryParseExact(s[..10], "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out day))
+                return true;
+            if (DateOnly.TryParse(s, CultureInfo.InvariantCulture, DateTimeStyles.None, out day))
+                return true;
+            if (DateTimeOffset.TryParse(s, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out DateTimeOffset dto))
+            {
+                day = DateOnly.FromDateTime(dto.UtcDateTime);
+                return true;
+            }
+            return false;
+        }
+
         private static ReadOnlySpan<byte> ReadAttrBytes(
-            in FbmpBatchView batch, int begin, int attrCount, string?[] priorOutputs, byte[] keyBytes, int derivedIdx)
+            in RecordBatchView batch, int begin, int attrCount, string?[] priorOutputs, byte[] keyBytes, int derivedIdx)
         {
             if (derivedIdx >= 0)
                 return priorOutputs[derivedIdx] is { } s ? Encoding.UTF8.GetBytes(s) : ReadOnlySpan<byte>.Empty;
             return FindBatchAttr(in batch, begin, attrCount, keyBytes);
         }
 
-        private static ReadOnlySpan<byte> FindBatchAttr(in FbmpBatchView batch, int begin, int attrCount, byte[] keyBytes)
+        private static ReadOnlySpan<byte> FindBatchAttr(in RecordBatchView batch, int begin, int attrCount, byte[] keyBytes)
         {
             for (int k = 0; k < attrCount; k++)
             {

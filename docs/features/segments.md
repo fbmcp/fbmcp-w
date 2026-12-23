@@ -23,7 +23,7 @@ Set `FBMCP_SEGMENTS=0` to turn segments off. Then fbmdr sends JSON rows to `/ing
 
 The encoder reads fbmp's columnar batches directly. It makes no string per row and no JSON.
 
-- **Columns**, compressed with zstd level 1: the row count and which rows have a time; times and line numbers as varint deltas; fbmp's flags; raw line lengths and bytes; one column per `report.attributes` entry, stored as a slice of the raw line where possible; one column per category.
+- **Columns** in one FC2 container, each section compressed with zstd level 1 on its own: which rows have a time and their times as varint deltas; line numbers and fbmp's flags; raw line lengths and bytes; one column per `report.attributes` entry and one per category. A column of few distinct values is dictionary-encoded, and a numeric one is stored as float64 with its range, so fbmcp-c reads one column, or a column's range, without the rest (fbmcp-c docs/segment-format.md).
 - **Metadata**, not compressed so fbmcp-c can read it directly: terminal, archive, inner archive and file path; row counts and time range; each attribute's set of values when there are at most 32; matched rows per minute; and for numeric attribute values, per-minute count, min, max, sum, first and last.
 
 ## Sending
@@ -36,7 +36,7 @@ The encoder reads fbmp's columnar batches directly. It makes no string per row a
 
 The run's report statistics list the segments as a reporter named `fbmcp-c segments`.
 
-A snapshot workflow's run ends with a commit or an abort to `/ingest/snapshots` after every segment is acknowledged. See [datasets.md](datasets.md).
+A `dedupe` workflow's segments are stored as sent; fbmcp-c drops repeated rows once the run has ended. See [datasets.md](datasets.md).
 
 ## Dependency
 

@@ -57,6 +57,21 @@ internal sealed partial class FakeApi : HttpMessageHandler
     public Dictionary<string, List<RemoteRunEvent>> Events { get; } = new(StringComparer.Ordinal);
     public SortedDictionary<long, JsonObject> Audit { get; } = [];
 
+    /// <summary>The stored cursor of each source workflow, as fbmcp-c keeps it.</summary>
+    public Dictionary<string, SourceCursorDocument> SourceCursors { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>The run holding each source's read lease.</summary>
+    public Dictionary<string, string> SourceLeases { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Workflows another agent reads now: their lease is refused (409).</summary>
+    public HashSet<string> SourcesBusy { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>How many cursor saves answer 409 (rows not stored yet) before one is taken.</summary>
+    public int SourceRowsPending { get; set; }
+
+    /// <summary>The rows each cursor save said the run sent.</summary>
+    public List<long?> SourceSavedRows { get; } = [];
+
     public void FailNext(int count, HttpStatusCode status)
     {
         lock (_gate)
@@ -218,6 +233,39 @@ internal sealed partial class FakeApi : HttpMessageHandler
             foreach (RemoteRunEvent e in batch.Events.Where(e => list.All(x => x.Seq != e.Seq))) list.Add(e);
             return new HttpResponseMessage(HttpStatusCode.NoContent);
         }
+        if ((m = SourceLeasePath().Match(path)).Success)
+        {
+            string wf = m.Groups[1].Value;
+            if (request.Method == HttpMethod.Delete)
+            {
+                string runId = request.RequestUri!.Query.Replace("?runId=", "", StringComparison.Ordinal);
+                if (SourceLeases.GetValueOrDefault(wf) == runId) SourceLeases.Remove(wf);
+                return new HttpResponseMessage(HttpStatusCode.NoContent);
+            }
+            if (SourcesBusy.Contains(wf)) return new HttpResponseMessage(HttpStatusCode.Conflict) { Content = new StringContent("busy (fake)") };
+            var take = JsonSerializer.Deserialize(body!, RemoteJsonContext.Default.SourceLeaseRequest)!;
+            SourceLeases[wf] = take.RunId;
+            return Json(new SourceLease
+            {
+                RunId = take.RunId, LeaseSeconds = LeaseSeconds, ExpiresAt = DateTimeOffset.UtcNow.AddSeconds(LeaseSeconds),
+                Cursor = SourceCursors.GetValueOrDefault(wf),
+            }, RemoteJsonContext.Default.SourceLease);
+        }
+        if ((m = SourceCursorPath().Match(path)).Success)
+        {
+            string wf = m.Groups[1].Value;
+            var save = JsonSerializer.Deserialize(body!, RemoteJsonContext.Default.SourceCursorSave)!;
+            if (SourceLeases.GetValueOrDefault(wf) != save.RunId) return new HttpResponseMessage(HttpStatusCode.PreconditionFailed);
+            if (SourceRowsPending > 0)
+            {
+                SourceRowsPending--;
+                return new HttpResponseMessage(HttpStatusCode.Conflict);
+            }
+            SourceSavedRows.Add(save.Rows);
+            SourceCursors[wf] = new SourceCursorDocument { Fingerprint = save.Fingerprint, Cursor = save.Cursor, RunId = save.RunId };
+            SourceLeases.Remove(wf);
+            return new HttpResponseMessage(HttpStatusCode.NoContent);
+        }
         if (path == "audit/batches")
         {
             var batch = JsonSerializer.Deserialize(body!, RemoteJsonContext.Default.AuditBatch)!;
@@ -253,4 +301,6 @@ internal sealed partial class FakeApi : HttpMessageHandler
     [GeneratedRegex("^work/([^/]+)/claim$")] private static partial Regex ClaimPath();
     [GeneratedRegex("^work/([^/]+)/lease$")] private static partial Regex LeasePath();
     [GeneratedRegex("^runs/([^/]+)/events$")] private static partial Regex EventsPath();
+    [GeneratedRegex("^workflows/([^/]+)/source/lease$")] private static partial Regex SourceLeasePath();
+    [GeneratedRegex("^workflows/([^/]+)/source/cursor$")] private static partial Regex SourceCursorPath();
 }

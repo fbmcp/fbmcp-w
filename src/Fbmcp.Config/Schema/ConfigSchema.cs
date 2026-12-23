@@ -112,6 +112,20 @@ public static class ConfigSchema
                 },
             };
         }
+        else if (type == typeof(List<string>) && prop?.Name == "key" && prop.DeclaringType == typeof(DatasetConfig))
+        {
+            schema = new JsonObject
+            {
+                ["oneOf"] = new JsonArray(
+                    (JsonNode)new JsonObject { ["type"] = "string" },
+                    (JsonNode)new JsonObject { ["type"] = "array", ["items"] = new JsonObject { ["type"] = "string" }, ["minItems"] = 1 },
+                    (JsonNode)new JsonObject { ["type"] = "null" }),
+            };
+        }
+        else if (prop?.Name == "decimal" && prop.DeclaringType == typeof(ParseConfig))
+        {
+            schema = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray(".", ","), ["default"] = "." };
+        }
         else if (type == typeof(JsonObject))
         {
             schema = new JsonObject { ["type"] = "object" };

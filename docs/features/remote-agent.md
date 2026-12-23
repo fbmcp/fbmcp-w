@@ -13,6 +13,7 @@ With `remote.enabled: true`, `fbmcp serve` makes fbmcp-w an agent of fbmcp-c. It
 | `POST /runs/{runId}/events` | The run's events in order, in batches; the last is `run.result`. |
 | `GET/PUT /workflows/{id}/config[/{revision}]` | Config sync. |
 | `POST /audit/batches` | A copy of the audit entries. |
+| `POST`/`DELETE /workflows/{id}/source/lease`, `PUT /workflows/{id}/source/cursor` | The read lease and cursor of a workflow that reads an API or a database ([sources.md](sources.md)). |
 
 Every call carries `Authorization: Bearer <token>` or an API key header (`remote.auth`). The token comes from `${env:…}` and never appears in logs, errors, the audit trail or the User-Agent. 408, 429, 5xx and network errors are retried with backoff; 401 and 403 are not.
 
@@ -41,6 +42,8 @@ When fbmcp-c does not answer, the agent waits 2 seconds, then doubles the pause 
   "archives": ["/data/inbox/setup.zip"], "sets": ["parse.options.maxRecords=1000"],
   "requestedBy": "alice", "requestId": "r-9" }
 ```
+
+A work item for a workflow that reads a source has an empty `archives` list ([sources.md](sources.md)).
 
 fbmcp-w never downloads archives. The paths must already be readable on the agent machine, on a local disk or a mounted share. The audit trail records remote work with `remote:<requestedBy>` as the actor, and the names of the `sets`, not their values.
 

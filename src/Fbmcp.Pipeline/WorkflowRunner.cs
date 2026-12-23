@@ -28,6 +28,11 @@ public static class WorkflowRunner
     /// <summary>How often a run reads the process's CPU and memory.</summary>
     public static readonly TimeSpan ResourceInterval = TimeSpan.FromSeconds(3);
 
+    /// <summary>
+    /// Runs a workflow and returns its result; bad input and library errors make a failed result, not an exception.
+    /// Throws <see cref="SourceBusyException"/>, before any run begins, when the workflow's source is being read by
+    /// another run (docs/features/sources.md).
+    /// </summary>
     public static RunResult Run(RunRequest request, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -39,6 +44,11 @@ public static class WorkflowRunner
         if (request.Api is { } api)
         {
             workflow = api.Attach(workflow);
+        }
+        if (workflow.Source is not null)
+        {
+            // An API or a database instead of archives (docs/features/sources.md).
+            return SourceRunner.Run(request, workflow, cancellationToken);
         }
 
         string runId = request.RunId ?? RunIds.New();
@@ -66,8 +76,6 @@ public static class WorkflowRunner
             RunId = runId,
         };
         string? error = null;
-        // A snapshot run ends with a commit or an abort to fbmcp-c (docs/features/datasets.md).
-        Segments.SegmentTarget? snapshot = null;
         Segments.SegmentTarget? runReport = null;
         DateTimeOffset started = DateTimeOffset.UtcNow;
 
@@ -161,43 +169,9 @@ public static class WorkflowRunner
                 }
                 var toRead = paths.Where(p => terminalOf[p] is not null).ToList();
 
-                DeriveEngine? deriveEngine = workflow.Derive is { Count: > 0 } deriveCfg ? new DeriveEngine(deriveCfg) : null;
-                IReadOnlyList<string> reportAttrs = ReportColumns.Attributes(workflow.Report);
-                IReadOnlyList<string>? derivedNames = deriveEngine?.Names;
-                string fbmdrConfig = NativeMapping.ToFbmdrConfig(workflow.Report, request.Workflow.ResolvePath, standardColumns: true, derivedNames);
-                // Rows for fbmcp-c travel as segments; fbmdr keeps the other destinations (docs/features/segments.md).
-                if (request.ReportRun && request.Sandbox is null) runReport = Segments.SegmentRoute.Runs(fbmdrConfig);
-                (Segments.SegmentTarget? segmentTarget, string? otherReporters) = Segments.SegmentRoute.Split(fbmdrConfig);
-                if (workflow.Dataset is { Mode: DatasetMode.Snapshot } && request.Sandbox is null)
-                {
-                    snapshot = Segments.SegmentRoute.Snapshot(fbmdrConfig);
-                }
-                string? summaryConfig = ReportColumns.SummaryFbmdrConfig(workflow, request.Workflow.ResolvePath);
-                string? categoriesConfig = ReportColumns.CategoriesFbmdrConfig(workflow, request.Workflow.ResolvePath);
-                if (otherReporters is not null) CreateOutputFolders(otherReporters);
-                if (summaryConfig is not null) CreateOutputFolders(summaryConfig);
-                if (categoriesConfig is not null) CreateOutputFolders(categoriesConfig);
-                string? ruleRowsConfig = ReportColumns.RuleRowsFbmdrConfig(workflow, request.Workflow.ResolvePath);
-                string? ruleSummaryConfig = ReportColumns.RuleSummaryFbmdrConfig(workflow, request.Workflow.ResolvePath);
-                if (ruleRowsConfig is not null) CreateOutputFolders(ruleRowsConfig);
-                if (ruleSummaryConfig is not null) CreateOutputFolders(ruleSummaryConfig);
-                using OutputLocks locks = OutputLocks.Acquire([otherReporters, summaryConfig, categoriesConfig, ruleRowsConfig, ruleSummaryConfig]);
-                var aggregator = new SummaryAggregator(workflow.Summary.GroupBy);
-                var categoryAggregator = new CategoryAggregator(workflow.Categories.Entries);
-                RuleCollector? ruleCollector = workflow.Rules is { Entries.Count: > 0 } ruleConfig ? new RuleCollector(ruleConfig) : null;
-                IReadOnlyList<string> allAttrs = [.. reportAttrs, .. (derivedNames ?? []), .. categoryAggregator.Names];
-                // Measures go to fbmcp-c next to the segments; the sandbox sends nothing (docs/features/measures.md).
-                Measures.MeasureAggregator? measures = request.Sandbox is null
-                    ? Measures.MeasureAggregator.For(workflow.Dataset, allAttrs) : null;
-                if (measures is not null && segmentTarget is null)
-                {
-                    if (Segments.SegmentRoute.Snapshot(fbmdrConfig) is not null)
-                        warnings.Add("dataset measures are not sent: they travel with segments, and FBMCP_SEGMENTS=0 turns segments off");
-                    measures = null;
-                }
-                using var sink = new ReportSink(otherReporters, workflow.Bridge, row, aggregator, segmentTarget,
-                    reportAttrs, categoryAggregator, request.FbmdrLicensePath, ruleCollector,
-                    request.Sandbox?.Explain, measures, deriveEngine);
+                using var plan = new ReportPlan(workflow, request, row, warnings);
+                runReport = plan.RunReport;
+                ReportSink sink = plan.Sink;
                 using CancellationTokenRegistration onCancel = cancellationToken.Register(() =>
                 {
                     cancel.Cancel();
@@ -210,17 +184,32 @@ public static class WorkflowRunner
                 IReadOnlyList<FbmeFileRecord> archiveRecords = toRead.Count > 0 ? extraction.Run(toRead) : [];
                 events.Emit(RunEventTypes.StageFinished, new JsonObject { ["stage"] = "extract" });
 
-                ReportStats stats = sink.Complete();
-                report = ToReportResult(stats);
-                foreach (string d in sink.UniqueDimensions)
+                // Groups without matches are listed too, so "nothing found" differs from "not checked".
+                bool perFile = workflow.Summary.GroupBy.Contains("file");
+                ReportOutputs outputs = plan.Finish(aggregator =>
                 {
-                    warnings.Add($"dataset.fields.{d}: almost every row has its own value, so its breakdown has a group per row; is it an id?");
-                }
+                    foreach (string p in toRead)
+                    {
+                        if (!perFile)
+                        {
+                            aggregator.Seed(terminalOf[p]!, p, "");
+                            continue;
+                        }
+                        lock (files)
+                        {
+                            foreach (FileResult f in files.Where(f => f.Archive == p && f.Ok))
+                            {
+                                aggregator.Seed(terminalOf[p]!, p, f.Path);
+                            }
+                        }
+                    }
+                }, warnings);
+                report = outputs.Report;
                 events.Emit(RunEventTypes.StageFinished, new JsonObject
                 {
                     ["stage"] = "report",
-                    ["rowsOut"] = stats.RowsOut,
-                    ["rowsRejected"] = stats.RowsRejected,
+                    ["rowsOut"] = outputs.Stats.RowsOut,
+                    ["rowsRejected"] = outputs.Stats.RowsRejected,
                 });
 
                 archives.AddRange(paths.Select(p => new ArchiveResult
@@ -233,52 +222,11 @@ public static class WorkflowRunner
                     Files = files.Count(f => f.Archive == p),
                     Terminal = terminalOf[p],
                 }));
-
-                // Groups without matches are listed too, so "nothing found" differs from "not checked".
-                bool perFile = workflow.Summary.GroupBy.Contains("file");
-                foreach (string p in toRead)
-                {
-                    if (!perFile)
-                    {
-                        aggregator.Seed(terminalOf[p]!, p, "");
-                        continue;
-                    }
-                    lock (files)
-                    {
-                        foreach (FileResult f in files.Where(f => f.Archive == p && f.Ok))
-                        {
-                            aggregator.Seed(terminalOf[p]!, p, f.Path);
-                        }
-                    }
-                }
-                summary = aggregator.Rows();
-                categories = categoryAggregator.Rows();
-                if (summaryConfig is not null)
-                {
-                    summaryReport = ToReportResult(SummaryReport.Write(summaryConfig, row, summary, request.FbmdrLicensePath));
-                }
-                if (categoriesConfig is not null)
-                {
-                    categoriesReport = ToReportResult(CategoryReport.Write(categoriesConfig, row, categories, request.FbmdrLicensePath));
-                }
-                if (ruleCollector is not null)
-                {
-                    // Rules see every step line only now: instances never span runs (docs/features/rules.md).
-                    RuleOutputs ruleOutputs = RuleOutputs.Evaluate(ruleCollector);
-                    rules = new RulesResult
-                    {
-                        Rules = ruleOutputs.Counters,
-                        Summary = ruleOutputs.Summary,
-                        RowsReport = ruleRowsConfig is null ? null
-                            : ToReportResult(RuleReport.WriteRows(ruleRowsConfig, row, ruleOutputs.Instances, request.FbmdrLicensePath)),
-                        SummaryReport = ruleSummaryConfig is null ? null
-                            : ToReportResult(RuleReport.WriteSummary(ruleSummaryConfig, row, ruleOutputs.Summary, request.FbmdrLicensePath)),
-                        // Rule rows go to fbmcp-c with the match rows, as rule segments (docs/features/rules.md).
-                        Segments = segmentTarget is null || ruleOutputs.Instances.Count == 0 ? null
-                            : ToReporterResult("fbmcp-c rule segments",
-                                Segments.RuleSegmentEncoder.Send(segmentTarget, row, ruleOutputs.Instances)),
-                    };
-                }
+                summary = outputs.Summary;
+                categories = outputs.Categories;
+                summaryReport = outputs.SummaryReport;
+                categoriesReport = outputs.CategoriesReport;
+                rules = outputs.Rules;
                 if (toRead.Count == 0)
                 {
                     error = "no archive has a terminal, and terminal.onMissing is fail";
@@ -329,30 +277,6 @@ public static class WorkflowRunner
             : fileList.Any(f => !f.Ok) || archives.Any(a => a.Status != "Ok") ? RunStatus.PartiallySucceeded
             : RunStatus.Succeeded;
 
-        if (snapshot is not null)
-        {
-            // Only a whole run may replace the last snapshot: a partial one is aborted like a failed one, and so is a run
-            // that read no file (a renamed sheet, an empty folder), which would otherwise empty the workflow.
-            bool whole = status == RunStatus.Succeeded && fileList.Any(f => f.Ok);
-            long? sent = report?.Reporters.FirstOrDefault(r => r.Name == "fbmcp-c segments") is { } seg ? (long)seg.RowsWritten : null;
-            string outcome = whole ? Segments.SnapshotCommit.Commit : Segments.SnapshotCommit.Abort;
-            // Not the run's token: a cancelled run must still abort, or its rows stay next to the last snapshot.
-            string? failure = Segments.SnapshotCommit.Send(snapshot, row, outcome, whole ? sent : null, CancellationToken.None);
-            events.Emit(RunEventTypes.SnapshotEnded, new JsonObject { ["outcome"] = outcome, ["rows"] = sent, ["error"] = failure });
-            if (failure is not null)
-            {
-                if (whole)
-                {
-                    status = RunStatus.Failed;
-                    error ??= failure;
-                }
-                else
-                {
-                    warnings.Add(failure + "; fbmcp-c removes the run's rows later");
-                }
-            }
-        }
-
         resources.Sample();
         resources.Dispose();
         DateTimeOffset finished = DateTimeOffset.UtcNow;
@@ -382,7 +306,14 @@ public static class WorkflowRunner
             Error = error ?? (status == RunStatus.Failed ? "every file failed" : null),
             Warnings = warnings,
         };
-        WriteRunRecord(request, result, runDir);
+        Publish(request, result, row, runReport, events);
+        return result;
+    }
+
+    /// <summary>Writes run.json, sends the run report when there is one, and emits run.finished.</summary>
+    internal static void Publish(RunRequest request, RunResult result, RowContext row, Segments.SegmentTarget? runReport, Events events)
+    {
+        WriteRunRecord(request, result, result.RunDirectory);
         if (runReport is not null)
         {
             // A failed send is logged, never the run's failure; the run's own result stays as it is.
@@ -391,16 +322,15 @@ public static class WorkflowRunner
         }
         events.Emit(RunEventTypes.RunFinished, new JsonObject
         {
-            ["status"] = JsonSerializer.SerializeToNode(status, PipelineJsonContext.Default.RunStatus),
-            ["files"] = fileList.Count,
-            ["filesFailed"] = fileList.Count(f => !f.Ok),
-            ["rowsOut"] = report?.RowsOut,
+            ["status"] = JsonSerializer.SerializeToNode(result.Status, PipelineJsonContext.Default.RunStatus),
+            ["files"] = result.Files.Count,
+            ["filesFailed"] = result.Files.Count(f => !f.Ok),
+            ["rowsOut"] = result.Report?.RowsOut,
             ["error"] = result.Error,
         });
-        return result;
     }
 
-    private static RunStats StatsOf(List<FileResult> files, List<ArchiveResult> archives, ReportResult? report, TimeSpan took, ResourceSampler resources)
+    internal static RunStats StatsOf(List<FileResult> files, List<ArchiveResult> archives, ReportResult? report, TimeSpan took, ResourceSampler resources)
     {
         (double? cpuAvg, double? cpuPeak, long? ramPeak) = resources.Summary();
         ulong rows = report?.RowsOut ?? 0;
@@ -420,24 +350,7 @@ public static class WorkflowRunner
         };
     }
 
-    /// <summary>fbmdr does not create folders for its output files.</summary>
-    private static void CreateOutputFolders(string fbmdrConfig)
-    {
-        if (JsonNode.Parse(fbmdrConfig)?["reporters"] is not JsonArray reporters) return;
-        foreach (JsonObject reporter in reporters.OfType<JsonObject>())
-        {
-            foreach (string key in new[] { "path", "dead_letter_path" })
-            {
-                if (reporter[key] is JsonValue v && v.TryGetValue(out string? p) && Path.IsPathFullyQualified(p)
-                    && Path.GetDirectoryName(p) is { Length: > 0 } dir)
-                {
-                    Directory.CreateDirectory(dir);
-                }
-            }
-        }
-    }
-
-    private static ReportResult ToReportResult(ReportStats s) => new()
+    internal static ReportResult ToReportResult(ReportStats s) => new()
     {
         BytesIn = s.BytesIn,
         RecordsIn = s.RecordsIn,
@@ -456,7 +369,7 @@ public static class WorkflowRunner
         }).ToList(),
     };
 
-    private static ReporterResult ToReporterResult(string name, Fbmdr.ReporterStats s) => new()
+    internal static ReporterResult ToReporterResult(string name, Fbmdr.ReporterStats s) => new()
     {
         Name = name,
         RowsWritten = s.RowsWritten,
@@ -479,7 +392,7 @@ public static class WorkflowRunner
         File.Move(temp, path, overwrite: true);
     }
 
-    private sealed class Events(IRunObserver? observer, string runId)
+    internal sealed class Events(IRunObserver? observer, string runId)
     {
         public void Emit(string type, JsonObject data) => observer?.OnEvent(new RunEvent(type, runId, DateTimeOffset.UtcNow, data));
     }

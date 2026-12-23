@@ -58,6 +58,8 @@ public class NativeVersionTests
         Assert.NotNull(expected);
         NativeVersions actual = NativeLibraries.GetVersions();
         Assert.Null(NativeLibraries.CompareVersions(expected, actual));
+        Assert.Equal(expected.Fbma, NativeLibraries.LoadSource(NativeLibraries.FbmaName));
+        Assert.Equal(expected.Fbmq, NativeLibraries.LoadSource(NativeLibraries.FbmqName));
     }
 
     [Fact]

@@ -3,7 +3,6 @@
 
 using System.Text;
 using Fbmcp.Config.Model;
-using Fbmp;
 
 namespace Fbmcp.Pipeline.Rules;
 
@@ -84,12 +83,12 @@ internal sealed class RuleCollector
     public IReadOnlyDictionary<string, long> LastTs => _lastTs;
 
     /// <summary>Reads the step lines of one file's batches.</summary>
-    public void Add(IReadOnlyList<FbmpBatchView> batches, FileSource source)
+    public void Add(IReadOnlyList<RecordBatchView> batches, FileSource source)
     {
         long last = long.MinValue;
         for (int b = 0; b < batches.Count; b++)
         {
-            FbmpBatchView batch = batches[b];
+            RecordBatchView batch = batches[b];
             if (!batch.HasTags)
             {
                 continue;
@@ -127,7 +126,7 @@ internal sealed class RuleCollector
     }
 
     /// <summary>The value of attribute <paramref name="key"/> of record <paramref name="i"/>, or null.</summary>
-    internal static string? Attr(in FbmpBatchView batch, int i, byte[] key)
+    internal static string? Attr(in RecordBatchView batch, int i, byte[] key)
     {
         int begin = batch.AttrBegin(i), n = batch.AttrCount(i);
         for (int k = 0; k < n; k++)
@@ -176,7 +175,7 @@ internal sealed class RuleCollector
         public List<RuleHit> Hits { get; } = [];
         public RuleCounts Counts { get; } = new();
 
-        public void Add(in FbmpBatchView batch, int i, bool hasTime, uint steps, FileSource source)
+        public void Add(in RecordBatchView batch, int i, bool hasTime, uint steps, FileSource source)
         {
             if (!hasTime)
             {
@@ -217,7 +216,7 @@ internal sealed class RuleCollector
         }
 
         /// <summary>The key's values joined by U+001F, or null when an attribute is missing.</summary>
-        private string? Key(in FbmpBatchView batch, int i, FileSource source)
+        private string? Key(in RecordBatchView batch, int i, FileSource source)
         {
             if (_by.Length == 0) return "";
             _key.Clear();

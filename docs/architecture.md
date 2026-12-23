@@ -9,7 +9,7 @@ flowchart LR
   op(["Operator or scheduler"])
   subgraph machine["The machine with the archives"]
     fbmcp["fbmcp<br/>CLI or serve"]
-    libs["libfbme, libfbmp, libfbmdr, libzstd<br/>(native, same process)"]
+    libs["libfbme, libfbmp, libfbma, libfbmq,<br/>libfbmdr, libzstd<br/>(native, same process)"]
     in[("Archives, plain files, workbooks")]
     cfg[("Instance config, workflow configs, licenses")]
     out[("Run folders, run.json,<br/>local reports, backups")]
@@ -17,6 +17,7 @@ flowchart LR
   end
   c["fbmcp-c<br/>agent and ingest APIs"]
   sinks[("CSV, JSON, XLSX, SQLite,<br/>DuckDB, other HTTP APIs")]
+  sources[("Source APIs and databases")]
 
   op --> fbmcp
   fbmcp --> libs
@@ -25,9 +26,10 @@ flowchart LR
   fbmcp --> out
   fbmcp --> trail
   fbmcp -- "outbound HTTPS: config, work,<br/>leases, events, audit" --> c
-  fbmcp -- "segments, measures, snapshots, run reports" --> c
+  fbmcp -- "segments, measures, run reports" --> c
   libs -- "fbmdr http reporter" --> c
   libs --> sinks
+  sources -- "fbma: HTTPS, fbmq: SQL" --> libs
 ```
 
 fbmcp-w works with or without fbmcp-c. Without it, fbmcp-w runs from the command line or on a timer and fbmdr writes to local files or databases.
@@ -36,10 +38,10 @@ fbmcp-w works with or without fbmcp-c. Without it, fbmcp-w runs from the command
 
 | Part | Responsibility |
 |---|---|
-| Native interop | Finds and loads fbme, fbmp, fbmdr and libzstd, checks their versions, and wraps every native handle safely. |
+| Native interop | Finds and loads fbme, fbmp, fbma, fbmq, fbmdr and libzstd, checks their versions, and wraps every native handle safely. |
 | Configuration | The instance and workflow config models, layers, secrets, canonical hash, history, validation and workflow policy. |
 | Audit | The hash-chained, signed trail: entry format, writer, verifier, export and config diffs. |
-| Pipeline | A run and a cycle: input checks, extraction, parsing, reporting, summaries, categories, measures, rules, outputs and backups. |
+| Pipeline | A run and a cycle: input checks, extraction, parsing, source reads, reporting, summaries, categories, measures, rules, outputs and backups. Every stage after parsing reads records only as `RecordBatchView`s ([record-batches.md](features/record-batches.md)). |
 | Remote | The agent side of fbmcp-c's API: config sync, the serve loop, claims and leases, run events, the work ledger and audit shipping. |
 | CLI | The `fbmcp` commands and exit codes. |
 
@@ -53,6 +55,7 @@ flowchart LR
   cycle["fbmcp cycle /<br/>scheduled cycles"] -- "once per workflow" --> R
   serve["fbmcp serve"] -- "once per claimed work item" --> R
   sandbox["fbmcp sandbox"] -. "same stages, explained" .-> R
+  sched["fbmcp serve<br/>source schedules"] -- "once per due source" --> R
 ```
 
 Inside a run:
@@ -62,18 +65,24 @@ flowchart TB
   R["Workflow run"] --> IG["Input checks<br/>paths, roots, hashes"]
   R --> TR["Terminal resolution"]
   R --> EX["Extraction<br/>fbme → fbmp"]
+  R -- "workflow with a source" --> SR["Source read<br/>fbma or fbmq"]
   EX -- "each parsed file" --> RS["Report sink"]
+  SR -- "each batch, copied" --> BR["Batch relay<br/>writer thread"]
+  BR -- "every batch waiting, in order" --> RS
+  SR -- "after success" --> CU[("Cursor")]
+  RS --> RC["Rules"]
   RS --> SE["Rows as segments<br/>to fbmcp-c"]
   RS --> ND["Rows as NDJSON<br/>to fbmdr"]
   RS --> SA["Summaries"]
   RS --> CA["Categories"]
   RS --> MA["Measures"]
-  RS --> RC["Rules"]
   R --> OBS["Run observers"]
   OBS --> AO["Audit trail"]
   OBS --> RO["fbmcp-c events"]
   R --> RJ[("run.json")]
 ```
+
+A workflow with a source skips input checks and extraction: the source runner reads the API or database and sends each batch to the same report sink ([sources.md](features/sources.md)). The batch relay copies each batch and writes the batches on its own thread, so reading and writing run at the same time. Both kinds of run share the report setup and the end of the run (`run.json`, run report).
 
 A run reports what happens through one observer interface. The audit observer writes to the trail, the remote observer streams events to fbmcp-c, and the service uses both.
 
@@ -102,6 +111,7 @@ sequenceDiagram
 - A run returns a result with a status and an error instead of throwing for bad input or a library error, and it always writes `run.json`. Only a failing audit trail stops it, because work must not go unrecorded.
 - The native libraries are configured through the config. A key left out behaves as the library does without it.
 - The agent makes outbound connections only and never listens on a port. Without TLS it talks only to a loopback address.
+- Source reads reach only the API hosts and databases the instance lists, through the instance's proxy if it has one.
 - Pulled configs are not trusted. The workflow policy checks them against the instance's allow-lists before they are written and before they run.
 - Release packages are NativeAOT binaries with source-generated JSON.
 

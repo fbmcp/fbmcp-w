@@ -11,6 +11,11 @@ In remote mode, workflow configs come from fbmcp-c. The workflow policy keeps a 
 | reporter `path`, `dead_letter_path`, `ca_file` | Must be under a listed folder, links followed. `-` (stdout) is allowed | `runtime.allowedOutputRoots`; `runtime.workDir` is always allowed |
 | reporter `url`, `proxy` | `https` (http only for localhost), and the host must be listed | `runtime.allowedReportHosts`; the host of `remote.baseUrl` is always allowed |
 | reporter `verify_tls` | Must not be `false` | none |
+| `source.api.url` | The host and port must be listed; plain http needs the second list too. No secret-looking query parameter in the URL | `runtime.allowedApiHosts`, `runtime.allowedHttpApiHosts` |
+| `source.api.headers`, `source.api.query` | Secret-looking names (auth, token, key, secret, password, cookie, signature, session) must be `${env:NAME}` | none |
+| `source.api.caFile` | Must be under a listed folder | `runtime.allowedOutputRoots`; `runtime.workDir` is always allowed |
+| `source.db.connection` (postgres) | Every host and port must be listed; no `service`, `servicefile` or `passfile`; a password must be `${env:NAME}` | `runtime.allowedConnections` |
+| `source.db.connection` (sqlite) | The file must be under a listed folder | `runtime.allowedInputRoots` |
 
 Some variables are never readable, whatever `allowedEnv` says:
 
@@ -27,7 +32,7 @@ A workflow never names the agent token. Before a run, fbmcp-w adds its own crede
 ## When it runs
 
 - When a config is pulled: a config that breaks the policy is rejected and never written.
-- Before every run: in `fbmcp serve` (work items and cycles), `fbmcp run`, `fbmcp cycle` and `fbmcp validate`. This is a second line of defence for files changed on disk.
+- Before every run: in `fbmcp serve` (work items, cycles and source schedules), `fbmcp run`, `fbmcp cycle` and `fbmcp validate`. This is a second line of defence for files changed on disk.
 
 The policy goes before the native checks, because those load `parse.plugins`. A local instance has no policy: its workflow files are written by its own operator.
 

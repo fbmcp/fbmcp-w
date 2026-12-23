@@ -247,9 +247,9 @@ public sealed class ValidatorTests : IDisposable
     }
 
     /// <summary>A csv workflow over student rows with the given dataset block and extra sections.</summary>
-    private static string StudentWorkflow(string dataset, string extra = "", int schemaVersion = 4) => $$"""
+    private static string StudentWorkflow(string dataset, string extra = "") => $$"""
         {
-          "schemaVersion": {{schemaVersion}},
+          "schemaVersion": 10,
           "id": "wf",
           "parse": { "parser": "csv", "settings": { "time_keys": "enrolled" } },
           "report": { "attributes": [ "student_id", "school", "name", "age" ], "reporters": [ { "type": "null" } ] },
@@ -265,7 +265,6 @@ public sealed class ValidatorTests : IDisposable
               "fields": { "student_id": "id", "school": "dimension", "name": "personal", "age": "measure" },
               "source": { "label": "School" } }
             """)));
-        HasError(Workflow(StudentWorkflow("""{ "shape": "records" }""", schemaVersion: 3)), "dataset", "schemaVersion 4");
     }
 
     [Fact]
@@ -305,12 +304,54 @@ public sealed class ValidatorTests : IDisposable
     }
 
     [Fact]
-    public void A_snapshot_needs_fbmcp_c_rows()
+    public void Dedupe_needs_fbmcp_c_rows_and_stored_fields()
     {
-        HasError(Workflow(StudentWorkflow("""{ "shape": "records", "mode": "snapshot" }""")), "dataset.mode", "/ingest/rows");
-        string toFbmcpC = StudentWorkflow("""{ "shape": "records", "mode": "snapshot" }""")
-            .Replace("""{ "type": "null" }""", """{ "type": "http", "url": "https://c.example/ingest/rows" }""");
-        Assert.DoesNotContain(Workflow(toFbmcpC), i => i.Path == "dataset.mode");
+        string ToFbmcpC(string w) => w.Replace("""{ "type": "null" }""", """{ "type": "http", "url": "https://c.example/ingest/rows" }""");
+        HasError(Workflow(StudentWorkflow("""{ "shape": "records", "dedupe": true }""")), "dataset.dedupe", "/ingest/rows");
+        Assert.Empty(Workflow(ToFbmcpC(StudentWorkflow("""
+            { "shape": "records", "dedupe": true, "key": "student_id", "fields": { "student_id": "id", "school": "dimension", "age": "measure" } }
+            """))));
+        // fbmcp-c computes the totals from the rows it stores: every measure, dimension and summary attribute must reach it.
+        var issues = Workflow(ToFbmcpC(StudentWorkflow("""
+            { "shape": "records", "dedupe": true, "fields": { "grade": "measure", "city": "dimension" } }
+            """, """
+            ,
+            "summary": { "groupBy": [ "terminal", "attrs.city" ] }
+            """)));
+        HasError(issues, "dataset.fields.grade", "computes the totals");
+        HasError(issues, "dataset.fields.city", "computes the totals");
+        HasError(issues, "summary.groupBy[1]", "computes the summary");
+        // fbmcp-c keeps each flow instance once: a rule must send its rows.
+        HasError(Workflow(ToFbmcpC(StudentWorkflow("""{ "shape": "records", "dedupe": true }""", """
+            ,
+            "rules": { "entries": [
+              { "name": "door", "kind": "duration", "rows": false,
+                "steps": [ { "filter": { "contains": "OPEN" } }, { "filter": { "contains": "CLOSED" } } ] } ] }
+            """))), "rules.entries[0].rows", "needs its rows");
+    }
+
+    [Fact]
+    public void A_key_may_be_a_list_of_fields()
+    {
+        Assert.Empty(Workflow(StudentWorkflow("""
+            { "shape": "measurements", "key": [ "@source", "school", "@time" ], "fields": { "school": "dimension", "age": "measure" } }
+            """)));
+        var issues = Workflow(StudentWorkflow("""
+            { "key": [ "school", "school", "age", "Missing" ], "fields": { "age": "measure" } }
+            """));
+        HasError(issues, "dataset.key", "listed twice");
+        HasError(issues, "dataset.key[2]", "measure");
+        HasError(issues, "dataset.key[3]", "@source or @time");
+        HasError(Workflow(StudentWorkflow("""{ "key": [] }""")), "dataset.key", "at least one");
+    }
+
+    [Fact]
+    public void Snapshot_mode_is_gone()
+    {
+        // Every read adds its rows; a dataset no longer has a mode.
+        var wf = _files.LoadWorkflow("wf", StudentWorkflow("""{ "shape": "records", "mode": "snapshot" }"""));
+        Assert.Null(wf.Config);
+        Assert.Contains(wf.Issues, i => i.Message.Contains("mode", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -390,11 +431,11 @@ public sealed class ValidatorTests : IDisposable
     }
 
     [Fact]
-    public void Schema_version_5_checks_derive_skipRows_group_and_rich_fields()
+    public void Derive_skipRows_group_and_rich_fields_are_checked()
     {
         string valid = """
             {
-              "schemaVersion": 5,
+              "schemaVersion": 10,
               "id": "wf",
               "extract": { "kind": "file", "skipRows": 2 },
               "parse": { "parser": "csv", "settings": { "header": false, "columns": ["ts", "open", "close", "code", "email"], "time_keys": ["ts"] } },
@@ -425,18 +466,13 @@ public sealed class ValidatorTests : IDisposable
         Assert.DoesNotContain(okIssues, i => i.Severity == IssueSeverity.Error);
         Assert.DoesNotContain(okIssues, i => i.Severity == IssueSeverity.Warning);
 
-        // v4 refuses v5 features.
-        string downgraded = valid.Replace("\"schemaVersion\": 5", "\"schemaVersion\": 4");
-        var v4Issues = Workflow(downgraded);
-        HasError(v4Issues, "extract.skipRows", "schemaVersion 5");
-        HasError(v4Issues, "derive", "schemaVersion 5");
-        HasError(v4Issues, "dataset.group", "schemaVersion 5");
-        HasError(v4Issues, "dataset.fields.prop_type", "schemaVersion 5");
+        // The version itself is the only one the validator takes.
+        HasError(Workflow(valid.Replace("\"schemaVersion\": 10", "\"schemaVersion\": 9")), "schemaVersion", "must be 10");
 
         // Personal field cannot be referenced by derive fromAttr or expr, and derive validates bad expr / missing source.
         var badDerive = Workflow("""
             {
-              "schemaVersion": 5,
+              "schemaVersion": 10,
               "id": "wf",
               "parse": { "parser": "csv", "settings": { "columns": ["a", "email"] } },
               "report": { "attributes": ["a", "email"], "reporters": [ { "type": "null" } ] },

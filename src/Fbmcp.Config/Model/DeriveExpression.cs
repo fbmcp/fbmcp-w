@@ -6,7 +6,7 @@ using System.Globalization;
 namespace Fbmcp.Config.Model;
 
 /// <summary>
-/// Safe arithmetic expression parser/evaluator for <c>derive[].expr</c> (schemaVersion 5).
+/// Safe arithmetic expression parser/evaluator for <c>derive[].expr</c>.
 /// Supports numeric literals, attribute identifiers (<c>[A-Za-z_][A-Za-z0-9_.-]*</c>),
 /// unary <c>+</c>/<c>-</c>, binary <c>+</c>, <c>-</c>, <c>*</c>, <c>/</c>, and parentheses.
 /// </summary>

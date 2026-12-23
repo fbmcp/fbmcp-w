@@ -11,8 +11,8 @@ namespace Fbmcp.Pipeline.Segments;
 
 /// <summary>
 /// Encodes one rule's instances as rule segments (fbmcp-c docs/segment-format.md): one row per instance, the first step's
-/// line, with the rule row columns as attributes (docs/features/rules.md). The layout is the match segments' layout,
-/// every value stored as text; the metadata ends with the rule section: per minute of the first step and outcome, the
+/// line, with the rule row columns as attributes (docs/features/rules.md). The layout is the match segments' FC2\0
+/// layout, every value stored as text; the metadata ends with the rule section: per minute of the first step and outcome, the
 /// instances, and the durations' count, sum, minimum, maximum and sketch buckets. The rule's name travels in the request
 /// header, so a request holds one rule.
 /// </summary>
@@ -25,7 +25,7 @@ internal static class RuleSegmentEncoder
     /// <summary>The attributes of a rule's segments, in column order.</summary>
     public static IReadOnlyList<string> Attributes(RuleConfig rule)
     {
-        var attrs = new List<string> { "outcome", "failed_step", "end_ts", "duration_ms" };
+        var attrs = new List<string> { "outcome", "failed_step", "end_ts", "duration_ms", "open_ms" };
         for (int s = 0; s < rule.Steps.Count; s++)
         {
             string step = rule.StepName(s);
@@ -39,7 +39,7 @@ internal static class RuleSegmentEncoder
     }
 
     /// <summary>The segments of one rule's instances: at most 1,000 rows of one file and one UTC day each.</summary>
-    public static IEnumerable<EncodedSegment> Encode(RuleConfig rule, IEnumerable<RuleInstance> instances)
+    public static IEnumerable<EncodedSegment> Encode(RuleConfig rule, IEnumerable<RuleInstance> instances, bool decimalComma = false)
     {
         IReadOnlyList<string> attrs = Attributes(rule);
         var groups = instances
@@ -54,7 +54,7 @@ internal static class RuleSegmentEncoder
             List<RuleInstance> rows = [.. g.OrderBy(i => i.Start.Ts).ThenBy(i => i.Start.Line)];
             for (int at = 0; at < rows.Count; at += SegmentEncoder.MaxRows)
             {
-                yield return Segment(rule, attrs, g.Key.Source, rows.GetRange(at, Math.Min(SegmentEncoder.MaxRows, rows.Count - at)));
+                yield return Segment(rule, attrs, g.Key.Source, rows.GetRange(at, Math.Min(SegmentEncoder.MaxRows, rows.Count - at)), decimalComma);
             }
         }
     }
@@ -69,6 +69,7 @@ internal static class RuleSegmentEncoder
         v[k++] = inst.FailedStep;
         v[k++] = inst.EndTs?.ToString(CultureInfo.InvariantCulture);
         v[k++] = inst.DurationMs?.ToString(CultureInfo.InvariantCulture);
+        v[k++] = inst.OpenMs?.ToString(CultureInfo.InvariantCulture);
         for (int s = 0; s < rule.Steps.Count; s++)
         {
             RuleHit? h = inst.Steps[s];
@@ -81,7 +82,7 @@ internal static class RuleSegmentEncoder
         return v;
     }
 
-    private static EncodedSegment Segment(RuleConfig rule, IReadOnlyList<string> attrs, FileSource source, List<RuleInstance> rows)
+    private static EncodedSegment Segment(RuleConfig rule, IReadOnlyList<string> attrs, FileSource source, List<RuleInstance> rows, bool decimalComma)
     {
         int n = rows.Count, a = attrs.Count;
         var bits = new ByteWriter(n / 8 + 1);
@@ -140,7 +141,7 @@ internal static class RuleSegmentEncoder
                     cols[i].Str(value);
                 }
                 Track(sets, i, value);
-                if (value is { Length: > 0 and < 64 } && SegmentEncoder.TryNumber(Encoding.UTF8.GetBytes(value), out double number))
+                if (value is { Length: > 0 and < 64 } && SegmentEncoder.TryNumber(Encoding.UTF8.GetBytes(value), decimalComma, out double number))
                 {
                     if (!numbers.TryGetValue((i, minute), out NumberAcc? nacc)) numbers[(i, minute)] = nacc = new NumberAcc(number, start.Ts, pos);
                     nacc.Add(number, start.Ts, pos);
@@ -153,16 +154,22 @@ internal static class RuleSegmentEncoder
         }
         if ((n & 7) != 0) bits.Byte(acc);
 
-        var columns = new ByteWriter(raw.Length + ts.Length + lines.Length + flags.Length + rawLens.Length + bits.Length + 64
-            + cols.Sum(c => c.Length));
-        columns.Var((ulong)n);
-        columns.Bytes(bits.Span);
-        columns.Bytes(ts.Span);
-        columns.Bytes(lines.Span);
-        columns.Bytes(flags.Span);
-        columns.Bytes(rawLens.Span);
-        columns.Bytes(raw.Span);
-        foreach (ByteWriter c in cols) columns.Bytes(c.Span);
+        var timeWriter = new ByteWriter(bits.Length + ts.Length);
+        timeWriter.Bytes(bits.Span);
+        timeWriter.Bytes(ts.Span);
+        var metaWriter = new ByteWriter(lines.Length + flags.Length);
+        metaWriter.Bytes(lines.Span);
+        metaWriter.Bytes(flags.Span);
+        var rawWriter = new ByteWriter(rawLens.Length + raw.Length);
+        rawWriter.Bytes(rawLens.Span);
+        rawWriter.Bytes(raw.Span);
+        var attrCols = new Fc2AttrColumn[a];
+        for (int i = 0; i < a; i++)
+        {
+            attrCols[i] = new Fc2AttrColumn(SegmentEncoder.ColStandard, cols[i].Span.ToArray(), 0, 0);
+        }
+        var fc2 = new Fc2Columns(
+            n, HasTime: true, timeWriter.Span.ToArray(), metaWriter.Span.ToArray(), rawWriter.Span.ToArray(), attrCols, decimalComma);
 
         var w = new ByteWriter(1024);
         w.Str(source.Terminal);
@@ -240,7 +247,7 @@ internal static class RuleSegmentEncoder
                 w.Var((ulong)c[i]);
             }
         }
-        return new EncodedSegment(w.Span.ToArray(), columns.Span.ToArray(), null, n);
+        return new EncodedSegment(w.Span.ToArray(), fc2, n);
     }
 
     private static void Track(List<string?>?[] sets, int a, string? value)
@@ -254,14 +261,14 @@ internal static class RuleSegmentEncoder
     /// Sends a run's rule rows to fbmcp-c: one sender per rule (the header names the rule), every request numbered
     /// from one counter, which fbmcp-c keeps apart from the match segments' numbers.
     /// </summary>
-    public static Fbmdr.ReporterStats Send(SegmentTarget target, RowContext run, IReadOnlyList<RuleInstance> instances)
+    public static Fbmdr.ReporterStats Send(SegmentTarget target, RowContext run, IReadOnlyList<RuleInstance> instances, bool decimalComma)
     {
         var counter = new StrongBox<long>();
         ulong rows = 0, bytes = 0, requests = 0, failures = 0;
         foreach (IGrouping<RuleConfig, RuleInstance> rule in instances.GroupBy(i => i.Rule))
         {
             using var sender = new SegmentSender(target, run, rule.Key.Name, counter);
-            foreach (EncodedSegment s in Encode(rule.Key, rule)) sender.Add(s);
+            foreach (EncodedSegment s in Encode(rule.Key, rule, decimalComma)) sender.Add(s);
             Fbmdr.ReporterStats st = sender.Complete();
             rows += st.RowsWritten;
             bytes += st.BytesWritten;

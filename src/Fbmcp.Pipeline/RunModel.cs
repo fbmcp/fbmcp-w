@@ -58,6 +58,19 @@ public sealed record RunRequest
 
     public string? FbmdrLicensePath { get; init; }
 
+    public string? FbmaLicensePath { get; init; }
+
+    public string? FbmqLicensePath { get; init; }
+
+    /// <summary>
+    /// The instance's runtime settings that source runs need: the proxy for API sources (docs/features/sources.md).
+    /// Null: no proxy.
+    /// </summary>
+    public RuntimeConfig? Runtime { get; init; }
+
+    /// <summary>Where source runs keep their cursor. Null: a file in <see cref="WorkDir"/> (work/cursors/&lt;workflow&gt;.json).</summary>
+    public ISourceCursorStore? Cursors { get; init; }
+
     /// <summary>
     /// Set by <see cref="Sandbox.SandboxRunner"/> only: an fbmp explain session and a supplied machine name.
     /// Internal, so no other caller (the CLI's run, the agent) can turn it on (docs/features/sandbox.md).
@@ -349,4 +362,40 @@ public sealed record RunResult
     public string? Error { get; init; }
 
     public IReadOnlyList<string> Warnings { get; init; } = [];
+
+    /// <summary>What a source run read (docs/features/sources.md). Null for archives and files.</summary>
+    public SourceResult? Source { get; init; }
+}
+
+/// <summary>What a source run read. Never holds a query string, a header or a connection password.</summary>
+public sealed record SourceResult
+{
+    /// <summary>api or db.</summary>
+    public string Kind { get; init; } = "";
+
+    /// <summary>The source without secrets: scheme, host, port and path of an API; driver, host and table of a database.</summary>
+    public string Name { get; init; } = "";
+
+    /// <summary>fbma's or fbmq's status ("Ok" when the read finished).</summary>
+    public string Status { get; init; } = "";
+
+    /// <summary>The HTTP status of the request that failed, else null.</summary>
+    public int? HttpStatus { get; init; }
+
+    public uint Pages { get; init; }
+    public uint Requests { get; init; }
+    public ulong Bytes { get; init; }
+    public ulong RecordsSeen { get; init; }
+
+    /// <summary>Records at or before the cursor, which earlier runs read.</summary>
+    public ulong RecordsOld { get; init; }
+
+    public ulong RecordsMatched { get; init; }
+    public ulong BadTimes { get; init; }
+
+    /// <summary>The run started after a cursor from an earlier run.</summary>
+    public bool Resumed { get; init; }
+
+    /// <summary>The run stored a new cursor: the next run starts after this one.</summary>
+    public bool CursorSaved { get; init; }
 }

@@ -19,28 +19,28 @@ public sealed class DeriveTests : IDisposable
     [Fact]
     public void TryNumber_cleans_currency_thousands_and_percent_and_rejects_malformed()
     {
-        Assert.True(SegmentEncoder.TryNumber("£250,000"u8, out double gbp));
+        Assert.True(SegmentEncoder.TryNumber("£250,000"u8, false, out double gbp));
         Assert.Equal(250_000d, gbp);
 
-        Assert.True(SegmentEncoder.TryNumber("  $1,234.56 "u8, out double usd));
+        Assert.True(SegmentEncoder.TryNumber("  $1,234.56 "u8, false, out double usd));
         Assert.Equal(1234.56d, usd);
 
-        Assert.True(SegmentEncoder.TryNumber("-€42.50"u8, out double eur));
+        Assert.True(SegmentEncoder.TryNumber("-€42.50"u8, false, out double eur));
         Assert.Equal(-42.5d, eur);
 
-        Assert.True(SegmentEncoder.TryNumber("€-42.50"u8, out double eur2));
+        Assert.True(SegmentEncoder.TryNumber("€-42.50"u8, false, out double eur2));
         Assert.Equal(-42.5d, eur2);
 
-        Assert.True(SegmentEncoder.TryNumber("12.5%"u8, out double pct));
+        Assert.True(SegmentEncoder.TryNumber("12.5%"u8, false, out double pct));
         Assert.Equal(12.5d, pct);
 
-        Assert.True(SegmentEncoder.TryNumber("1.5e-2"u8, out double sci));
+        Assert.True(SegmentEncoder.TryNumber("1.5e-2"u8, false, out double sci));
         Assert.Equal(0.015d, sci);
 
-        Assert.False(SegmentEncoder.TryNumber("1,2"u8, out _));
-        Assert.False(SegmentEncoder.TryNumber("12,34"u8, out _));
-        Assert.False(SegmentEncoder.TryNumber("$abc"u8, out _));
-        Assert.False(SegmentEncoder.TryNumber("NaN"u8, out _));
+        Assert.False(SegmentEncoder.TryNumber("1,2"u8, false, out _));
+        Assert.False(SegmentEncoder.TryNumber("12,34"u8, false, out _));
+        Assert.False(SegmentEncoder.TryNumber("$abc"u8, false, out _));
+        Assert.False(SegmentEncoder.TryNumber("NaN"u8, false, out _));
     }
 
     [Fact]
@@ -65,7 +65,6 @@ public sealed class DeriveTests : IDisposable
             attributes: """[ "open", "close", "code" ]""",
             extra: """
                 ,
-                "schemaVersion": 5,
                 "derive": [
                   { "name": "symbol", "fromFile": "^(?<value>[A-Z0-9]+)-" },
                   { "name": "interval", "fromFile": "^[A-Z0-9]+-(?<value>[^-]+)-" },
@@ -75,7 +74,6 @@ public sealed class DeriveTests : IDisposable
                 ],
                 "dataset": {
                   "shape": "measurements",
-                  "mode": "snapshot",
                   "group": "Markets",
                   "fields": {
                     "ts": "time",
@@ -141,7 +139,6 @@ public sealed class DeriveTests : IDisposable
             attributes: """[ "id", "amount" ]""",
             extra: """
                 ,
-                "schemaVersion": 5,
                 "derive": [ { "name": "amt_x2", "expr": "amount * 2" } ]
                 """);
 
@@ -169,7 +166,6 @@ public sealed class DeriveTests : IDisposable
             attributes: """[ "item", "price" ]""",
             extra: """
                 ,
-                "schemaVersion": 5,
                 "derive": [ { "name": "band", "fromAttr": "price", "buckets": [ { "max": 200000, "label": "Under200k" }, { "min": 200000, "label": "200kPlus" } ] } ]
                 """);
         RunResult xlsxRes = _fx.Run(xlsxWf, [xlsx]);

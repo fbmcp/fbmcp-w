@@ -52,6 +52,7 @@ internal sealed class TestFiles : IDisposable
     /// <summary>A small valid workflow; tests change one thing at a time.</summary>
     public static string MinimalWorkflow(string id = "wf", string parse = """{ "parser": "lines" }""", string extra = "") => $$"""
         {
+          "schemaVersion": 10,
           "id": "{{id}}",
           "parse": {{parse}},
           "report": {

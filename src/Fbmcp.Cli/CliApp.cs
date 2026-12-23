@@ -18,8 +18,10 @@ using Fbmcp.Config.Store;
 using Fbmcp.Config.Validation;
 using Fbmcp.Native;
 using Fbmdr;
+using Fbma;
 using Fbme;
 using Fbmp;
+using Fbmq;
 using Fbmcp.Pipeline;
 using Fbmcp.Pipeline.Sandbox;
 using Fbmcp.Remote;
@@ -126,6 +128,23 @@ public static class CliApp
                 _out.WriteLine($"fbme    {v.Fbme}");
                 _out.WriteLine($"fbmp    {v.Fbmp}");
                 _out.WriteLine($"fbmdr   {v.Fbmdr} ({v.FbmdrFeatures})");
+                // Only workflows with a source need these two.
+                foreach (string name in (string[])[NativeLibraries.FbmaName, NativeLibraries.FbmqName])
+                {
+                    try
+                    {
+                        _out.WriteLine($"{name}    {NativeLibraries.LoadSource(name)}");
+                    }
+                    catch (DllNotFoundException ex)
+                    {
+                        _out.WriteLine($"{name}    unavailable: {ex.Message}");
+                    }
+                    catch (InvalidOperationException ex)
+                    {
+                        _err.WriteLine($"error: {ex.Message}");
+                        return ExitCodes.Failed;
+                    }
+                }
                 return ExitCodes.Ok;
             });
             return cmd;
@@ -211,13 +230,12 @@ public static class CliApp
         {
             var archives = new Option<string[]>("--archive", "-a")
             {
-                Description = "An archive to process. Repeat for more.",
-                Required = true,
+                Description = "An archive to process. Repeat for more. Required unless the workflow reads a source.",
             };
             var json = new Option<bool>("--json") { Description = "Print the full run result as JSON." };
             var runId = new Option<string?>("--run-id") { Description = "Use a pre-allocated ULID run id instead of generating a new one." };
             var workflow = new Option<string>("--workflow", "-w") { Description = "The workflow id.", Required = true };
-            var cmd = new Command("run", "Run a workflow: extract the archives with fbme, parse them with fbmp, report with fbmdr.");
+            var cmd = new Command("run", "Run a workflow: extract the archives with fbme and parse them with fbmp, or read its source with fbma or fbmq; report with fbmdr.");
             cmd.Options.Add(workflow);
             cmd.Options.Add(archives);
             cmd.Options.Add(_set);
@@ -256,10 +274,19 @@ public static class CliApp
                 wf, WorkflowPolicy.From(instance), w => NativeValidator.ValidateWorkflow(w, fbmeLic, fbmpLic));
             AuditValidated(trail, wf, issues);
             if (issues.Any(i => i.Severity == IssueSeverity.Error)) return Report(issues);
+            if (wf.Config!.Source is null && archiveArgs.Length == 0)
+            {
+                _err.WriteLine("error: --archive is required: workflow " + id + " reads archives");
+                return ExitCodes.InvalidConfig;
+            }
 
             // The file as it is now becomes a history revision, so the run can name it.
             WorkflowRevision revision = store.Snapshot(id, RevisionOrigins.Local, Environment.UserName);
             using var observer = new AuditObserver(trail);
+            // A source of a remote-enabled instance keeps its cursor and read lease in fbmcp-c, never in a local file.
+            using HttpRemoteApi? remoteApi = wf.Config!.Source is not null && inst.Remote.Enabled
+                ? new HttpRemoteApi(new Uri(inst.Remote.BaseUrl!), inst.Remote.Auth, _remoteHandler)
+                : null;
             var request = new RunRequest
             {
                 Workflow = wf,
@@ -274,10 +301,24 @@ public static class CliApp
                 FbmeLicensePath = fbmeLic,
                 FbmpLicensePath = fbmpLic,
                 FbmdrLicensePath = LicenseResolver.ResolveFbmdrLicensePath(instance),
+                FbmaLicensePath = LicenseResolver.ResolveFbmaLicensePath(instance),
+                FbmqLicensePath = LicenseResolver.ResolveFbmqLicensePath(instance),
+                Runtime = instance.Resolved!.Runtime,
+                Cursors = remoteApi is null ? null : new RemoteCursorStore(remoteApi, _err),
                 Api = ApiCredential.From(instance),
                 ReportRun = true,
             };
-            RunResult result = await Task.Run(() => WorkflowRunner.Run(request, ct), CancellationToken.None).ConfigureAwait(false);
+            RunResult result;
+            try
+            {
+                result = await Task.Run(() => WorkflowRunner.Run(request, ct), CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (SourceBusyException ex)
+            {
+                // Not a run: nothing was read and nothing recorded.
+                _err.WriteLine("error: " + ex.Message);
+                return ExitCodes.Failed;
+            }
 
             if (pr.GetValue(json))
             {
@@ -678,6 +719,10 @@ public static class CliApp
                         FbmeLicensePath = fbmeLic,
                         FbmpLicensePath = fbmpLic,
                         FbmdrLicensePath = fbmdrLic,
+                        FbmaLicensePath = LicenseResolver.ResolveFbmaLicensePath(remote.Instance),
+                        FbmqLicensePath = LicenseResolver.ResolveFbmqLicensePath(remote.Instance),
+                        Sources = new SourceScheduler(remote.Instance, _env, remote.Trail, wf => NativeValidator.ValidateWorkflow(wf, fbmeLic, fbmpLic), _err,
+                            r => r with { Cursors = new RemoteCursorStore(remote.Api, _err) }),
                     };
                     using var agent = new AgentService(context);
                     return await AuditedAsync(remote.Trail, "serve", new JsonObject { ["agentId"] = agent.AgentId }, async () =>
@@ -704,12 +749,16 @@ public static class CliApp
             return cmd;
         }
 
-        /// <summary>serve without the remote API: only scheduled cycles.</summary>
+        /// <summary>serve without the remote API: scheduled cycles and scheduled source reads.</summary>
         private async Task<int> ServeCyclesAsync(LoadedConfig<InstanceConfig> instance, InstanceConfig inst, CancellationToken ct)
         {
-            if (!CycleScheduler.Enabled(inst))
+            bool cycles = CycleScheduler.Enabled(inst);
+            var workflows = new WorkflowStore(instance.ResolvePath(inst.WorkflowsDir));
+            bool sources = workflows.ListIds().Any(id =>
+                workflows.Load(id, new LoadOptions { Environment = _env }).Config?.Source?.Schedule is { IntervalSec: > 0 });
+            if (!cycles && !sources)
             {
-                _err.WriteLine($"error: {instance.Source}: nothing to serve: remote.enabled is false and cycle.intervalSec / cycle.inputDir are not set");
+                _err.WriteLine($"error: {instance.Source}: nothing to serve: remote.enabled is false, cycle.intervalSec / cycle.inputDir are not set, and no workflow has source.schedule");
                 return ExitCodes.InvalidConfig;
             }
             if (RequireTrail(instance) is not { } trail) return ExitCodes.InvalidConfig;
@@ -718,10 +767,16 @@ public static class CliApp
             string? fbmeLic = LicenseResolver.ResolveFbmeLicensePath(instance);
             string? fbmpLic = LicenseResolver.ResolveFbmpLicensePath(instance);
             var scheduler = new CycleScheduler(instance, _env, trail, wf => NativeValidator.ValidateWorkflow(wf, fbmeLic, fbmpLic), _err);
+            var sourceScheduler = new SourceScheduler(instance, _env, trail, wf => NativeValidator.ValidateWorkflow(wf, fbmeLic, fbmpLic), _err);
+            using var slots = new SemaphoreSlim(Math.Max(1, inst.Runtime.MaxConcurrentRuns));
             return await AuditedAsync(trail, "serve", new JsonObject { ["agentId"] = inst.InstanceId, ["cycleIntervalSec"] = inst.Cycle.IntervalSec }, async () =>
             {
-                _err.WriteLine($"serving cycles as {inst.InstanceId} every {inst.Cycle.IntervalSec} s; Ctrl+C stops");
-                await scheduler.RunAsync(null, ct).ConfigureAwait(false);
+                _err.WriteLine(cycles
+                    ? $"serving cycles as {inst.InstanceId} every {inst.Cycle.IntervalSec} s, and scheduled sources; Ctrl+C stops"
+                    : $"serving scheduled sources as {inst.InstanceId}; Ctrl+C stops");
+                await Task.WhenAll(
+                    cycles ? scheduler.RunAsync(null, ct) : Task.CompletedTask,
+                    sourceScheduler.RunAsync(slots, ct)).ConfigureAwait(false);
                 return ExitCodes.Ok;
             }).ConfigureAwait(false);
         }
@@ -1083,10 +1138,10 @@ public static class CliApp
 
         private Command LicenseCommand()
         {
-            var cmd = new Command("license", "Inspect and verify offline licenses for fbmcp-w, fbme, fbmp, and fbmdr.");
+            var cmd = new Command("license", "Inspect and verify offline licenses for fbmcp-w and its native libraries.");
 
             var json = new Option<bool>("--json") { Description = "Print license status as JSON." };
-            var status = new Command("status", "Show license status for fbmcp-w, fbme, fbmp, and fbmdr.");
+            var status = new Command("status", "Show license status for fbmcp-w, fbme, fbmp, fbmdr, and the source libraries fbma and fbmq.");
             status.Options.Add(json);
             status.SetAction(pr =>
             {
@@ -1111,14 +1166,16 @@ public static class CliApp
                     PrintModuleLicense("fbme", all.Fbme, nativeOk ? null : "native library not loaded");
                     PrintModuleLicense("fbmp", all.Fbmp, nativeOk ? null : "native library not loaded");
                     PrintModuleLicense("fbmdr", all.Fbmdr, nativeOk ? null : "native library not loaded");
+                    PrintModuleLicense("fbma", all.Fbma, "only for API sources");
+                    PrintModuleLicense("fbmq", all.Fbmq, "only for database sources");
                 }
                 return allUsable ? ExitCodes.Ok : ExitCodes.LicenseError;
             });
             cmd.Subcommands.Add(status);
 
             var fileArg = new Argument<string>("file") { Description = "Path to the .lic file to verify." };
-            var productOpt = new Option<string>("--product", "-p") { Description = "Module product: fbmcp-w, fbme, fbmp, or fbmdr.", DefaultValueFactory = _ => LicenseVerifier.ProductName };
-            productOpt.AcceptOnlyFromAmong("fbmcp-w", "fbme", "fbmp", "fbmdr");
+            var productOpt = new Option<string>("--product", "-p") { Description = "Module product: fbmcp-w, fbme, fbmp, fbmdr, fbma, or fbmq.", DefaultValueFactory = _ => LicenseVerifier.ProductName };
+            productOpt.AcceptOnlyFromAmong("fbmcp-w", "fbme", "fbmp", "fbmdr", "fbma", "fbmq");
             var verify = new Command("verify", "Verify a license file offline.");
             verify.Arguments.Add(fileArg);
             verify.Options.Add(productOpt);
@@ -1153,8 +1210,22 @@ public static class CliApp
                 LoadedConfig<InstanceConfig>? instance = LoadInstance(pr, []);
                 if (instance is null) return ExitCodes.InvalidConfig;
                 if (!InitNative(instance)) return ExitCodes.Failed;
+                if (product is NativeLibraries.FbmaName or NativeLibraries.FbmqName)
+                {
+                    try
+                    {
+                        NativeLibraries.LoadSource(product);
+                    }
+                    catch (Exception ex) when (ex is DllNotFoundException or InvalidOperationException)
+                    {
+                        _err.WriteLine($"error: {ex.Message}");
+                        return ExitCodes.Failed;
+                    }
+                }
                 LicenseView info = product switch
                 {
+                    "fbma" => LicenseView.Of(FbmaContext.VerifyLicense(token)),
+                    "fbmq" => LicenseView.Of(FbmqContext.VerifyLicense(token)),
                     "fbme" => LicenseView.Of(FbmeContext.VerifyLicense(token)),
                     "fbmdr" => LicenseView.Of(FbmdrContext.VerifyLicense(token)),
                     _ => LicenseView.Of(FbmpContext.VerifyLicense(token)),
@@ -1306,7 +1377,35 @@ public static class CliApp
                 Fbme = fbmeDto,
                 Fbmp = fbmpDto,
                 Fbmdr = fbmdrDto,
+                Fbma = nativeLoaded ? SourceLicense(NativeLibraries.FbmaName, () =>
+                {
+                    using var fbma = new FbmaContext(LicenseResolver.ResolveFbmaLicensePath(instance));
+                    return LicenseView.Of(fbma.GetLicenseInfo());
+                }) : null,
+                Fbmq = nativeLoaded ? SourceLicense(NativeLibraries.FbmqName, () =>
+                {
+                    using var fbmq = new FbmqContext(LicenseResolver.ResolveFbmqLicensePath(instance));
+                    return LicenseView.Of(fbmq.GetLicenseInfo());
+                }) : null,
             };
+        }
+
+        /// <summary>The license of fbma or fbmq; null when the library is not on this machine.</summary>
+        private static ModuleLicenseDto? SourceLicense(string product, Func<LicenseView> read)
+        {
+            try
+            {
+                NativeLibraries.LoadSource(product);
+                return ToDto(product, read());
+            }
+            catch (DllNotFoundException)
+            {
+                return null;
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or FbmaException or FbmqException)
+            {
+                return new ModuleLicenseDto { Product = product, State = "Error", Usable = false };
+            }
         }
 
         /// <summary>The license fields fbme, fbmp and fbmdr all report; each binding has its own license type.</summary>
@@ -1317,6 +1416,12 @@ public static class CliApp
                 new(i.State.ToString(), i.Usable, i.InGrace, i.ExpiringSoon, i.MaxMajor, i.ExpiresAt, i.Customer, i.LicenseId);
 
             public static LicenseView Of(FbmpLicenseInfo i) =>
+                new(i.State.ToString(), i.Usable, i.InGrace, i.ExpiringSoon, i.MaxMajor, i.ExpiresAt, i.Customer, i.LicenseId);
+
+            public static LicenseView Of(FbmaLicenseInfo i) =>
+                new(i.State.ToString(), i.Usable, i.InGrace, i.ExpiringSoon, i.MaxMajor, i.ExpiresAt, i.Customer, i.LicenseId);
+
+            public static LicenseView Of(FbmqLicenseInfo i) =>
                 new(i.State.ToString(), i.Usable, i.InGrace, i.ExpiringSoon, i.MaxMajor, i.ExpiresAt, i.Customer, i.LicenseId);
 
             public static LicenseView Of(FbmdrLicenseInfo i) =>

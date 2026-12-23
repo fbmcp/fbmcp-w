@@ -22,6 +22,7 @@ public sealed record RunRecord
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     WriteIndented = true)]
 [JsonSerializable(typeof(RunRecord))]
+[JsonSerializable(typeof(CursorFile))]
 [JsonSerializable(typeof(RunResult))]
 [JsonSerializable(typeof(FileResult))]
 [JsonSerializable(typeof(ArchiveResult))]

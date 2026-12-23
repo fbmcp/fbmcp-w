@@ -68,6 +68,23 @@ public sealed class InputKindTests : IDisposable
     }
 
     [Fact]
+    public void Number_cells_are_written_with_the_workflows_decimal_mark()
+    {
+        string path = Workbook(_fx.Input("amounts.xlsx"), sheets: ("A",
+            """<row r="1"><c r="A1" t="inlineStr"><is><t>n</t></is></c></row><row r="2"><c r="A2"><v>1.234</v></c></row>"""));
+        using XlsxWorkbook book = XlsxWorkbook.Open(path, decimalComma: true);
+        var bytes = new MemoryStream();
+
+        book.WriteCsv(book.Sheets.Single(), chunk =>
+        {
+            bytes.Write(chunk.Span);
+            return true;
+        });
+
+        Assert.Contains("1,234", Encoding.UTF8.GetString(bytes.ToArray()), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_sheet_becomes_csv_with_dates_quotes_and_gaps()
     {
         string book = Workbook(_fx.Input("school.xlsx"), sheets: ("Students", Students));

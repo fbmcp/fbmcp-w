@@ -8,8 +8,8 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Text.Unicode;
 using Fbmcp.Config.Model;
-using Fbmp;
 
 namespace Fbmcp.Pipeline;
 
@@ -87,33 +87,12 @@ internal sealed class NdjsonRecordWriter : IDisposable
     }
 
     /// <summary>
-    /// Writes every record of <paramref name="results"/>. Calls <paramref name="afterRecord"/> after each line
-    /// or slice; it returns false to stop. When <paramref name="summary"/> is provided, counts are accumulated
-    /// during the parallel wave and merged in record order.
-    /// </summary>
-    public long Write(
-        FbmpResults results, FileSource source, IBufferWriter<byte> output, Func<bool> afterRecord,
-        SummaryAggregator? summary = null, CategoryAggregator? categories = null)
-    {
-        int batchCount = results.BatchCount;
-        if (batchCount == 0)
-        {
-            return 0;
-        }
-        var batches = new FbmpBatchView[batchCount];
-        for (int b = 0; b < batchCount; b++)
-        {
-            batches[b] = results.GetBatch(b);
-        }
-        return Write(results, batches, source, output, afterRecord, summary, categories);
-    }
-
-    /// <summary>
-    /// Writes every record in <paramref name="batches"/> (views belonging to <paramref name="results"/>).
+    /// Writes every record in <paramref name="batches"/>. <paramref name="owner"/> owns the native memory the
+    /// batches point into and is kept alive until the write ends.
     /// Zero per-row and zero per-attribute P/Invoke calls.
     /// </summary>
     public long Write(
-        FbmpResults results, IReadOnlyList<FbmpBatchView> batches, FileSource source,
+        IDisposable owner, IReadOnlyList<RecordBatchView> batches, FileSource source,
         IBufferWriter<byte> output, Func<bool> afterRecord, SummaryAggregator? summary = null,
         CategoryAggregator? categories = null)
     {
@@ -129,7 +108,7 @@ internal sealed class NdjsonRecordWriter : IDisposable
         if (count < 256)
         {
             long seqWritten = WriteSequential(batches, source, output, afterRecord, summary, categories);
-            GC.KeepAlive(results);
+            GC.KeepAlive(owner);
             return seqWritten;
         }
 
@@ -192,7 +171,7 @@ internal sealed class NdjsonRecordWriter : IDisposable
                 (c, _, state) =>
                 {
                     (int batchIdx, int start, int end) = chunks[waveStart + c];
-                    FbmpBatchView batch = batches[batchIdx];
+                    RecordBatchView batch = batches[batchIdx];
                     ArrayBufferWriter<byte> buf = waveBuffers[c];
                     buf.ResetWrittenCount();
                     SummaryAggregator.LocalAccumulator? localSummary = chunkSummaries is not null ? chunkSummaries[c] : null;
@@ -233,7 +212,7 @@ internal sealed class NdjsonRecordWriter : IDisposable
                     sliceStart += take;
                     if (!afterRecord())
                     {
-                        GC.KeepAlive(results);
+                        GC.KeepAlive(owner);
                         return written;
                     }
                 }
@@ -252,12 +231,12 @@ internal sealed class NdjsonRecordWriter : IDisposable
                 }
             }
         }
-        GC.KeepAlive(results);
+        GC.KeepAlive(owner);
         return written;
     }
 
     private long WriteSequential(
-        IReadOnlyList<FbmpBatchView> batches, FileSource source, IBufferWriter<byte> output,
+        IReadOnlyList<RecordBatchView> batches, FileSource source, IBufferWriter<byte> output,
         Func<bool> afterRecord, SummaryAggregator? summary, CategoryAggregator? categories)
     {
         long written = 0;
@@ -270,7 +249,7 @@ internal sealed class NdjsonRecordWriter : IDisposable
         {
             for (int b = 0; b < batches.Count; b++)
             {
-                FbmpBatchView batch = batches[b];
+                RecordBatchView batch = batches[b];
                 int count = batch.Count;
                 bool tagged = batch.HasTags;
                 for (int i = 0; i < count; i++)
@@ -306,7 +285,7 @@ internal sealed class NdjsonRecordWriter : IDisposable
     }
 
     private void WriteRecord(
-        Utf8JsonWriter w, in FbmpBatchView batch, int rowIndex, FileSource source,
+        Utf8JsonWriter w, in RecordBatchView batch, int rowIndex, FileSource source,
         WorkerState state, SummaryAggregator.LocalAccumulator? localSummary,
         CategoryAggregator.LocalAccumulator? localCategories = null)
     {
@@ -335,8 +314,8 @@ internal sealed class NdjsonRecordWriter : IDisposable
             }
             if (existing < 0)
             {
-                string val = Encoding.UTF8.GetString(attrVal);
-                attrList.Add(new RowAttr { Key = key, Value = val, FirstValue = val, Values = null });
+                // The value stays the batch's bytes; it becomes a string only if a summary or category reads it.
+                attrList.Add(RowAttr.FromBatch(key, attrVal));
             }
             else
             {
@@ -400,6 +379,10 @@ internal sealed class NdjsonRecordWriter : IDisposable
                 }
                 attrsWriter.WriteEndArray();
             }
+            else if (e.TryGetUtf8(out ReadOnlySpan<byte> utf8))
+            {
+                WriteText(attrsWriter, utf8);
+            }
             else
             {
                 attrsWriter.WriteStringValue(e.Value);
@@ -412,14 +395,14 @@ internal sealed class NdjsonRecordWriter : IDisposable
         bool hasTime = batch.HasTime(rowIndex);
         long timestampNs = batch.TimestampNs(rowIndex);
         long? ts = hasTime ? timestampNs : null;
-        string? date = null, time = null;
+        string? date = null;
+        Span<byte> time = stackalloc byte[TimeLength];
         if (hasTime && ToDateTime(timestampNs) is { } t)
         {
             date = state.FormatDate(t);
-            time = t.ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture);
+            FormatTime(t, time);
         }
-        // As WriteValue writes it: invalid UTF-8 becomes replacement characters.
-        string raw = Encoding.UTF8.GetString(batch.Raw(rowIndex));
+        ReadOnlySpan<byte> raw = batch.Raw(rowIndex);
         ulong lineNumber = batch.LineNumber(rowIndex);
         ulong byteOffset = batch.ByteOffset(rowIndex);
         byte flags = batch.Flags(rowIndex);
@@ -450,7 +433,8 @@ internal sealed class NdjsonRecordWriter : IDisposable
         {
             w.WriteNumber("flags"u8, flags);
         }
-        w.WriteString("raw"u8, raw);
+        w.WritePropertyName("raw"u8);
+        WriteText(w, raw);
 
         w.WritePropertyName("run"u8);
         w.WriteRawValue(_run, skipInputValidation: true);
@@ -469,6 +453,45 @@ internal sealed class NdjsonRecordWriter : IDisposable
 
         localSummary?.Add(source, hasTime, timestampNs, date, sortedAttrs);
         localCategories?.Add(source, hasTime, timestampNs, date, sortedAttrs);
+    }
+
+    /// <summary>
+    /// Writes UTF-8 text as a JSON string straight from its bytes. Text that is not valid UTF-8 goes through a string
+    /// first, as it always did, so each invalid sequence becomes a replacement character (U+FFFD).
+    /// </summary>
+    private static void WriteText(Utf8JsonWriter w, ReadOnlySpan<byte> utf8)
+    {
+        if (Utf8.IsValid(utf8))
+        {
+            w.WriteStringValue(utf8);
+        }
+        else
+        {
+            w.WriteStringValue(Encoding.UTF8.GetString(utf8));
+        }
+    }
+
+    private const int TimeLength = 12;
+
+    /// <summary>The wall-clock time as <c>HH:mm:ss.fff</c>, the same text as <c>DateTime.ToString</c> with that format.</summary>
+    private static void FormatTime(DateTime t, Span<byte> into)
+    {
+        Two(t.Hour, into);
+        into[2] = (byte)':';
+        Two(t.Minute, into[3..]);
+        into[5] = (byte)':';
+        Two(t.Second, into[6..]);
+        into[8] = (byte)'.';
+        int ms = t.Millisecond;
+        into[9] = (byte)('0' + ms / 100);
+        into[10] = (byte)('0' + ms / 10 % 10);
+        into[11] = (byte)('0' + ms % 10);
+
+        static void Two(int v, Span<byte> at)
+        {
+            at[0] = (byte)('0' + v / 10);
+            at[1] = (byte)('0' + v % 10);
+        }
     }
 
     private static void SortAttrs(Span<RowAttr> span)

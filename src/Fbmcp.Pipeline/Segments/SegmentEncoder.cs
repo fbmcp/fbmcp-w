@@ -6,17 +6,16 @@ using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
 using Fbmcp.Config.Model;
-using Fbmp;
 
 namespace Fbmcp.Pipeline.Segments;
 
 internal sealed record Fc2AttrColumn(byte Kind, byte[] Bytes, double Min, double Max);
 
 internal sealed record Fc2Columns(
-    int Rows, bool HasTime, byte[] Time, byte[] Meta, byte[] Raw, Fc2AttrColumn[] Attrs);
+    int Rows, bool HasTime, byte[] Time, byte[] Meta, byte[] Raw, Fc2AttrColumn[] Attrs, bool DecimalComma);
 
-/// <summary>A finished segment: its metadata and either FC2 columns (match segments) or legacy columns (rule segments).</summary>
-internal sealed record EncodedSegment(byte[] Meta, byte[]? Columns, Fc2Columns? Fc2, int Rows);
+/// <summary>A finished segment: its metadata and its FC2 columns.</summary>
+internal sealed record EncodedSegment(byte[] Meta, Fc2Columns Fc2, int Rows);
 
 /// <summary>
 /// Encodes fbmp's records into segments (fbmcp-c docs/segment-format.md): up to 1,000 rows of one file and one UTC day as
@@ -28,7 +27,7 @@ internal sealed class SegmentEncoder
     public const int MaxRows = 1000;
     public const int MaxValueSet = 32;
     public const int MaxDictEntries = 512;
-    public const byte TagNull = 0, TagSlice = 1, TagString = 2, TagJson = 3;
+    public const byte TagNull = 0, TagString = 2, TagJson = 3;
     public const byte ColStandard = 0, ColDictString = 1, ColFloat64 = 2, ColFloat64WithText = 3;
     private const long NsPerMinute = 60_000_000_000L;
     private const long NsPerDay = 86_400_000_000_000L;
@@ -36,6 +35,7 @@ internal sealed class SegmentEncoder
     private readonly string[] _attrs;
     private readonly byte[][] _attrKeys;
     private readonly DuplicateAttributes _duplicates;
+    private readonly bool _decimalComma;
     private readonly ByteWriter _bits = new(128);
     private readonly ByteWriter _ts = new(8 * 1024);
     private readonly ByteWriter _line = new(4 * 1024);
@@ -56,8 +56,9 @@ internal sealed class SegmentEncoder
     private int _minuteCount;
     private int _timed;
 
-    public SegmentEncoder(IReadOnlyList<string> attributes, DuplicateAttributes duplicates)
+    public SegmentEncoder(IReadOnlyList<string> attributes, DuplicateAttributes duplicates, bool decimalComma = false)
     {
+        _decimalComma = decimalComma;
         _attrs = [.. attributes];
         _attrKeys = [.. _attrs.Select(Encoding.UTF8.GetBytes)];
         _duplicates = duplicates;
@@ -87,7 +88,7 @@ internal sealed class SegmentEncoder
     /// <paramref name="extra"/> holds derived values for the last attributes (derive + categories): a null slot
     /// stores no value, and the attribute's own value in the batch is not looked up.
     /// </summary>
-    public void Add(in FbmpBatchView batch, int i, FileSource source, ReadOnlySpan<string?> extra = default)
+    public void Add(in RecordBatchView batch, int i, FileSource source, ReadOnlySpan<string?> extra = default)
     {
         bool hasTime = batch.HasTime(i);
         long ts = hasTime ? batch.TimestampNs(i) : 0;
@@ -200,7 +201,7 @@ internal sealed class SegmentEncoder
         if (_sets[a] is { } set) Track(a, set, value, isNull: false);
 
         double number = 0;
-        bool isNum = value.Length > 0 && value.Length < 64 && LooksNumeric(value[0]) && TryNumber(value, out number);
+        bool isNum = value.Length > 0 && value.Length < 64 && NumberReader.MayStart(value[0]) && TryNumber(value, _decimalComma, out number);
         if (isNum)
         {
             Span<byte> canonical = stackalloc byte[32];
@@ -221,7 +222,7 @@ internal sealed class SegmentEncoder
         }
     }
 
-    private ReadOnlySpan<byte> JsonArray(in FbmpBatchView batch, int begin, int n, byte[] key)
+    private ReadOnlySpan<byte> JsonArray(in RecordBatchView batch, int begin, int n, byte[] key)
     {
         _json.Clear();
         using (var w = new System.Text.Json.Utf8JsonWriter(_json, new System.Text.Json.JsonWriterOptions
@@ -296,9 +297,9 @@ internal sealed class SegmentEncoder
         }
 
         byte[] meta = WriteMeta(_source!, n);
-        var fc2 = new Fc2Columns(n, _timed > 0, timeBytes, metaBytes, rawBytes, attrCols);
+        var fc2 = new Fc2Columns(n, _timed > 0, timeBytes, metaBytes, rawBytes, attrCols, _decimalComma);
         Reset();
-        OnSegment?.Invoke(new EncodedSegment(meta, null, fc2, n));
+        OnSegment?.Invoke(new EncodedSegment(meta, fc2, n));
     }
 
     private byte[] WriteMeta(FileSource source, int n)
@@ -395,148 +396,9 @@ internal sealed class SegmentEncoder
 
     internal static long FloorDiv(long a, long b) => a / b - (a % b != 0 && (a < 0) != (b < 0) ? 1 : 0);
 
-    private static bool LooksNumeric(byte b) =>
-        b is (byte)'-' or (byte)'+' or (byte)'$' or (byte)' ' or (byte)'\t' or (byte)'.'
-            or 0xC2 or 0xE2 // UTF-8 lead bytes for £, ¥, €
-            or >= (byte)'0' and <= (byte)'9';
-
-    /// <summary>
-    /// Parses numeric attributes: optional whitespace, sign (+/-), currency ($/£/€/¥),
-    /// strict thousands separators (1,234.56), decimals, exponent, or trailing %.
-    /// Rejects non-finite values and malformed commas like "1,2".
-    /// </summary>
-    internal static bool TryNumber(ReadOnlySpan<byte> s, out double value)
-    {
-        value = 0;
-        int i = 0, n = s.Length;
-        while (i < n && IsSpace(s[i])) i++;
-        while (n > i && IsSpace(s[n - 1])) n--;
-        if (i >= n) return false;
-
-        bool neg = false, seenSign = false, seenCurrency = false, seenPercent = false;
-        if (s[i] is (byte)'-' or (byte)'+')
-        {
-            seenSign = true;
-            neg = s[i] == (byte)'-';
-            i++;
-        }
-        if (TrySkipCurrency(s, ref i))
-        {
-            seenCurrency = true;
-            if (!seenSign && i < n && s[i] is (byte)'-' or (byte)'+')
-            {
-                seenSign = true;
-                neg = s[i] == (byte)'-';
-                i++;
-            }
-            while (i < n && s[i] == (byte)' ') i++;
-        }
-        if (!seenCurrency && n > i && s[n - 1] == (byte)'%')
-        {
-            seenPercent = true;
-            n--;
-        }
-        if (i >= n) return false;
-
-        ReadOnlySpan<byte> core = s[i..n];
-        if (core.Contains((byte)','))
-        {
-            // Strict thousands separator check: 1..3 digits, then (, + 3 digits)+, optional (. + 1+ digits).
-            int p = 0;
-            int lead = 0;
-            while (p < core.Length && core[p] is >= (byte)'0' and <= (byte)'9') { p++; lead++; }
-            if (lead is < 1 or > 3 || p >= core.Length || core[p] != (byte)',') return false;
-            int groups = 0;
-            while (p < core.Length && core[p] == (byte)',')
-            {
-                p++;
-                for (int d = 0; d < 3; d++)
-                {
-                    if (p >= core.Length || core[p] is < (byte)'0' or > (byte)'9') return false;
-                    p++;
-                }
-                groups++;
-            }
-            if (groups == 0) return false;
-            if (p < core.Length)
-            {
-                if (core[p] != (byte)'.') return false;
-                p++;
-                int frac = 0;
-                while (p < core.Length && core[p] is >= (byte)'0' and <= (byte)'9') { p++; frac++; }
-                if (frac == 0) return false;
-            }
-            if (p != core.Length || core.Length > 64) return false;
-
-            Span<byte> buf = stackalloc byte[65];
-            int w = 0;
-            if (neg) buf[w++] = (byte)'-';
-            for (int k = 0; k < core.Length; k++)
-            {
-                if (core[k] != (byte)',') buf[w++] = core[k];
-            }
-            if (!double.TryParse(buf[..w], NumberStyles.Float, CultureInfo.InvariantCulture, out value) || !double.IsFinite(value))
-                return false;
-            if (value == 0) value = 0;
-            return true;
-        }
-
-        // Strict float grammar without commas: [digits][.digits][eE[+-]?digits] with at least one digit.
-        int q = 0;
-        int digitsBefore = 0;
-        while (q < core.Length && core[q] is >= (byte)'0' and <= (byte)'9') { q++; digitsBefore++; }
-        int digitsAfter = 0;
-        if (q < core.Length && core[q] == (byte)'.')
-        {
-            q++;
-            while (q < core.Length && core[q] is >= (byte)'0' and <= (byte)'9') { q++; digitsAfter++; }
-            if (digitsBefore == 0 && digitsAfter == 0) return false;
-            if (digitsBefore > 0 && digitsAfter == 0) return false;
-        }
-        else if (digitsBefore == 0)
-        {
-            return false;
-        }
-        if (q < core.Length && (core[q] == (byte)'e' || core[q] == (byte)'E'))
-        {
-            q++;
-            if (q < core.Length && core[q] is (byte)'+' or (byte)'-') q++;
-            int expDigits = 0;
-            while (q < core.Length && core[q] is >= (byte)'0' and <= (byte)'9') { q++; expDigits++; }
-            if (expDigits == 0) return false;
-        }
-        if (q != core.Length) return false;
-
-        if (!seenSign && !seenCurrency && !seenPercent)
-        {
-            if (!double.TryParse(core, NumberStyles.Float, CultureInfo.InvariantCulture, out value) || !double.IsFinite(value))
-                return false;
-        }
-        else
-        {
-            if (core.Length > 64) return false;
-            Span<byte> buf = stackalloc byte[65];
-            int w = 0;
-            if (neg) buf[w++] = (byte)'-';
-            core.CopyTo(buf[w..]);
-            w += core.Length;
-            if (!double.TryParse(buf[..w], NumberStyles.Float, CultureInfo.InvariantCulture, out value) || !double.IsFinite(value))
-                return false;
-        }
-        if (value == 0) value = 0;
-        return true;
-    }
-
-    private static bool TrySkipCurrency(ReadOnlySpan<byte> s, ref int i)
-    {
-        if (i >= s.Length) return false;
-        if (s[i] == (byte)'$') { i++; return true; }
-        if (i + 1 < s.Length && s[i] == 0xC2 && (s[i + 1] == 0xA3 || s[i + 1] == 0xA5)) { i += 2; return true; } // £, ¥
-        if (i + 2 < s.Length && s[i] == 0xE2 && s[i + 1] == 0x82 && s[i + 2] == 0xAC) { i += 3; return true; } // €
-        return false;
-    }
-
-    private static bool IsSpace(byte b) => b is (byte)' ' or (byte)'\t' or (byte)'\n' or (byte)'\r' or (byte)'\f' or (byte)'\v';
+    /// <summary><see cref="NumberReader.TryRead"/>.</summary>
+    internal static bool TryNumber(ReadOnlySpan<byte> s, bool decimalComma, out double value) =>
+        NumberReader.TryRead(s, decimalComma, out value);
 
     private struct NumberAcc
     {

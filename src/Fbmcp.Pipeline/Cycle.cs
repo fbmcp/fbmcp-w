@@ -193,10 +193,20 @@ public static class CycleRunner
         foreach (CycleWorkflow w in request.Workflows)
         {
             if (cancellationToken.IsCancellationRequested) break;
+            if (w.Workflow.Config!.Source is not null)
+            {
+                // A source has no archives: it is read on its own schedule (SourceScheduler).
+                Emit(request, cycleId, CycleEventTypes.WorkflowSkipped, new JsonObject
+                {
+                    ["workflowId"] = w.Workflow.Config.Id,
+                    ["reason"] = "the workflow reads a source, not archives",
+                });
+                continue;
+            }
             List<string> inputs = InputsFor(w.Workflow.Config!.Extract, archives, types);
             if (inputs.Count == 0)
             {
-                // No run at all: a run with nothing to read would commit an empty snapshot over the workflow's data.
+                // No run at all: a run with nothing to read only adds an empty run to the history.
                 Emit(request, cycleId, CycleEventTypes.WorkflowSkipped, new JsonObject
                 {
                     ["workflowId"] = w.Workflow.Config.Id,

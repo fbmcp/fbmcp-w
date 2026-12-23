@@ -12,12 +12,15 @@ namespace Fbmcp.Config.Model;
 /// </summary>
 public sealed record InstanceConfig
 {
+    /// <summary>The only instance config format version fbmcp-w reads.</summary>
+    public const int CurrentSchemaVersion = 1;
+
     [JsonPropertyName("$schema")]
     [Description("Optional link to the JSON Schema, for editors. Ignored by fbmcp-w.")]
     public string? Schema { get; set; }
 
     [Description("The config format version. Must be 1.")]
-    public int SchemaVersion { get; set; } = 1;
+    public int SchemaVersion { get; set; } = CurrentSchemaVersion;
 
     [Description("Required. The unique id of this instance: reported on every row, and its agent id towards the remote API. 1-128 letters, digits, '.', '_' and '-'.")]
     public string? InstanceId { get; set; }
@@ -39,13 +42,13 @@ public sealed record InstanceConfig
     [Description("Cycles: every workflow runs on a set of archives, then the archives are backed up.")]
     public CycleConfig Cycle { get; set; } = new();
 
-    [Description("Offline licensing paths for fbmcp-w, fbme and fbmp.")]
+    [Description("Offline licensing paths for fbmcp-w and the native libraries.")]
     public LicenseConfig License { get; set; } = new();
 }
 
 public sealed record LicenseConfig
 {
-    [Description("Folder checked for fbmcp-w.lic, fbme.lic and fbmp.lic when explicit paths are not set.")]
+    [Description("Folder checked for fbmcp-w.lic, fbme.lic, fbmp.lic, fbma.lic, fbmq.lic and fbmdr.lic when explicit paths are not set.")]
     public string Dir { get; set; } = "./licenses";
 
     [Description("Explicit path to fbmcp-w's license file. Overrides license.dir and environment variables.")]
@@ -56,6 +59,12 @@ public sealed record LicenseConfig
 
     [Description("Explicit path to fbmp's license file. Overrides license.dir and FBMP_LICENSE*.")]
     public string? FbmpPath { get; set; }
+
+    [Description("Explicit path to fbma's license file (API sources). Overrides license.dir and FBMA_LICENSE*.")]
+    public string? FbmaPath { get; set; }
+
+    [Description("Explicit path to fbmq's license file (database sources). Overrides license.dir and FBMQ_LICENSE*.")]
+    public string? FbmqPath { get; set; }
 
     [Description("Explicit path to fbmdr's license file. Overrides license.dir and FBMDR_LICENSE*.")]
     public string? FbmdrPath { get; set; }
@@ -113,6 +122,24 @@ public sealed record RuntimeConfig
 
     [Description("Remote mode: the hosts reporters may send to (url and proxy). The remote API's host is always allowed.")]
     public IReadOnlyList<string> AllowedReportHosts { get; set; } = [];
+
+    [Description("Remote mode: the hosts API sources may read, as host or host:port (docs/features/sources.md). Empty means none.")]
+    public IReadOnlyList<string> AllowedApiHosts { get; set; } = [];
+
+    [Description("Remote mode: the API hosts that may also be read over plain http, for internal services without TLS. Each must be in allowedApiHosts.")]
+    public IReadOnlyList<string> AllowedHttpApiHosts { get; set; } = [];
+
+    [Description("Remote mode: the database servers database sources may read, as host or host:port (a socket folder for a local server). SQLite files must be under allowedInputRoots. Empty means none.")]
+    public IReadOnlyList<string> AllowedConnections { get; set; } = [];
+
+    [Description("A proxy for API sources, for networks that reach the internet only through one: http://proxy:3128 or https://proxy:3128. Every request goes through a CONNECT tunnel, so TLS runs to the API. Null: no proxy; the HTTPS_PROXY variable is never read.")]
+    public string? HttpsProxy { get; set; }
+
+    [Description("The proxy's Proxy-Authorization value (\"Basic ...\"). Use ${env:NAME}.")]
+    public string? HttpsProxyAuthorization { get; set; }
+
+    [Description("API hosts read directly, not through httpsProxy, as host or host:port: internal services the proxy cannot reach.")]
+    public IReadOnlyList<string> NoProxyHosts { get; set; } = [];
 }
 
 /// <summary>Where the native libraries are. Each value is a file or a folder; null uses the default.</summary>
@@ -121,6 +148,8 @@ public sealed record NativePathsConfig
     public string? Fbme { get; set; }
     public string? Fbmp { get; set; }
     public string? Fbmdr { get; set; }
+    public string? Fbma { get; set; }
+    public string? Fbmq { get; set; }
 
     [Description("Refuse native libraries that report other versions than the ones fbmcp-w was built and tested with.")]
     public bool CheckVersions { get; set; } = true;

@@ -7,11 +7,15 @@
 #include <stdio.h>
 
 #include "fbmdr.h"
+#include "fbma/fbma_c.h"
 #include "fbme/fbme_c.h"
 #include "fbmp/fbmp_c.h"
+#include "fbmq/fbmq_c.h"
 
 int main(void) {
-  printf("{\"fbme\": \"%s\", \"fbmp\": \"%s\", \"fbmdr\": \"%s\"}\n",
-         fbme_version(), fbmp_version(), fbmdr_version());
+  printf("{\"fbme\": \"%s\", \"fbmp\": \"%s\", \"fbma\": \"%s\", \"fbmq\": \"%s\", "
+         "\"fbmdr\": \"%s\"}\n",
+         fbme_version(), fbmp_version(), fbma_version(), fbmq_version(),
+         fbmdr_version());
   return 0;
 }

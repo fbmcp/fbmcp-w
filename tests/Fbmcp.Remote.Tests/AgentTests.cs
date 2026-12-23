@@ -105,6 +105,56 @@ public sealed class AgentTests : IDisposable
         Assert.Equal(32, r.SessionId!.Length);
     }
 
+    private static void Sqlite(string db, string sql)
+    {
+        using var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("sqlite3", [db])
+        {
+            RedirectStandardInput = true, RedirectStandardError = true,
+        })!;
+        p.StandardInput.Write(sql + ";\n");
+        p.StandardInput.Close();
+        p.WaitForExit();
+        Assert.True(p.ExitCode == 0, p.StandardError.ReadToEnd());
+    }
+
+    [Fact]
+    public async Task A_source_work_item_keeps_its_cursor_in_fbmcp_c()
+    {
+        string db = Path.Combine(_fx.Inputs, "events.db");
+        Sqlite(db, "CREATE TABLE events (id INTEGER PRIMARY KEY, msg TEXT); INSERT INTO events VALUES (1, 'one'), (2, 'two')");
+        _fx.WriteLocal(JsonNode.Parse($$"""
+            {
+              "schemaVersion": 10,
+              "id": "wf",
+              "source": { "kind": "db", "terminal": "T1",
+                          "db": { "driver": "sqlite", "connection": "{{db}}", "table": "events", "cursorColumn": "id" } },
+              "parse": { },
+              "report": { "attributes": [ "msg" ], "reporters": [ { "type": "csv", "path": "out/report.csv" } ] }
+            }
+            """)!.AsObject());
+        using AgentService agent = Agent();
+        WorkItem item = Item() with { Archives = [] };
+
+        RunResult? first = await agent.HandleAsync(item, CancellationToken.None);
+        Assert.True(first!.Status == RunStatus.Succeeded, first.Error);
+        Assert.Equal(2UL, first.Source!.RecordsSeen);
+        Assert.True(first.Source.CursorSaved);
+        Assert.Equal("i:2", _fx.Api.SourceCursors["wf"].Cursor);
+        Assert.False(Directory.Exists(Path.Combine(_fx.Root, "work", "cursors")), "no local cursor in remote mode");
+
+        Sqlite(db, "INSERT INTO events VALUES (3, 'three')");
+        RunResult? second = await agent.HandleAsync(item with { WorkId = "work-2" }, CancellationToken.None);
+        Assert.True(second!.Status == RunStatus.Succeeded, second.Error);
+        Assert.Equal(1UL, second.Source!.RecordsSeen);
+
+        _fx.Api.SourcesBusy.Add("wf");
+        RunResult? busy = await agent.HandleAsync(item with { WorkId = "work-3" }, CancellationToken.None);
+        // Not a run: nothing read, the work item ends with the reason.
+        Assert.Equal(RunStatus.Failed, busy!.Status);
+        Assert.Contains("another agent", busy.Error);
+        Assert.Null(busy.Source);
+    }
+
     [Fact]
     public async Task Remote_runs_carry_the_instance_and_its_backup_folder()
     {

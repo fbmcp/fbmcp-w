@@ -51,6 +51,25 @@ internal static class RunReport
             j.WriteNumber("durationMs"u8, s.DurationMs);
             j.WriteNumber("rowsPerSec"u8, s.RowsPerSec ?? 0);
             j.WriteEndObject();
+            if (result.Source is { } src)
+            {
+                // What the source read (docs/features/sources.md); the name never holds a query string or a password.
+                j.WriteStartObject("source"u8);
+                j.WriteString("kind"u8, src.Kind);
+                j.WriteString("name"u8, src.Name);
+                j.WriteString("status"u8, src.Status);
+                if (src.HttpStatus is { } http) j.WriteNumber("httpStatus"u8, http);
+                j.WriteNumber("pages"u8, src.Pages);
+                j.WriteNumber("requests"u8, src.Requests);
+                j.WriteNumber("bytes"u8, src.Bytes);
+                j.WriteNumber("recordsSeen"u8, src.RecordsSeen);
+                j.WriteNumber("recordsOld"u8, src.RecordsOld);
+                j.WriteNumber("recordsMatched"u8, src.RecordsMatched);
+                j.WriteNumber("badTimes"u8, src.BadTimes);
+                j.WriteBoolean("resumed"u8, src.Resumed);
+                j.WriteBoolean("cursorSaved"u8, src.CursorSaved);
+                j.WriteEndObject();
+            }
             j.WriteEndObject();
         }
         return buffer.ToArray();

@@ -12,8 +12,9 @@ namespace Fbmcp.Config.Validation;
 /// <summary>
 /// What a workflow may do on an instance in remote mode (docs/features/workflow-policy.md). Workflow configs come
 /// from the API there, so a config must not be able to load code, read secrets from the environment, write files
-/// anywhere or send rows to any host. The instance config, which only the machine's operator writes, lists what is
-/// allowed: <c>runtime.allowedPlugins</c>, <c>allowedEnv</c>, <c>allowedOutputRoots</c> and <c>allowedReportHosts</c>.
+/// anywhere, send rows to any host or read any API or database. The instance config, which only the machine's operator
+/// writes, lists what is allowed: <c>runtime.allowedPlugins</c>, <c>allowedEnv</c>, <c>allowedOutputRoots</c>,
+/// <c>allowedReportHosts</c>, <c>allowedApiHosts</c>, <c>allowedHttpApiHosts</c> and <c>allowedConnections</c>.
 /// </summary>
 public sealed class WorkflowPolicy
 {
@@ -28,11 +29,15 @@ public sealed class WorkflowPolicy
     private readonly HashSet<string> _neverEnv;
     private readonly List<string> _outputRoots;
     private readonly HashSet<string> _hosts;
+    private readonly RuntimeConfig _runtime;
+    private readonly List<string> _inputRoots;
 
     private WorkflowPolicy(
         IEnumerable<string> plugins, IEnumerable<string> env, IEnumerable<string> neverEnv, IEnumerable<string> outputRoots,
-        IEnumerable<string> hosts)
+        IEnumerable<string> hosts, RuntimeConfig runtime, IEnumerable<string> inputRoots)
     {
+        _runtime = runtime;
+        _inputRoots = inputRoots.Distinct().ToList();
         _plugins = new HashSet<string>(plugins.Select(p => RealPaths.Of(Path.GetFullPath(p))),
             RealPaths.Comparison == StringComparison.Ordinal ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase);
         _env = new HashSet<string>(env, StringComparer.Ordinal);
@@ -68,7 +73,9 @@ public sealed class WorkflowPolicy
             r.Runtime.AllowedEnv,
             NeverEnv.Concat(EnvReferences.Find(instanceSecrets).Select(f => f.Name)),
             r.Runtime.AllowedOutputRoots.Select(instance.ResolvePath).Append(instance.ResolvePath(r.Runtime.WorkDir)),
-            hosts);
+            hosts,
+            r.Runtime,
+            r.Runtime.AllowedInputRoots.Select(instance.ResolvePath));
     }
 
     /// <summary>The errors of <paramref name="loaded"/> against this policy. Empty means it may run here.</summary>
@@ -110,6 +117,10 @@ public sealed class WorkflowPolicy
         {
             CheckReporters(loaded, "rules.rowReporters", rules.RowReporters, Error);
             CheckReporters(loaded, "rules.summaryReporters", rules.SummaryReporters, Error);
+        }
+        if (r.Source is { } source)
+        {
+            CheckSource(loaded, c.Source!, source, Error);
         }
         return issues;
     }
@@ -170,6 +181,133 @@ public sealed class WorkflowPolicy
         else if (!_hosts.Contains(uri.Host))
         {
             error(path, $"host '{uri.Host}' is not listed in runtime.allowedReportHosts of this instance");
+        }
+    }
+
+    /// <summary>
+    /// Header and query names that carry secrets. Their values must be ${env:NAME} in remote mode: the workflow config
+    /// is kept in the config history, the audit trail and every run.json, so a value written in it is never secret.
+    /// </summary>
+    private static readonly string[] SecretWords = ["auth", "token", "key", "secret", "password", "cookie", "signature", "session"];
+
+    private static bool LooksSecret(string name) => SecretWords.Any(w => name.Contains(w, StringComparison.OrdinalIgnoreCase));
+
+    private void CheckSource(LoadedConfig<WorkflowConfig> loaded, SourceConfig written, SourceConfig s, Action<string, string> error)
+    {
+        if (s.Api is { } api)
+        {
+            if (!Uri.TryCreate(api.Url, UriKind.Absolute, out Uri? url))
+            {
+                return; // The validator says why.
+            }
+            if (!HostEntry.AnyMatches(_runtime.AllowedApiHosts, url.Host, url.Port))
+                error("source.api.url", $"host '{url.Host}:{url.Port}' is not listed in runtime.allowedApiHosts of this instance");
+            else if (url.Scheme == Uri.UriSchemeHttp && !HostEntry.AnyMatches(_runtime.AllowedHttpApiHosts, url.Host, url.Port))
+                error("source.api.url", $"plain http to '{url.Host}:{url.Port}' needs it in runtime.allowedHttpApiHosts of this instance; use https");
+            if (url.Query.Length > 1)
+            {
+                foreach (string pair in url.Query[1..].Split('&'))
+                {
+                    string name = Uri.UnescapeDataString(pair.Split('=')[0]);
+                    if (LooksSecret(name))
+                        error("source.api.url", $"query parameter '{name}' looks like a secret; put it in source.api.query as ${{env:NAME}}");
+                }
+            }
+            ApiSourceConfig w = written.Api!;
+            foreach ((string name, string value) in w.Headers)
+            {
+                if (LooksSecret(name) && !ConfigValidator.IsEnvReference(value))
+                    error($"source.api.headers.{name}", "must be ${env:NAME} in remote mode: the config is kept in history and run records");
+            }
+            foreach ((string name, string value) in w.Query)
+            {
+                if (LooksSecret(name) && !ConfigValidator.IsEnvReference(value))
+                    error($"source.api.query.{name}", "must be ${env:NAME} in remote mode: the config is kept in history and run records");
+            }
+            if (api.CaFile is { Length: > 0 } ca && !UnderOutputRoot(loaded.ResolvePath(ca)))
+                error("source.api.caFile", $"'{ca}' is not under runtime.workDir or runtime.allowedOutputRoots of this instance");
+        }
+        if (s.Db is { } db)
+        {
+            CheckDb(loaded, written.Db!, db, error);
+        }
+    }
+
+    private void CheckDb(LoadedConfig<WorkflowConfig> loaded, DbSourceConfig written, DbSourceConfig db, Action<string, string> error)
+    {
+        const string at = "source.db.connection";
+        if (db.Driver is "sqlite" or "duckdb")
+        {
+            string file = loaded.ResolvePath(db.Connection);
+            if (!_inputRoots.Any(root => RealPaths.IsUnder(file, root)))
+                error(at, $"'{db.Connection}' is not under runtime.allowedInputRoots of this instance");
+            return;
+        }
+        if (db.Driver is "mysql" or "sqlserver")
+        {
+            CheckServer(written, db, error);
+            return;
+        }
+        if (db.Driver != "postgres")
+        {
+            return; // The validator refuses other drivers.
+        }
+        if (!PgConnInfo.TryParse(db.Connection, out Dictionary<string, string> settings, out string? parseError))
+        {
+            error(at, $"cannot be read: {parseError}");
+            return;
+        }
+        foreach (string key in (string[])["service", "servicefile", "passfile"])
+        {
+            if (settings.ContainsKey(key)) error(at, $"may not set {key}");
+        }
+        if (!settings.ContainsKey("host") && !settings.ContainsKey("hostaddr"))
+        {
+            error(at, "must set host, so the policy sees where it connects");
+            return;
+        }
+        foreach ((string host, int port) in PgConnInfo.Targets(settings))
+        {
+            bool allowed = host.StartsWith('/')
+                ? _runtime.AllowedConnections.Any(c => string.Equals(c.TrimEnd('/'), host.TrimEnd('/'), StringComparison.Ordinal))
+                : HostEntry.AnyMatches(_runtime.AllowedConnections, host, port);
+            if (!allowed) error(at, $"'{host}:{port}' is not listed in runtime.allowedConnections of this instance");
+        }
+        // The written text, before ${env:} is replaced: a password must come from the environment.
+        if (PgConnInfo.TryParse(written.Connection, out Dictionary<string, string> raw, out _)
+            && raw.TryGetValue("password", out string? password) && !ConfigValidator.IsEnvReference(password))
+        {
+            error(at, "the password must be ${env:NAME} in remote mode: the config is kept in history and run records");
+        }
+    }
+
+    /// <summary>MySQL/MariaDB and SQL Server: the host must be listed; the password must come from the environment.</summary>
+    private void CheckServer(DbSourceConfig written, DbSourceConfig db, Action<string, string> error)
+    {
+        const string at = "source.db.connection";
+        if (!DbConnInfo.TryParse(db.Driver, db.Connection, out Dictionary<string, string> settings, out string? parseError))
+        {
+            error(at, $"cannot be read: {parseError}");
+            return;
+        }
+        if (DbConnInfo.Target(db.Driver, settings) is not { } target)
+        {
+            error(at, $"must set {(db.Driver == "sqlserver" ? "server" : "host")}, so the policy sees where it connects");
+            return;
+        }
+        if (db.Driver == "sqlserver" && settings["server"].Contains('\\', StringComparison.Ordinal))
+        {
+            // The server's browser service picks a named instance's port, so the policy cannot check it.
+            error(at, "name the port (Server=host,port) instead of an instance, so the policy sees where it connects");
+            return;
+        }
+        if (!HostEntry.AnyMatches(_runtime.AllowedConnections, target.Host, target.Port))
+            error(at, $"'{target.Host}:{target.Port}' is not listed in runtime.allowedConnections of this instance");
+        string key = DbConnInfo.PasswordKey(db.Driver);
+        if (DbConnInfo.TryParse(db.Driver, written.Connection, out Dictionary<string, string> raw, out _)
+            && raw.TryGetValue(key, out string? password) && !ConfigValidator.IsEnvReference(password))
+        {
+            error(at, "the password must be ${env:NAME} in remote mode: the config is kept in history and run records");
         }
     }
 

@@ -26,6 +26,8 @@ namespace Fbmcp.Config.Json;
 [JsonSerializable(typeof(WorkflowRevision))]
 [JsonSerializable(typeof(DatasetFieldConfig))]
 [JsonSerializable(typeof(DeriveConfig))]
+[JsonSerializable(typeof(DeriveDateDiffConfig))]
+[JsonSerializable(typeof(ExpandConfig))]
 [JsonSerializable(typeof(JsonObject))]
 public sealed partial class ConfigJsonContext : JsonSerializerContext;
 

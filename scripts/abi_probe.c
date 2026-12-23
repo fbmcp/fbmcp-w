@@ -3,13 +3,15 @@
  *
  * Prints sizeof and offsetof of every C struct that fbmcp-w mirrors in C#,
  * as JSON. tests/Fbmcp.Native.Tests compares the C# layouts against it, so a
- * header change in fbme or fbmp fails the tests instead of corrupting memory.
+ * header change in fbme, fbmp, fbma or fbmq fails the tests instead of corrupting memory.
  * Add a struct here when you mirror one in src/Fbmcp.Native. */
 #include <stddef.h>
 #include <stdio.h>
 
+#include "fbma/fbma_c.h"
 #include "fbme/fbme_c.h"
 #include "fbmp/fbmp_c.h"
+#include "fbmq/fbmq_c.h"
 
 static int first_struct = 1;
 static int first_field = 1;
@@ -157,6 +159,121 @@ int main(void) {
   F(fbmp_batch_view, attr_begin) F(fbmp_batch_view, attr_count)
   F(fbmp_batch_view, attributes) F(fbmp_batch_view, attribute_total)
   F(fbmp_batch_view, base) F(fbmp_batch_view, heap)
+  END()
+
+  BEGIN(fbma_str)
+  F(fbma_str, data) F(fbma_str, size)
+  END()
+
+  BEGIN(fbma_context_options)
+  F(fbma_context_options, license_path) F(fbma_context_options, license_text)
+  END()
+
+  BEGIN(fbma_license_info)
+  F(fbma_license_info, size) F(fbma_license_info, state)
+  F(fbma_license_info, usable) F(fbma_license_info, in_grace)
+  F(fbma_license_info, expiring_soon) F(fbma_license_info, status)
+  F(fbma_license_info, max_major) F(fbma_license_info, expires_at)
+  F(fbma_license_info, grace_ends_at) F(fbma_license_info, customer)
+  F(fbma_license_info, license_id)
+  END()
+
+  BEGIN(fbma_span)
+  F(fbma_span, offset) F(fbma_span, length)
+  END()
+
+  BEGIN(fbma_attr_span)
+  F(fbma_attr_span, key) F(fbma_attr_span, value)
+  END()
+
+  BEGIN(fbma_batch_view)
+  F(fbma_batch_view, count) F(fbma_batch_view, input_index)
+  F(fbma_batch_view, timestamps_ns) F(fbma_batch_view, time_flags)
+  F(fbma_batch_view, record_flags) F(fbma_batch_view, raw)
+  F(fbma_batch_view, byte_offsets) F(fbma_batch_view, line_numbers)
+  F(fbma_batch_view, attr_begin) F(fbma_batch_view, attr_count)
+  F(fbma_batch_view, attributes) F(fbma_batch_view, attribute_total)
+  F(fbma_batch_view, base) F(fbma_batch_view, heap)
+  END()
+
+  BEGIN(fbma_name_value)
+  F(fbma_name_value, name) F(fbma_name_value, value)
+  END()
+
+  BEGIN(fbma_source)
+  F(fbma_source, url) F(fbma_source, query) F(fbma_source, query_count)
+  F(fbma_source, headers) F(fbma_source, header_count)
+  F(fbma_source, allowed_hosts) F(fbma_source, allowed_host_count)
+  F(fbma_source, http_hosts) F(fbma_source, http_host_count)
+  F(fbma_source, ca_file) F(fbma_source, proxy)
+  F(fbma_source, proxy_authorization) F(fbma_source, format)
+  F(fbma_source, records) F(fbma_source, paging) F(fbma_source, paging_param)
+  F(fbma_source, paging_first) F(fbma_source, paging_size_param)
+  F(fbma_source, paging_size) F(fbma_source, paging_token_pointer)
+  F(fbma_source, fields) F(fbma_source, field_count)
+  F(fbma_source, time_field) F(fbma_source, time_unit)
+  F(fbma_source, time_offset_minutes) F(fbma_source, cursor_field)
+  F(fbma_source, id_field) F(fbma_source, cursor_param)
+  END()
+
+  BEGIN(fbma_limits)
+  F(fbma_limits, max_pages) F(fbma_limits, max_page_bytes)
+  F(fbma_limits, max_records) F(fbma_limits, connect_timeout_ms)
+  F(fbma_limits, request_timeout_ms) F(fbma_limits, max_tries)
+  F(fbma_limits, max_retry_wait_ms) F(fbma_limits, max_cursor_ids)
+  END()
+
+  BEGIN(fbma_read_request)
+  F(fbma_read_request, after) F(fbma_read_request, after_size)
+  F(fbma_read_request, has_after) F(fbma_read_request, input_index)
+  END()
+
+  BEGIN(fbmq_str)
+  F(fbmq_str, data) F(fbmq_str, size)
+  END()
+
+  BEGIN(fbmq_context_options)
+  F(fbmq_context_options, license_path) F(fbmq_context_options, license_text)
+  END()
+
+  BEGIN(fbmq_license_info)
+  F(fbmq_license_info, size) F(fbmq_license_info, state)
+  F(fbmq_license_info, usable) F(fbmq_license_info, in_grace)
+  F(fbmq_license_info, expiring_soon) F(fbmq_license_info, status)
+  F(fbmq_license_info, max_major) F(fbmq_license_info, expires_at)
+  F(fbmq_license_info, grace_ends_at) F(fbmq_license_info, customer)
+  F(fbmq_license_info, license_id)
+  END()
+
+  BEGIN(fbmq_span)
+  F(fbmq_span, offset) F(fbmq_span, length)
+  END()
+
+  BEGIN(fbmq_attr_span)
+  F(fbmq_attr_span, key) F(fbmq_attr_span, value)
+  END()
+
+  BEGIN(fbmq_batch_view)
+  F(fbmq_batch_view, count) F(fbmq_batch_view, input_index)
+  F(fbmq_batch_view, timestamps_ns) F(fbmq_batch_view, time_flags)
+  F(fbmq_batch_view, record_flags) F(fbmq_batch_view, raw)
+  F(fbmq_batch_view, byte_offsets) F(fbmq_batch_view, line_numbers)
+  F(fbmq_batch_view, attr_begin) F(fbmq_batch_view, attr_count)
+  F(fbmq_batch_view, attributes) F(fbmq_batch_view, attribute_total)
+  F(fbmq_batch_view, base) F(fbmq_batch_view, heap)
+  END()
+
+  BEGIN(fbmq_source)
+  F(fbmq_source, driver) F(fbmq_source, connection) F(fbmq_source, table)
+  F(fbmq_source, columns) F(fbmq_source, column_count) F(fbmq_source, query)
+  F(fbmq_source, time_column) F(fbmq_source, time_unit)
+  F(fbmq_source, time_offset_minutes) F(fbmq_source, cursor_column)
+  END()
+
+  BEGIN(fbmq_read_request)
+  F(fbmq_read_request, after) F(fbmq_read_request, after_size)
+  F(fbmq_read_request, has_after) F(fbmq_read_request, max_rows)
+  F(fbmq_read_request, input_index)
   END()
 
   printf("\n}\n");

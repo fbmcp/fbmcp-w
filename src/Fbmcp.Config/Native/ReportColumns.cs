@@ -52,7 +52,7 @@ public static class ReportColumns
     public static IReadOnlyList<string> SummaryValues { get; } = ["matched", "first_ts", "last_ts"];
 
     /// <summary>A rule row's own value columns, after the standard columns (docs/features/rules.md).</summary>
-    public static IReadOnlyList<string> RuleRowValues { get; } = ["rule", "outcome", "failed_step", "end_ts", "duration_ms"];
+    public static IReadOnlyList<string> RuleRowValues { get; } = ["rule", "outcome", "failed_step", "end_ts", "duration_ms", "open_ms"];
 
     /// <summary>The columns each step of a rule adds to its rows: <c>&lt;step&gt;_ms</c>, …</summary>
     public static IReadOnlyList<string> RuleStepSuffixes { get; } = ["_ms", "_file", "_line", "_raw"];
@@ -198,6 +198,7 @@ public static class ReportColumns
         fields.Add((JsonNode)Field("failed_step", "$.failed_step", "string"));
         fields.Add((JsonNode)Field("end_ts", "$.end_ts", "int64"));
         fields.Add((JsonNode)Field("duration_ms", "$.duration_ms", "int64"));
+        fields.Add((JsonNode)Field("open_ms", "$.open_ms", "int64"));
         foreach (var (name, type) in RuleRowColumns(rules))
         {
             fields.Add((JsonNode)Field(name, $"$.attrs['{name}']", type));

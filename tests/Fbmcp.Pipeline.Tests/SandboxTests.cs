@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using Fbmcp.Config.Loading;
 using Fbmcp.Config.Model;
+using Fbmcp.Config.Validation;
 using Fbmcp.Pipeline.Sandbox;
 using Xunit;
 
@@ -42,7 +43,7 @@ public sealed class SandboxTests : IDisposable
     private const string Parse = """{ "parser": "jsonl", "filter": { "and": [ { "attribute": "level", "equals": "ERROR" }, { "contains": "disk" } ] } }""";
 
     private const string Rules = """
-        , "schemaVersion": 3,
+        ,
         "rules": { "entries": [
           { "name": "payment", "kind": "duration", "by": [ "terminal", "attrs.txn" ], "within": "10s",
             "steps": [ { "name": "start", "filter": { "contains": "PAYMENT START" } },
@@ -188,7 +189,7 @@ public sealed class SandboxTests : IDisposable
                          "summaryReporters": [ { "type": "csv", "path": "/b" } ] } }
             """)!;
 
-        JsonObject r = SandboxRunner.Rewrite(wf, "/run/out");
+        JsonObject r = SandboxRunner.Rewrite(wf, "/run/out", "zip");
 
         Assert.Null(r["report"]!["runtime"]);
         // Paths are built with Path.Combine, so on Windows the separator is '\'.
@@ -242,7 +243,7 @@ public sealed class SandboxTests : IDisposable
     public void The_folder_strategy_runs_in_memory()
     {
         var wf = JsonNode.Parse("""{ "id": "w", "extract": { "kind": "zip", "strategy": "folder" } }""")!.AsObject();
-        JsonObject r = SandboxRunner.Rewrite(wf, "/run/out");
+        JsonObject r = SandboxRunner.Rewrite(wf, "/run/out", "zip");
         Assert.Equal("auto", (string)r["extract"]!["strategy"]!);
         Assert.Equal("folder", (string)wf["extract"]!["strategy"]!);
     }
@@ -403,6 +404,143 @@ public sealed class SandboxTests : IDisposable
     public void The_default_record_limit_is_50000()
     {
         Assert.Equal(50_000, new SandboxRequest { Workflow = [], WorkDir = "x", InputName = "x" }.MaxRecords);
+    }
+
+    /// <summary>A private input folder with one file, for the input checks that do not run a workflow.</summary>
+    private string InputDir(string name, byte[] content)
+    {
+        string dir = Path.Combine(_fx.Root, "input-" + Guid.NewGuid().ToString("N"), "input");
+        Directory.CreateDirectory(dir);
+        File.WriteAllBytes(Path.Combine(dir, name), content);
+        return dir;
+    }
+
+    private static JsonObject OfKind(string kind) =>
+        JsonNode.Parse($$"""{ "id": "w", "extract": { "kind": "{{kind}}" } }""")!.AsObject();
+
+    [Theory]
+    // Whatever the workflow reads, the upload decides how the sandbox reads it.
+    [InlineData("zip", "file")]
+    [InlineData("cab", "file")]
+    [InlineData("cabWithCab", "file")]
+    [InlineData("xlsx", "file")]
+    [InlineData("file", "file")]
+    public void A_plain_file_runs_against_a_workflow_of_any_kind(string kind, string expected)
+    {
+        string dir = InputDir("a.log", Encoding.UTF8.GetBytes(Log));
+        var issues = new List<ConfigIssue>();
+
+        SandboxRunner.PreparedInput prepared = SandboxRunner.PrepareInput(OfKind(kind), dir, "a.log", issues)!;
+
+        Assert.Empty(issues);
+        if (kind is "file" or "xlsx")
+        {
+            Assert.Equal(expected, prepared.Kind);
+            Assert.Equal(Path.Combine(dir, "a.log"), prepared.Path);
+        }
+        else
+        {
+            // A workflow that reads archives still sees an archive, so its folder and name patterns apply.
+            Assert.Equal("zip", prepared.Kind);
+            Assert.EndsWith(Path.Combine("wrapped", "a.log.zip"), prepared.Path, StringComparison.Ordinal);
+        }
+    }
+
+    [Theory]
+    [InlineData("file")]
+    [InlineData("cab")]
+    [InlineData("zip")]
+    public void A_zip_runs_against_a_workflow_of_any_kind(string kind)
+    {
+        string zip = _fx.Zip("a.zip", ("logs/app.log", Log, false));
+        string dir = InputDir("a.zip", File.ReadAllBytes(zip));
+        var issues = new List<ConfigIssue>();
+
+        SandboxRunner.PreparedInput prepared = SandboxRunner.PrepareInput(OfKind(kind), dir, "a.zip", issues)!;
+
+        Assert.Empty(issues);
+        Assert.Equal("zip", prepared.Kind);
+        Assert.Equal(Path.Combine(dir, "a.zip"), prepared.Path);
+    }
+
+    [Fact]
+    public void A_cab_a_nested_zip_and_a_workbook_are_recognised_by_their_bytes()
+    {
+        var issues = new List<ConfigIssue>();
+
+        // A cab: a workflow that reads nested cabs keeps its nesting, any other reads one cab.
+        string cabDir = InputDir("a.cab", [.. "MSCF"u8, 0, 0, 0, 0]);
+        Assert.Equal("cab", SandboxRunner.PrepareInput(OfKind("zip"), cabDir, "a.cab", issues)!.Kind);
+        Assert.Equal("cabWithCab", SandboxRunner.PrepareInput(OfKind("cabWithCab"), cabDir, "a.cab", issues)!.Kind);
+        Assert.Equal("cabWithZip", SandboxRunner.PrepareInput(OfKind("cabWithZip"), cabDir, "a.cab", issues)!.Kind);
+
+        // A zip that holds cabs is a nested archive, even for a workflow of plain kind zip.
+        string nested = _fx.ZipBytes("n.zip", ("T1_LOGS.cab", [.. "MSCF"u8, 0, 0, 0, 0], true));
+        string nestedDir = InputDir("n.zip", File.ReadAllBytes(nested));
+        Assert.Equal("zipWithCab", SandboxRunner.PrepareInput(OfKind("zip"), nestedDir, "n.zip", issues)!.Kind);
+
+        // A workbook is a zip with the workbook part in it.
+        string book = _fx.Zip("b.xlsx", ("[Content_Types].xml", "<Types/>", false), ("xl/workbook.xml", "<workbook/>", false));
+        string bookDir = InputDir("b.xlsx", File.ReadAllBytes(book));
+        Assert.Equal("xlsx", SandboxRunner.PrepareInput(OfKind("zip"), bookDir, "b.xlsx", issues)!.Kind);
+
+        Assert.Empty(issues);
+    }
+
+    [Fact]
+    public void A_gzipped_input_is_unpacked_first_and_then_read_as_what_it_holds()
+    {
+        string zip = _fx.Zip("a.zip", ("logs/app.log", Log, false));
+        var issues = new List<ConfigIssue>();
+
+        // A gzipped log is the log.
+        string logDir = InputDir("app.log.gz", Gz(Encoding.UTF8.GetBytes(Log)));
+        SandboxRunner.PreparedInput log = SandboxRunner.PrepareInput(OfKind("file"), logDir, "app.log.gz", issues)!;
+        Assert.Equal("file", log.Kind);
+        Assert.Equal(Log, File.ReadAllText(log.Path));
+        Assert.EndsWith(Path.Combine("unpacked", "app.log"), log.Path, StringComparison.Ordinal);
+
+        // A gzipped archive is the archive.
+        string zipDir = InputDir("a.zip.gz", Gz(File.ReadAllBytes(zip)));
+        Assert.Equal("zip", SandboxRunner.PrepareInput(OfKind("zip"), zipDir, "a.zip.gz", issues)!.Kind);
+        Assert.Empty(issues);
+
+
+        // Bytes that only start like a gzip still run, as the file they are, with a warning.
+        string badDir = InputDir("bad.gz", [0x1F, 0x8B, 0x08, 0x00, 1, 2, 3]);
+        SandboxRunner.PreparedInput bad = SandboxRunner.PrepareInput(OfKind("file"), badDir, "bad.gz", issues)!;
+        Assert.Equal(Path.Combine(badDir, "bad.gz"), bad.Path);
+        Assert.Contains(issues, i => i.Message.Contains("gzip", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void An_upload_that_is_not_the_configured_kind_runs_and_says_so()
+    {
+        // The workflow reads cab archives; the upload is a plain log. It runs, with a warning naming both.
+        LoadedConfig<WorkflowConfig> wf = _fx.Workflow(parse: Parse, attributes: """[ "level", "msg" ]""");
+        JsonObject json = Json(wf);
+        json["extract"]!["kind"] = "cabWithCab";
+        string dir = RunDir("paste.log", Encoding.UTF8.GetBytes(Log));
+
+        SandboxResult s = SandboxRunner.Run(new SandboxRequest { Workflow = json, WorkDir = dir, InputName = "paste.log" });
+
+        Assert.True(s.Status == "ok", string.Join("; ", s.Issues.Select(i => i.Message)));
+        Assert.Equal(1, s.Lines!.Matched);
+        Assert.Contains(s.Issues, i => i.Path == "extract.kind"
+            && i.Severity == Fbmcp.Config.Validation.IssueSeverity.Warning
+            && i.Message.Contains("cabWithCab", StringComparison.Ordinal));
+        // The config the user wrote is untouched.
+        Assert.Equal("cabWithCab", (string)json["extract"]!["kind"]!);
+    }
+
+    private static byte[] Gz(byte[] content)
+    {
+        using var mem = new MemoryStream();
+        using (var gz = new System.IO.Compression.GZipStream(mem, System.IO.Compression.CompressionLevel.Optimal, leaveOpen: true))
+        {
+            gz.Write(content);
+        }
+        return mem.ToArray();
     }
 
     // The explain session is sandbox-only: nothing outside Fbmcp.Pipeline can ask for it.

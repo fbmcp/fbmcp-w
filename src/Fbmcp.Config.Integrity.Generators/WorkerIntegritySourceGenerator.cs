@@ -149,7 +149,7 @@ public sealed partial class WorkerIntegritySourceGenerator : IIncrementalGenerat
         ImmutableArray<(string Path, string Text)> files)
     {
         var entries = new List<(string Lib, byte[] FirstKey)>();
-        foreach (string lib in new[] { "fbme", "fbmp", "fbmdr" })
+        foreach (string lib in new[] { "fbme", "fbmp", "fbma", "fbmq", "fbmdr" })
         {
             string normMarker = $"/{lib}/src/license/pubkeys.generated.h";
             string winMarker = $"\\{lib}\\src\\license\\pubkeys.generated.h";

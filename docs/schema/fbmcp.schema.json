@@ -66,6 +66,48 @@
             "type": "string"
           },
           "description": "Remote mode: the hosts reporters may send to (url and proxy). The remote API's host is always allowed."
+        },
+        "allowedApiHosts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Remote mode: the hosts API sources may read, as host or host:port (docs/features/sources.md). Empty means none."
+        },
+        "allowedHttpApiHosts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Remote mode: the API hosts that may also be read over plain http, for internal services without TLS. Each must be in allowedApiHosts."
+        },
+        "allowedConnections": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Remote mode: the database servers database sources may read, as host or host:port (a socket folder for a local server). SQLite files must be under allowedInputRoots. Empty means none."
+        },
+        "httpsProxy": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "A proxy for API sources, for networks that reach the internet only through one: http://proxy:3128 or https://proxy:3128. Every request goes through a CONNECT tunnel, so TLS runs to the API. Null: no proxy; the HTTPS_PROXY variable is never read."
+        },
+        "httpsProxyAuthorization": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The proxy's Proxy-Authorization value (\"Basic ...\"). Use ${env:NAME}."
+        },
+        "noProxyHosts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "API hosts read directly, not through httpsProxy, as host or host:port: internal services the proxy cannot reach."
         }
       },
       "additionalProperties": false
@@ -86,6 +128,18 @@
           ]
         },
         "fbmdr": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fbma": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fbmq": {
           "type": [
             "string",
             "null"
@@ -242,7 +296,7 @@
       "properties": {
         "dir": {
           "type": "string",
-          "description": "Folder checked for fbmcp-w.lic, fbme.lic and fbmp.lic when explicit paths are not set."
+          "description": "Folder checked for fbmcp-w.lic, fbme.lic, fbmp.lic, fbma.lic, fbmq.lic and fbmdr.lic when explicit paths are not set."
         },
         "path": {
           "type": [
@@ -265,6 +319,20 @@
           ],
           "description": "Explicit path to fbmp's license file. Overrides license.dir and FBMP_LICENSE*."
         },
+        "fbmaPath": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Explicit path to fbma's license file (API sources). Overrides license.dir and FBMA_LICENSE*."
+        },
+        "fbmqPath": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Explicit path to fbmq's license file (database sources). Overrides license.dir and FBMQ_LICENSE*."
+        },
         "fbmdrPath": {
           "type": [
             "string",
@@ -274,7 +342,7 @@
         }
       },
       "additionalProperties": false,
-      "description": "Offline licensing paths for fbmcp-w, fbme and fbmp."
+      "description": "Offline licensing paths for fbmcp-w and the native libraries."
     }
   },
   "additionalProperties": false

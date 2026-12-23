@@ -108,6 +108,18 @@ public sealed class RuleEngineTests
     }
 
     [Fact]
+    public void An_open_instance_is_reported_only_when_the_rule_asks_for_it()
+    {
+        RuleConfig rule = Duration("100s", RuleRestart.Ignore) with { ReportOpen = true };
+        List<RuleInstance> got = RuleEngine.Evaluate(rule, [Hit(5, 1)], new Dictionary<string, long> { ["T42"] = T0 + 65_000_000_000 }, out long dropped);
+        RuleInstance open = Assert.Single(got);
+        Assert.Equal((RuleOutcome.Open, 60_000L, null, 0L), (open.Outcome, open.OpenMs, open.DurationMs, dropped));
+
+        // Past its limit it is a timeout, reported or not.
+        Assert.Equal(["timeout@5"], Run(rule, [Hit(5, 1)], out _, lastSeconds: 300));
+    }
+
+    [Fact]
     public void A_missing_expected_step_or_a_forbidden_step_fails_the_instance()
     {
         RuleConfig rule = Rule(RuleKind.Sequence, null, RuleRestart.Restart,
@@ -230,7 +242,7 @@ public sealed class RuleRunTests : IDisposable
         + Line("10:09:00", "PAYMENT START", "9", amount: "1");
 
     private const string PaymentRules = """
-        , "schemaVersion": 3,
+        ,
         "rules": { "entries": [
           { "name": "payment", "kind": "sequence", "by": [ "terminal", "attrs.txn" ], "within": "5m",
             "steps": [
@@ -331,7 +343,7 @@ public sealed class RuleRunTests : IDisposable
         }
         string zip = _fx.Zip("a.zip", ("logs/app.log", sb.ToString(), false));
         LoadedConfig<WorkflowConfig> wf = _fx.Workflow(parse: ErrorsOnly, attributes: """[ "level", "msg" ]""", extra: """
-            , "schemaVersion": 3,
+            ,
             "rules": { "entries": [ { "name": "pay", "kind": "duration", "by": [ "attrs.txn" ],
               "steps": [ { "filter": { "contains": "PAYMENT START" } }, { "filter": { "contains": "PAYMENT END" } } ] } ] }
             """);

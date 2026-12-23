@@ -28,7 +28,7 @@ public static partial class ConfigValidator
             return v.Issues;
         }
 
-        if (c.SchemaVersion != 1) v.Error("schemaVersion", "must be 1");
+        if (c.SchemaVersion != InstanceConfig.CurrentSchemaVersion) v.Error("schemaVersion", $"must be {InstanceConfig.CurrentSchemaVersion}");
         if (string.IsNullOrEmpty(c.InstanceId))
             v.Error("instanceId", "is required: a unique id for this instance (letters, digits, '.', '_', '-')");
         else if (!InstanceIdPattern().IsMatch(r.InstanceId ?? ""))
@@ -49,6 +49,9 @@ public static partial class ConfigValidator
         CheckNativePath(v, loaded, "native.fbme", r.Native.Fbme);
         CheckNativePath(v, loaded, "native.fbmp", r.Native.Fbmp);
         CheckNativePath(v, loaded, "native.fbmdr", r.Native.Fbmdr);
+        CheckNativePath(v, loaded, "native.fbma", r.Native.Fbma);
+        CheckNativePath(v, loaded, "native.fbmq", r.Native.Fbmq);
+        ValidateSourceSettings(v, c, r);
 
         if (!Directory.Exists(loaded.ResolvePath(r.WorkflowsDir)))
             v.Warning("workflowsDir", $"folder '{r.WorkflowsDir}' does not exist");
@@ -147,7 +150,7 @@ public static partial class ConfigValidator
         }
 
         string fileId = Path.GetFileNameWithoutExtension(loaded.Source);
-        if (c.SchemaVersion is not (1 or 2 or 3 or 4 or 5 or 6)) v.Error("schemaVersion", "must be 1, 2, 3, 4, 5 or 6");
+        if (c.SchemaVersion != WorkflowConfig.CurrentSchemaVersion) v.Error("schemaVersion", $"must be {WorkflowConfig.CurrentSchemaVersion}");
         if (!WorkflowStore.IdPattern().IsMatch(c.Id))
             v.Error("id", "must be lower-case letters, digits, '-' and '_', at most 64, starting with a letter or digit");
         else if (c.Id != fileId)
@@ -164,18 +167,25 @@ public static partial class ConfigValidator
         ValidateCategories(v, c.Categories, reportAttrs);
         if (c.Derive is { Count: > 0 })
         {
-            if (c.SchemaVersion < 5) v.Error("derive", "needs schemaVersion 5");
             ValidateDerive(v, c.Derive, reportAttrs, c.Categories);
+        }
+        if (c.Expand is not null)
+        {
+            ValidateExpand(v, c.Expand);
         }
         if (c.Rules is { } rules)
         {
-            if (c.SchemaVersion < 3) v.Error("rules", "needs schemaVersion 3");
             ValidateRules(v, rules);
+            ValidateRuleDisplays(v, rules);
+            ValidateConditions(v, c, rules);
         }
         if (c.Dataset is { } dataset)
         {
-            if (c.SchemaVersion < 4) v.Error("dataset", "needs schemaVersion 4");
             ValidateDataset(v, c, dataset);
+        }
+        if (r.Source is { } source)
+        {
+            ValidateSource(v, r, source);
         }
         return v.Issues;
     }
@@ -213,23 +223,19 @@ public static partial class ConfigValidator
             else if (role != FieldRole.Time && !available.Contains(field))
                 v.Warning(path, "not in report.attributes, categories or derive, so fbmcp-c never sees it");
 
-            if (!cfg.IsShorthand && c.SchemaVersion < 5)
-                v.Error(path, "rich field metadata needs schemaVersion 5");
             if (cfg.Label is not null && cfg.Label.Trim().Length is < 1 or > 64)
                 v.Error($"{path}.label", "must be 1-64 characters");
             if (cfg.Unit is not null && cfg.Unit.Trim().Length is < 1 or > 24)
                 v.Error($"{path}.unit", "must be 1-24 characters");
         }
 
-        if (d.Group is not null)
+        if (d.Group is not null && d.Group.Trim().Length is < 1 or > 64)
         {
-            if (c.SchemaVersion < 5) v.Error("dataset.group", "needs schemaVersion 5");
-            if (d.Group.Trim().Length is < 1 or > 64) v.Error("dataset.group", "must be 1-64 characters");
+            v.Error("dataset.group", "must be 1-64 characters");
         }
 
         if (d.Dashboard is { } dash)
         {
-            if (c.SchemaVersion < 6) v.Error("dataset.dashboard", "needs schemaVersion 6");
             if (dash.Role is not null && dash.Role.Trim().Length is < 1 or > 32)
                 v.Error("dataset.dashboard.role", "must be 1-32 characters");
             if (dash.Title is not null && dash.Title.Trim().Length is < 1 or > 64)
@@ -249,12 +255,10 @@ public static partial class ConfigValidator
             && !keys.Split(',', StringSplitOptions.TrimEntries).Contains(times[0], StringComparer.Ordinal))
             v.Warning($"dataset.fields.{times[0]}", "not in parse.settings.time_keys, so it does not set the row's time");
 
-        if (d.Key is { } key)
+        ValidateKey(v, c, d, available);
+        if (d.Dedupe)
         {
-            if (!available.Contains(key))
-                v.Error("dataset.key", "must be in report.attributes or derive");
-            else if (d.Fields.TryGetValue(key, out DatasetFieldConfig? keyCfg) && keyCfg.Role != FieldRole.Id)
-                v.Error("dataset.key", $"its role is {Name(keyCfg.Role)}; the key's role must be id");
+            ValidateDedupe(v, c, d, available);
         }
 
         // Views are fbmcp-c's tile specs: it checks them when the config is stored. Here only their outline.
@@ -295,12 +299,9 @@ public static partial class ConfigValidator
             if (labels.Many.Trim().Length is < 1 or > 32) v.Error("dataset.labels.many", "must be 1-32 characters");
         }
 
-        if (d.Mode == DatasetMode.Snapshot && !(c.Report["reporters"] is System.Text.Json.Nodes.JsonArray rs && rs.OfType<System.Text.Json.Nodes.JsonObject>().Any(IsFbmcpRows)))
-            v.Error("dataset.mode", "snapshot needs a report reporter of type http to fbmcp-c's /ingest/rows: fbmcp-c replaces the old runs");
-
         var personal = new HashSet<string>(d.Fields.Where(f => f.Value.Role == FieldRole.Personal).Select(f => f.Key), StringComparer.Ordinal);
         if (personal.Count == 0) return;
-        if (d.Key is { } k && personal.Contains(k))
+        if (d.Key is { } k && k.Any(personal.Contains))
             v.Error("dataset.key", "must not be personal");
         for (int i = 0; i < c.Categories.Entries.Count; i++)
         {
@@ -383,8 +384,9 @@ public static partial class ConfigValidator
             if (!string.IsNullOrEmpty(d.FromPath)) sources++;
             if (!string.IsNullOrEmpty(d.FromSheet)) sources++;
             if (!string.IsNullOrEmpty(d.Expr)) sources++;
+            if (d.DateDiffDays is not null) sources++;
             if (sources != 1)
-                v.Error(path, "must set exactly one source (fromAttr, fromFile, fromArchive, fromPath, fromSheet or expr)");
+                v.Error(path, "must set exactly one source (fromAttr, fromFile, fromArchive, fromPath, fromSheet, expr or dateDiffDays)");
 
             if (d.FromFile is { Length: > 0 }) CheckRegex(v, $"{path}.fromFile", d.FromFile);
             if (d.FromArchive is { Length: > 0 }) CheckRegex(v, $"{path}.fromArchive", d.FromArchive);
@@ -419,12 +421,104 @@ public static partial class ConfigValidator
                 if (d.Regex is { Length: > 0 } || d.Map is { Count: > 0 } || d.Rules is { Count: > 0 })
                     v.Error($"{path}.expr", "cannot be combined with regex, map or rules (use buckets to band numeric results)");
             }
+            if (d.DateDiffDays is not null)
+            {
+                if (string.IsNullOrWhiteSpace(d.DateDiffDays.From))
+                    v.Error($"{path}.dateDiffDays.from", "must not be empty");
+                if (string.IsNullOrWhiteSpace(d.DateDiffDays.To))
+                    v.Error($"{path}.dateDiffDays.to", "must not be empty");
+                if (d.Regex is { Length: > 0 } || d.Map is { Count: > 0 } || d.Rules is { Count: > 0 })
+                    v.Error($"{path}.dateDiffDays", "cannot be combined with regex, map or rules (use buckets to band numeric results)");
+            }
             if (d.MaxLength is < 0 or > 512)
                 v.Error($"{path}.maxLength", "must be 0-512 (0 means 128)");
         }
     }
 
+    private static void ValidateExpand(Collector v, ExpandConfig e)
+    {
+        if (string.IsNullOrWhiteSpace(e.StartAttr))
+            v.Error("expand.startAttr", "must not be empty");
+        if (string.IsNullOrWhiteSpace(e.EndAttr))
+            v.Error("expand.endAttr", "must not be empty");
+        if (string.IsNullOrWhiteSpace(e.NightAttr) || !AttributeName().IsMatch(e.NightAttr))
+            v.Error("expand.nightAttr", "must be a valid attribute name");
+        if (e.MaxNights is < 1 or > 366)
+            v.Error("expand.maxNights", "must be 1-366");
+    }
+
     /// <summary>An http reporter whose URL path ends in /ingest/rows: fbmcp-c's (docs/features/segments.md).</summary>
+    /// <summary>The row's terminal, as a key field.</summary>
+    public const string KeySource = "@source";
+
+    /// <summary>The row's time, as a key field.</summary>
+    public const string KeyTime = "@time";
+
+    /// <summary>
+    /// <c>dataset.key</c>: one field with role id, or a list of fields that together identify a thing,
+    /// where <see cref="KeySource"/> and <see cref="KeyTime"/> stand for the row's terminal and time.
+    /// </summary>
+    private static void ValidateKey(Collector v, WorkflowConfig c, DatasetConfig d, HashSet<string> available)
+    {
+        if (d.Key is not { } key) return;
+        if (key.Count == 0)
+        {
+            v.Error("dataset.key", "must name at least one field");
+            return;
+        }
+        if (key.Count == 1)
+        {
+            string only = key[0];
+            if (only is KeySource or KeyTime)
+            {
+                return;
+            }
+            if (!available.Contains(only))
+                v.Error("dataset.key", "must be in report.attributes or derive");
+            else if (d.Fields.TryGetValue(only, out DatasetFieldConfig? keyCfg) && keyCfg.Role != FieldRole.Id)
+                v.Error("dataset.key", $"its role is {Name(keyCfg.Role)}; the key's role must be id");
+            return;
+        }
+        if (key.Count > 8) v.Error("dataset.key", "at most 8 fields");
+        if (key.Distinct(StringComparer.Ordinal).Count() != key.Count) v.Error("dataset.key", "a field is listed twice");
+        for (int i = 0; i < key.Count; i++)
+        {
+            string f = key[i];
+            if (f is KeySource or KeyTime) continue;
+            if (!available.Contains(f))
+                v.Error($"dataset.key[{i}]", $"'{f}' must be in report.attributes, categories or derive, or be @source or @time");
+            else if (d.Fields.TryGetValue(f, out DatasetFieldConfig? cfg) && cfg.Role == FieldRole.Measure)
+                v.Error($"dataset.key[{i}]", $"'{f}' is a measure; a key is made of ids, dimensions, times or text");
+        }
+    }
+
+    /// <summary>
+    /// <c>dataset.dedupe</c> (docs/features/datasets.md): fbmcp-c keeps each row once and computes the totals from the rows
+    /// it stores, so every field the totals read must reach it, and the rows must go to fbmcp-c.
+    /// </summary>
+    private static void ValidateDedupe(Collector v, WorkflowConfig c, DatasetConfig d, HashSet<string> available)
+    {
+        if (!(c.Report["reporters"] is System.Text.Json.Nodes.JsonArray rs && rs.OfType<System.Text.Json.Nodes.JsonObject>().Any(IsFbmcpRows)))
+            v.Error("dataset.dedupe", "needs a report reporter of type http to fbmcp-c's /ingest/rows: fbmcp-c keeps each row once");
+        foreach ((string field, DatasetFieldConfig cfg) in d.Fields)
+        {
+            if (cfg.Role is FieldRole.Measure or FieldRole.Dimension && !available.Contains(field))
+                v.Error($"dataset.fields.{field}", "with dedupe, fbmcp-c computes the totals from the rows it stores: put the field in report.attributes, categories or derive");
+        }
+        for (int i = 0; i < c.Summary.GroupBy.Count; i++)
+        {
+            string g = c.Summary.GroupBy[i];
+            if (g.StartsWith("attrs.", StringComparison.Ordinal) && !available.Contains(g["attrs.".Length..]))
+                v.Error($"summary.groupBy[{i}]", $"with dedupe, fbmcp-c computes the summary from the rows it stores: put '{g["attrs.".Length..]}' in report.attributes, categories or derive");
+        }
+        IReadOnlyList<RuleConfig> rules = c.Rules?.Entries ?? [];
+        for (int i = 0; i < rules.Count; i++)
+        {
+            if (!rules[i].WritesRows)
+                v.Error($"rules.entries[{i}].rows", "with dedupe, fbmcp-c keeps each flow instance once and counts the rules from them: the rule needs its rows");
+        }
+    }
+
     private static bool IsFbmcpRows(System.Text.Json.Nodes.JsonObject reporter) =>
         (string?)reporter["type"] == "http" && (string?)reporter["url"] is { } url
         && Uri.TryCreate(url, UriKind.Absolute, out Uri? uri)
@@ -475,7 +569,6 @@ public static partial class ConfigValidator
     {
         ExtractConfig e = c.Extract;
         if (e.SkipRows is < 0 or > 1000) v.Error("extract.skipRows", "must be 0-1000");
-        if (e.SkipRows > 0 && c.SchemaVersion < 5) v.Error("extract.skipRows", "needs schemaVersion 5");
         if (e.SkipRows > 0 && e.Kind.IsArchive()) v.Warning("extract.skipRows", "is used only by kind 'file' or 'xlsx'");
         NonNegative(v, "extract.context.threads", e.Context.Threads);
         NonNegative(v, "extract.context.maxOpenArchives", e.Context.MaxOpenArchives);
@@ -522,6 +615,11 @@ public static partial class ConfigValidator
         Percent(v, "parse.context.memoryBudgetPercent", p.Context.MemoryBudgetPercent);
         if (p.Options.DefaultYear is < 0 or > 9999) v.Error("parse.options.defaultYear", "must be 0 or a year");
 
+        if (p.DecimalMark is not ("." or ","))
+            v.Error("parse.decimal", "must be \".\" or \",\"");
+        else if (p.DecimalComma() && p.Parser == "jsonl")
+            v.Error("parse.decimal", "JSON writes numbers with a decimal point");
+
         if (string.IsNullOrWhiteSpace(p.Parser))
         {
             v.Error("parse.parser", "must not be empty");
@@ -540,6 +638,7 @@ public static partial class ConfigValidator
             }
             if (p.Parser == "pattern" && !p.Settings.ContainsKey("pattern"))
                 v.Error("parse.settings.pattern", "is required by the 'pattern' parser");
+            if (p.Parser == "xml") ValidateXmlSettings(v, resolved.Settings);
             if (p.Parser == "csv" && resolved.Settings.TryGetValue("delimiter", out string? d)
                 && d is not ("tab" or "\\t") && d.Length != 1)
                 v.Error("parse.settings.delimiter", "must be one character or \"tab\"");
@@ -563,6 +662,37 @@ public static partial class ConfigValidator
             if (!File.Exists(path) && !Directory.Exists(path))
                 v.Error($"parse.plugins[{i}]", $"'{resolved.Plugins[i]}' does not exist");
         }
+    }
+
+    /// <summary>
+    /// The xml parser's paths (fbmp docs/features/parsers.md, xml): record_path is required, and each inherited
+    /// path is an ancestor of the records. fbmp refuses the session otherwise, so the error comes here first.
+    /// </summary>
+    private static void ValidateXmlSettings(Collector v, Dictionary<string, string> settings)
+    {
+        static string[]? Steps(string path)
+        {
+            path = path.Trim();
+            if (path.Length < 2 || path[0] != '/') return null;
+            string[] steps = path[1..].Split('/');
+            return steps.Any(s => s.Trim().Length == 0) ? null : [.. steps.Select(s => s.Trim().Split(':')[^1])];
+        }
+        if (!settings.TryGetValue("record_path", out string? recordPath) || Steps(recordPath) is not { } record)
+        {
+            v.Error("parse.settings.record_path", "is required by the 'xml' parser: the path of the record elements, like \"/Reservations/Reservation\"");
+            return;
+        }
+        if (settings.TryGetValue("inherit", out string? inherit))
+        {
+            foreach (string part in inherit.Split(',').Select(s => s.Trim()).Where(s => s.Length > 0))
+            {
+                if (Steps(part) is not { } steps || steps.Length >= record.Length || !steps.SequenceEqual(record.Take(steps.Length)))
+                    v.Error("parse.settings.inherit", $"'{part}' is not an ancestor of the records ({recordPath.Trim()})");
+            }
+        }
+        if (settings.TryGetValue("max_depth", out string? depth)
+            && (!int.TryParse(depth, NumberStyles.None, CultureInfo.InvariantCulture, out int d) || d < record.Length || d > 1024))
+            v.Error("parse.settings.max_depth", $"must be a number from {record.Length} (the depth of record_path) to 1024");
     }
 
     private static void ValidateFilter(Collector v, string path, FilterNode f)
@@ -890,6 +1020,146 @@ public static partial class ConfigValidator
         }
         if (rules.RowReporters.Count > 0 && rules.Entries.Count > 0 && !rules.Entries.Any(r => r.WritesRows))
             v.Warning("rules.rowReporters", "no rule writes rows (rows is false for every rule)");
+    }
+
+    /// <summary>The outcomes a rule's display may name; condition rules only have completed and open.</summary>
+    private static readonly string[] RuleOutcomeNames = ["completed", "failed", "timeout", "abandoned", "open"];
+
+    private static HashSet<string> PersonalFields(WorkflowConfig c) =>
+        new(c.Dataset?.Fields.Where(f => f.Value.Role == FieldRole.Personal).Select(f => f.Key) ?? [], StringComparer.Ordinal);
+
+    private static void ValidateRuleDisplays(Collector v, RulesConfig rules)
+    {
+        for (int i = 0; i < rules.Entries.Count; i++)
+        {
+            RuleConfig r = rules.Entries[i];
+            if (r.Display is not { } d) continue;
+            string path = $"rules.entries[{i}].display";
+            var columns = new HashSet<string>(r.Capture.Select((_, k) => r.CaptureName(k)), StringComparer.Ordinal);
+            ValidateDisplay(v, path, d, RuleOutcomeNames);
+            // Rule rows hold the steps and the captures only: a field of the first line must be captured to be used.
+            if (d.SplitBy is { } split && split != "terminal" && !columns.Contains(split))
+                v.Error($"{path}.splitBy", $"'{split}' is not terminal or a captured column of rule '{r.Name}'; add it to capture");
+            if (d.Impact is { } impact)
+            {
+                if (impact.LastYear) v.Error($"{path}.impact.lastYear", "is for condition rules only");
+                foreach ((string name, string? col) in new[] { ("field", impact.Field), ("from", impact.From) })
+                {
+                    if (!string.IsNullOrEmpty(col) && !columns.Contains(col))
+                        v.Error($"{path}.impact.{name}", $"'{col}' is not a captured column of rule '{r.Name}'; add it to capture");
+                }
+            }
+            if (!r.WritesRows && (d.SplitBy is not null and not "terminal" || d.Impact is not null || d.Layout is RuleLayout.Periods or RuleLayout.Change || d.MinLength is not null))
+                v.Error(path, "splitBy, impact, minLength and the layouts periods and change need the rule's rows (rows is false)");
+        }
+    }
+
+    private static void ValidateDisplay(Collector v, string path, RuleDisplayConfig d, string[] outcomes)
+    {
+        Text($"{path}.question", d.Question, 120);
+        Text($"{path}.caseOne", d.CaseOne, 40);
+        Text($"{path}.caseMany", d.CaseMany, 40);
+        foreach ((string outcome, RuleOutcomeDisplay o) in d.Outcomes)
+        {
+            if (!outcomes.Contains(outcome, StringComparer.Ordinal))
+                v.Error($"{path}.outcomes.{outcome}", $"is not an outcome ({string.Join(", ", outcomes)})");
+            Text($"{path}.outcomes.{outcome}.label", o.Label, 60);
+        }
+        if (d.MinLength is not null && !RuleDuration.TryParse(d.MinLength, out _))
+            v.Error($"{path}.minLength", $"'{d.MinLength}' is not a positive duration such as 30s, 5m or 2h");
+        if (d.Layout == RuleLayout.Change && d.Impact is not { Kind: RuleImpactKind.Change })
+            v.Error($"{path}.layout", "change needs an impact of kind change");
+        if (d.Layout == RuleLayout.Groups && d.SplitBy is null)
+            v.Error($"{path}.layout", "groups needs splitBy");
+        if (d.Impact is { } impact)
+        {
+            if (string.IsNullOrWhiteSpace(impact.Label)) v.Error($"{path}.impact.label", "must not be empty");
+            if (string.IsNullOrWhiteSpace(impact.Field)) v.Error($"{path}.impact.field", "must not be empty");
+            if (impact.Kind == RuleImpactKind.Change && string.IsNullOrWhiteSpace(impact.From))
+                v.Error($"{path}.impact.from", "kind change needs the column with the earlier number");
+            if (impact.Kind == RuleImpactKind.Sum && impact.From is not null)
+                v.Error($"{path}.impact.from", "is for kind change only");
+        }
+
+        void Text(string at, string? value, int max)
+        {
+            if (value is null) return;
+            if (string.IsNullOrWhiteSpace(value)) v.Error(at, "must not be empty");
+            else if (value.Length > max) v.Error(at, $"must be at most {max} characters");
+        }
+    }
+
+    /// <summary>The most condition rules of one workflow: each is a query over the stored rows.</summary>
+    public const int MaxConditions = 50;
+
+    private static void ValidateConditions(Collector v, WorkflowConfig c, RulesConfig rules)
+    {
+        if (rules.Conditions.Count == 0) return;
+        if (rules.Conditions.Count > MaxConditions) v.Error("rules.conditions", $"has {rules.Conditions.Count}; at most {MaxConditions}");
+        HashSet<string> personal = PersonalFields(c);
+        var names = new HashSet<string>(rules.Entries.Select(r => r.Name), StringComparer.Ordinal);
+        // The fields fbmcp-c has: those the rows carry.
+        var stored = new HashSet<string>(StringComparer.Ordinal);
+        if (c.Report["attributes"] is JsonArray attributes)
+        {
+            foreach (JsonNode? a in attributes)
+            {
+                if (a?.GetValueKind() == JsonValueKind.String) stored.Add(a.GetValue<string>());
+            }
+        }
+        foreach (string name in c.Categories.Entries.Select(e => e.Name)) stored.Add(name);
+        foreach (string name in (c.Derive ?? []).Select(e => e.Name)) stored.Add(name);
+
+        for (int i = 0; i < rules.Conditions.Count; i++)
+        {
+            ConditionRuleConfig r = rules.Conditions[i];
+            string path = $"rules.conditions[{i}]";
+            if (!RuleName().IsMatch(r.Name))
+                v.Error($"{path}.name", $"'{r.Name}' must be lower-case letters, digits, '_' and '-', at most 64, starting with a letter");
+            else if (!names.Add(r.Name))
+                v.Error($"{path}.name", $"rule '{r.Name}' appears twice");
+            if (r.Agg != ConditionAgg.Count && string.IsNullOrWhiteSpace(r.Field))
+                v.Error($"{path}.field", "must name the numeric field to watch (only agg count needs none)");
+            Field($"{path}.field", r.Field, allowSource: false);
+            Field($"{path}.by", r.By, allowSource: true);
+            foreach (string f in r.Where.Keys) Field($"{path}.where.{f}", f, allowSource: true);
+            if (r.Weekdays.Count > 0 && r.Bucket == ConditionBucket.Month)
+                v.Error($"{path}.weekdays", "needs bucket hour or day");
+            if (r.UsualDays is < 2 or > 366) v.Error($"{path}.usualDays", "must be 2-366");
+            if (r.MinBuckets is < 1 or > 10_000) v.Error($"{path}.minBuckets", "must be 1-10000");
+            Limit($"{path}.start", r.Start, r);
+            if (r.End is { } end)
+            {
+                Limit($"{path}.end", end, r);
+                if (end.Op == r.Start.Op) v.Error($"{path}.end.op", "must be the other side of start.op: a case that starts below a limit ends above one");
+                else if (end.CompareTo == r.Start.CompareTo && (r.Start.Op == ConditionOp.Below ? end.Value < r.Start.Value : end.Value > r.Start.Value))
+                    v.Error($"{path}.end.value", "the end limit lies on the wrong side of the start limit, so a case would end where it starts");
+            }
+            if (r.Display is { } d)
+            {
+                ValidateDisplay(v, $"{path}.display", d, ["completed", "open"]);
+                if (d.SplitBy is not null) v.Error($"{path}.display.splitBy", "condition rules are split by their 'by' field");
+                if (d.Layout == RuleLayout.Change || d.Impact?.Kind == RuleImpactKind.Change)
+                    v.Error($"{path}.display.layout", "before and after is for event rules");
+                Field($"{path}.display.impact.field", d.Impact?.Field, allowSource: false);
+            }
+        }
+
+        void Field(string at, string? field, bool allowSource)
+        {
+            if (string.IsNullOrWhiteSpace(field) || (allowSource && field == "@source")) return;
+            if (personal.Contains(field)) v.Error(at, $"'{field}' is personal");
+            else if (!stored.Contains(field)) v.Error(at, $"'{field}' is not stored: put it in report.attributes, categories or derive");
+        }
+
+        void Limit(string at, ConditionLimit limit, ConditionRuleConfig r)
+        {
+            if (!double.IsFinite(limit.Value)) v.Error($"{at}.value", "must be a number");
+            if (limit.CompareTo != ConditionBase.Fixed && limit.Value <= 0)
+                v.Error($"{at}.value", "is a factor of the usual value and must be above 0");
+            if (limit.CompareTo == ConditionBase.Usual && r.Bucket == ConditionBucket.Month)
+                v.Error($"{at}.compareTo", "usual needs bucket hour or day; months compare with lastYear or a fixed number");
+        }
     }
 
     /// <summary>Step filters a workflow may have in all: one fbmp tag each (fbmp's kMaxTags).</summary>

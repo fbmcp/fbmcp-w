@@ -82,6 +82,24 @@ public static class LicenseResolver
         return File.Exists(candidate) ? candidate : null;
     }
 
+    public static string? ResolveFbmaLicensePath(LoadedConfig<InstanceConfig> instance) =>
+        ResolveModulePath(instance, c => c.FbmaPath, "fbma.lic");
+
+    public static string? ResolveFbmqLicensePath(LoadedConfig<InstanceConfig> instance) =>
+        ResolveModulePath(instance, c => c.FbmqPath, "fbmq.lic");
+
+    private static string? ResolveModulePath(LoadedConfig<InstanceConfig> instance, Func<LicenseConfig, string?> explicitPath, string fileName)
+    {
+        ArgumentNullException.ThrowIfNull(instance);
+        InstanceConfig cfg = instance.Resolved ?? instance.Config ?? new InstanceConfig();
+        if (explicitPath(cfg.License) is { } p && !string.IsNullOrWhiteSpace(p))
+        {
+            return instance.ResolvePath(p);
+        }
+        string candidate = Path.Combine(instance.ResolvePath(cfg.License.Dir), fileName);
+        return File.Exists(candidate) ? candidate : null;
+    }
+
     public static string? ResolveFbmdrLicensePath(LoadedConfig<InstanceConfig> instance)
     {
         ArgumentNullException.ThrowIfNull(instance);

@@ -14,7 +14,7 @@ The workflow keeps WARN and ERROR lines that mention "timeout":
 
 ```jsonc
 {
-  "schemaVersion": 1,
+  "schemaVersion": 10,
   "id": "driver-logs",
   "extract": { "kind": "zip", "match": { "extensions": [".log"], "recursive": true }, "strategy": "auto" },
   "parse": {

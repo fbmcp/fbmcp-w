@@ -1,7 +1,7 @@
 // An example workflow: WARN and ERROR lines with "timeout" from driver setup logs.
 {
   "$schema": "../../docs/schema/workflow.schema.json",
-  "schemaVersion": 1,
+  "schemaVersion": 10,
   "id": "driver-logs",
   "description": "Timeout warnings and errors from driver setup logs",
 

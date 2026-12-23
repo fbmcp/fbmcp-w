@@ -182,6 +182,57 @@ paths:
                 properties:
                   acceptedThroughSeq: { type: integer, format: int64 }
 
+  /workflows/{workflowId}/source/lease:
+    parameters:
+      - $ref: '#/components/parameters/WorkflowId'
+    post:
+      summary: Take or renew the read lease of a workflow's source, and get its cursor.
+      operationId: takeSourceLease
+      description: |
+        A run of a workflow with a `source` (an API or a database) takes the lease before it reads, so no two runs read
+        the same source at once, and renews it at a third of `leaseSeconds` while it reads. Only the run that holds a
+        live lease renews it; any other run, of any agent, gets 409 until it is released or expires. The answer carries
+        the stored cursor; the agent ignores it when its fingerprint is not the source's (the source changed).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SourceLeaseRequest' }
+      responses:
+        '200':
+          description: The lease is this run's.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SourceLease' }
+        '409': { description: Another run reads the source until its lease ends; the agent skips this read. }
+    delete:
+      summary: End a run's read lease without storing a cursor (the run failed or was cancelled).
+      operationId: releaseSourceLease
+      parameters:
+        - { name: runId, in: query, required: true, schema: { type: string } }
+      responses:
+        '204': { description: Released, or not this run's. }
+
+  /workflows/{workflowId}/source/cursor:
+    parameters:
+      - $ref: '#/components/parameters/WorkflowId'
+    put:
+      summary: Store where a run that read the whole source ended; this ends its lease.
+      operationId: saveSourceCursor
+      description: |
+        Sent only after the run succeeded and every row was acknowledged. With `rows`, the API stores the cursor only
+        once it holds that many rows of the run (409 until then; the agent retries). Only the lease holder stores a
+        cursor; a repeat of a save that was stored answers 204.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SourceCursorSave' }
+      responses:
+        '204': { description: Stored. }
+        '409': { description: Not every row of the run is stored yet. }
+        '412': { description: The run lost its lease to another read; the cursor stays as it was. }
+
 components:
   securitySchemes:
     bearer: { type: http, scheme: bearer }
@@ -237,6 +288,8 @@ components:
         fbme: { $ref: '#/components/schemas/ModuleLicense' }
         fbmp: { $ref: '#/components/schemas/ModuleLicense' }
         fbmdr: { $ref: '#/components/schemas/ModuleLicense' }
+        fbma: { $ref: '#/components/schemas/ModuleLicense' }
+        fbmq: { $ref: '#/components/schemas/ModuleLicense' }
     WorkItem:
       type: object
       required: [workId, workflowId, archives]
@@ -298,3 +351,35 @@ components:
         entries:
           type: array
           items: { type: object, description: One audit entry, exactly as the agent's trail holds it (docs/plan.md, 7). }
+    SourceLeaseRequest:
+      type: object
+      required: [runId]
+      properties:
+        runId: { type: string, description: The run that reads (a ULID). }
+    SourceLease:
+      type: object
+      required: [runId, leaseSeconds, expiresAt]
+      properties:
+        runId: { type: string }
+        leaseSeconds: { type: integer }
+        expiresAt: { type: string, format: date-time }
+        cursor:
+          oneOf:
+            - $ref: '#/components/schemas/SourceCursorDocument'
+            - type: 'null'
+    SourceCursorDocument:
+      type: object
+      required: [fingerprint, cursor]
+      properties:
+        fingerprint: { type: string, description: What the source read when the cursor was stored. }
+        cursor: { type: string, description: The reading library's opaque cursor token. }
+        runId: { type: [string, 'null'] }
+        savedAt: { type: [string, 'null'], format: date-time }
+    SourceCursorSave:
+      type: object
+      required: [runId, fingerprint, cursor]
+      properties:
+        runId: { type: string }
+        fingerprint: { type: string, maxLength: 64 }
+        cursor: { type: string }
+        rows: { type: [integer, 'null'], format: int64, description: Rows of the run sent to the API; null when none were counted. }

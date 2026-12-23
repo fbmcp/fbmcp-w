@@ -27,7 +27,8 @@ Neither is backed up or moved.
    - `cab`, `cabWithZip` and `cabWithCab` workflows get the CABs; `zip` and `zipWithCab` the ZIPs.
    - `xlsx` workflows get the workbooks with a sheet their `extract.sheets` picks. A workbook that cannot be opened still goes to them, so their runs report the error.
    - `file` workflows get the plain files. For `file` and `xlsx`, `extract.match` narrows the input by `globs` and `extensions`.
-   - A workflow with no input gets no run, because an empty run of a snapshot workflow would replace its data with nothing.
+   - A workflow with a source gets no run: it is read on its own schedule ([sources.md](sources.md)).
+   - A workflow with no input gets no run: it would have nothing to read.
 3. **Run each workflow** one after another, with its own run id, `run.json` and summary. All runs share one `cycle_id`, which is on every row.
 4. **Back up each archive**, unless the cycle is cancelled.
    - The destination is `<backup>/<yyyy-MM-dd>/<cycleId>/`, or `<backup>/failed/<yyyy-MM-dd>/<cycleId>/` when the archive failed in any workflow. Dates are UTC.

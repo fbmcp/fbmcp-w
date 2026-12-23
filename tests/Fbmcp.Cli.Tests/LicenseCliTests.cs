@@ -47,7 +47,7 @@ public sealed class LicenseCliTests : IDisposable
         """);
         File.WriteAllText(Path.Combine(workflowsDir, "lines.json"), """
         {
-          "schemaVersion": 1,
+          "schemaVersion": 10,
           "id": "lines",
           "extract": { "kind": "zip", "match": { "extensions": [".log"] } },
           "parse": { "parser": "lines" },

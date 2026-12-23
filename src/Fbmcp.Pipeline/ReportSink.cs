@@ -3,7 +3,6 @@
 
 using System.Diagnostics;
 using Fbmcp.Config.Model;
-using Fbmp;
 using Fbmcp.Pipeline.Measures;
 using Fbmcp.Pipeline.Rules;
 using Fbmcp.Pipeline.Segments;
@@ -40,6 +39,7 @@ internal sealed class ReportSink : IDisposable
     private readonly MeasureRows? _measureRows;
     private readonly MeasureSender? _measureSender;
     private SegmentReportException? _measureFailure;
+    private readonly DecimalHints? _hints;
     private readonly object _gate = new();
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private long _bytesIn;
@@ -57,9 +57,10 @@ internal sealed class ReportSink : IDisposable
         string? fbmdrConfig, BridgeConfig bridge, RowContext? row = null, SummaryAggregator? summary = null,
         SegmentTarget? segments = null, IReadOnlyList<string>? attributes = null, CategoryAggregator? categories = null,
         string? fbmdrLicensePath = null, RuleCollector? rules = null, Sandbox.ExplainCollector? explain = null,
-        MeasureAggregator? measures = null, DeriveEngine? derive = null)
+        MeasureAggregator? measures = null, DeriveEngine? derive = null, bool decimalComma = false)
     {
         _explain = explain;
+        if (attributes is { Count: > 0 }) _hints = new DecimalHints(attributes, decimalComma);
         _summary = summary;
         _rules = rules;
         _categories = categories;
@@ -83,13 +84,13 @@ internal sealed class ReportSink : IDisposable
         if (segments is not null)
         {
             IReadOnlyList<string> attrs = attributes ?? [];
-            _encoder = new SegmentEncoder([.. attrs, .. _extraNames], bridge.DuplicateAttributes);
+            _encoder = new SegmentEncoder([.. attrs, .. _extraNames], bridge.DuplicateAttributes, decimalComma);
             _sender = new SegmentSender(segments, row ?? new RowContext());
             _encoder.OnSegment = _sender.Add;
             if (measures is not null)
             {
                 _measures = measures;
-                _measureRows = new MeasureRows(measures, _extraNames);
+                _measureRows = new MeasureRows(measures, _extraNames, decimalComma);
                 _measureSender = new MeasureSender(SegmentRoute.Measures(segments), row ?? new RowContext());
                 measures.OnFlush = SendMeasures;
             }
@@ -144,20 +145,14 @@ internal sealed class ReportSink : IDisposable
         }
     }
 
-    /// <summary>Writes a file's records. Returns false if a destination stopped.</summary>
-    public bool Write(FbmpResults results, FileSource source)
-    {
-        int batchCount = results.BatchCount;
-        var batches = new FbmpBatchView[batchCount];
-        for (int b = 0; b < batchCount; b++)
-        {
-            batches[b] = results.GetBatch(b);
-        }
-        return Write(results, batches, source);
-    }
+    /// <summary>Warnings about values written with the other decimal mark.</summary>
+    public IEnumerable<string> DecimalWarnings => _hints?.Warnings() ?? [];
 
-    /// <summary>Writes a subset of columnar batches belonging to one file. Returns false if a destination stopped.</summary>
-    public bool Write(FbmpResults results, IReadOnlyList<FbmpBatchView> batches, FileSource source)
+    /// <summary>
+    /// Writes the columnar batches of one file. <paramref name="owner"/> owns the native memory the batches
+    /// point into and is kept alive until the write ends. Returns false if a destination stopped.
+    /// </summary>
+    public bool Write(IDisposable owner, IReadOnlyList<RecordBatchView> batches, FileSource source)
     {
         lock (_gate)
         {
@@ -170,11 +165,19 @@ internal sealed class ReportSink : IDisposable
             // skips them, so only the explain collector sees them.
             _explain?.Add(batches, source);
             _rules?.Add(batches, source);
+            if (_hints is not null)
+            {
+                for (int b = 0; b < batches.Count; b++)
+                {
+                    RecordBatchView hinted = batches[b];
+                    _hints.Add(in hinted);
+                }
+            }
             if (_encoder is not null)
             {
                 for (int b = 0; b < batches.Count; b++)
                 {
-                    FbmpBatchView batch = batches[b];
+                    RecordBatchView batch = batches[b];
                     int n = batch.Count;
                     bool tagged = batch.HasTags;
                     for (int i = 0; i < n; i++)
@@ -217,11 +220,11 @@ internal sealed class ReportSink : IDisposable
             if (_writer is not null && _pipe is not null)
             {
                 // Rows are counted once: by the segment path when there is one.
-                _writer.Write(results, batches, source, _pipe.Writer, () => ok &= _pipe.FlushIfFull(), _encoder is null ? _summary : null,
+                _writer.Write(owner, batches, source, _pipe.Writer, () => ok &= _pipe.FlushIfFull(), _encoder is null ? _summary : null,
                     _encoder is null ? _categories : null);
                 ok &= _pipe.Flush();
             }
-            GC.KeepAlive(results);
+            GC.KeepAlive(owner);
             return ok;
         }
     }
@@ -248,7 +251,7 @@ internal sealed class ReportSink : IDisposable
         var reporters = new List<Fbmdr.ReporterResult>(fbmdr?.Reporters ?? []) { new("fbmcp-c segments", segments) };
         if (_measures is not null)
         {
-            // After the rows: a snapshot commit follows Complete, so every measure is stored before it.
+            // After the rows, so every measure is stored before the run's result.
             _measures.Flush();
             if (_measureFailure is not null) throw _measureFailure;
             reporters.Add(new("fbmcp-c measures", _measureSender!.Stats()));
@@ -311,7 +314,7 @@ internal sealed class ReportSink : IDisposable
             _values = new RowAttr[_attrs.Length];
         }
 
-        public void Add(SummaryAggregator.LocalAccumulator local, in FbmpBatchView batch, int i, FileSource source, ReadOnlySpan<string?> extraValues = default)
+        public void Add(SummaryAggregator.LocalAccumulator local, in RecordBatchView batch, int i, FileSource source, ReadOnlySpan<string?> extraValues = default)
         {
             bool hasTime = batch.HasTime(i);
             long ts = batch.TimestampNs(i);
@@ -362,6 +365,7 @@ internal sealed class ReportSink : IDisposable
         private readonly byte[][] _dimKeys;
         private readonly int[] _dimExtra;
         private readonly byte[][] _measureKeys;
+        private readonly bool _decimalComma;
         private readonly int[] _measureExtra;
         private readonly string?[] _dims;
         private readonly MeasureAggregator.Cell[] _cells;
@@ -369,8 +373,9 @@ internal sealed class ReportSink : IDisposable
         private long _day = long.MinValue;
         private string _date = "";
 
-        public MeasureRows(MeasureAggregator measures, string[] extraNames)
+        public MeasureRows(MeasureAggregator measures, string[] extraNames, bool decimalComma)
         {
+            _decimalComma = decimalComma;
             _measures = measures;
             _dimKeys = [.. measures.Dimensions.Select(System.Text.Encoding.UTF8.GetBytes)];
             _dimExtra = [.. measures.Dimensions.Select(d => Array.IndexOf(extraNames, d))];
@@ -381,7 +386,7 @@ internal sealed class ReportSink : IDisposable
             _numbers = new double[measures.Measures.Count];
         }
 
-        public void Add(in FbmpBatchView batch, int i, FileSource source, ReadOnlySpan<string?> extraValues = default)
+        public void Add(in RecordBatchView batch, int i, FileSource source, ReadOnlySpan<string?> extraValues = default)
         {
             string date = "";
             if (batch.HasTime(i))
@@ -423,7 +428,7 @@ internal sealed class ReportSink : IDisposable
                     string? extraVal = extraValues[extraIdx];
                     if (extraVal is { Length: > 0 } && !string.IsNullOrWhiteSpace(extraVal))
                     {
-                        _cells[m] = SegmentEncoder.TryNumber(System.Text.Encoding.UTF8.GetBytes(extraVal), out double number)
+                        _cells[m] = SegmentEncoder.TryNumber(System.Text.Encoding.UTF8.GetBytes(extraVal), _decimalComma, out double number)
                             && double.IsFinite(number)
                             ? MeasureAggregator.Cell.Number : MeasureAggregator.Cell.Invalid;
                         _numbers[m] = number;
@@ -435,7 +440,7 @@ internal sealed class ReportSink : IDisposable
                     if (!batch.AttrKey(begin + k).SequenceEqual(_measureKeys[m])) continue;
                     ReadOnlySpan<byte> v = batch.AttrValue(begin + k);
                     if (v.Trim(" \t"u8).IsEmpty) break;
-                    _cells[m] = SegmentEncoder.TryNumber(v, out double number) && double.IsFinite(number)
+                    _cells[m] = SegmentEncoder.TryNumber(v, _decimalComma, out double number) && double.IsFinite(number)
                         ? MeasureAggregator.Cell.Number : MeasureAggregator.Cell.Invalid;
                     _numbers[m] = number;
                     break;
@@ -454,7 +459,7 @@ internal sealed class ReportSink : IDisposable
         private long _day = long.MinValue;
         private string _date = "";
 
-        public void Add(CategoryAggregator aggregator, string?[] derived, in FbmpBatchView batch, int i, FileSource source)
+        public void Add(CategoryAggregator aggregator, string?[] derived, in RecordBatchView batch, int i, FileSource source)
         {
             bool hasTime = batch.HasTime(i);
             long ts = batch.TimestampNs(i);
