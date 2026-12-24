@@ -21,14 +21,16 @@ internal sealed class DeriveEngine
     private FileSource? _cachedSource;
     private string?[] _sourceValues = [];
 
-    public DeriveEngine(IReadOnlyList<DeriveConfig> entries, bool decimalComma = false)
+    public DeriveEngine(IReadOnlyList<DeriveConfig> entries, ParseConfig? parse = null)
     {
+        bool decimalComma = parse?.DecimalComma() ?? false;
+        var days = new DayReader(parse);
         _entries = new Entry[entries.Count];
         var names = new List<string>(entries.Count);
         var byName = new Dictionary<string, int>(StringComparer.Ordinal);
         for (int i = 0; i < entries.Count; i++)
         {
-            _entries[i] = new Entry(entries[i], i, byName, decimalComma);
+            _entries[i] = new Entry(entries[i], byName, decimalComma, days);
             names.Add(entries[i].Name);
             byName[entries[i].Name] = i;
         }
@@ -37,6 +39,9 @@ internal sealed class DeriveEngine
 
     public int Count => _entries.Length;
     public IReadOnlyList<string> Names { get; }
+
+    /// <summary>Warnings about dates that <c>dateDiffDays</c> could not use. The values stay out: a date may be personal.</summary>
+    public IEnumerable<string> Warnings => _entries.SelectMany((e, i) => e.DateWarnings(Names[i]));
 
     public void Evaluate(in RecordBatchView batch, int rowIndex, FileSource source, string?[] output)
     {
@@ -78,16 +83,15 @@ internal sealed class DeriveEngine
     {
         private enum SourceKind { Attr, File, Archive, Path, Sheet, Expr, DateDiffDays }
 
-        private readonly int _index;
         private readonly bool _decimalComma;
         private readonly SourceKind _sourceKind;
         private readonly string? _sourceAttrName;
         private readonly byte[]? _sourceAttrBytes;
         private readonly int _sourceDerivedIndex = -1;
-        private readonly byte[]? _dateFromBytes;
-        private readonly int _dateFromDerivedIndex = -1;
-        private readonly byte[]? _dateToBytes;
-        private readonly int _dateToDerivedIndex = -1;
+        private readonly DayReader _days;
+        private readonly DateField? _dateFrom;
+        private readonly DateField? _dateTo;
+        private volatile bool _dateRows;
         private readonly Regex? _sourceRegex;
         private readonly Regex? _regex;
         private readonly Dictionary<string, string>? _map;
@@ -98,10 +102,10 @@ internal sealed class DeriveEngine
         private readonly string _fallback;
         private readonly int _maxLength;
 
-        public Entry(DeriveConfig config, int index, Dictionary<string, int> priorDerived, bool decimalComma)
+        public Entry(DeriveConfig config, Dictionary<string, int> priorDerived, bool decimalComma, DayReader days)
         {
+            _days = days;
             _decimalComma = decimalComma;
-            _index = index;
             _regex = config.Regex is { Length: > 0 } re ? Compile(re) : null;
             _map = config.Map is { Count: > 0 } ? new Dictionary<string, string>(config.Map, StringComparer.Ordinal) : null;
             _rules = config.Rules is { Count: > 0 }
@@ -155,16 +159,22 @@ internal sealed class DeriveEngine
             else if (config.DateDiffDays is not null)
             {
                 _sourceKind = SourceKind.DateDiffDays;
-                if (!priorDerived.TryGetValue(config.DateDiffDays.From, out _dateFromDerivedIndex))
-                {
-                    _dateFromDerivedIndex = -1;
-                    _dateFromBytes = Encoding.UTF8.GetBytes(config.DateDiffDays.From);
-                }
-                if (!priorDerived.TryGetValue(config.DateDiffDays.To, out _dateToDerivedIndex))
-                {
-                    _dateToDerivedIndex = -1;
-                    _dateToBytes = Encoding.UTF8.GetBytes(config.DateDiffDays.To);
-                }
+                _dateFrom = new DateField(config.DateDiffDays.From, priorDerived);
+                _dateTo = new DateField(config.DateDiffDays.To, priorDerived);
+            }
+        }
+
+        public IEnumerable<string> DateWarnings(string name)
+        {
+            if (!_dateRows) yield break;
+            foreach (DateField field in new[] { _dateFrom!, _dateTo! })
+            {
+                if (!field.Seen)
+                    yield return $"derive.{name}: no row has the field '{field.Name}'. A csv column that is the row's time is also a field "
+                                 + "only when parse.settings.columns names it twice, such as ts=Arrival,arrival_date=Arrival";
+                if (field.Unreadable)
+                    yield return $"derive.{name}: some values of '{field.Name}' cannot be read as a date, so those rows have no {name}. "
+                                 + "Set parse.settings.date_order (dmy, mdy or ymd) when the day and the month could be swapped";
             }
         }
 
@@ -192,9 +202,11 @@ internal sealed class DeriveEngine
 
             if (_sourceKind == SourceKind.DateDiffDays)
             {
-                ReadOnlySpan<byte> fromRaw = ReadAttrBytes(in batch, begin, attrCount, priorOutputs, _dateFromBytes ?? [], _dateFromDerivedIndex);
-                ReadOnlySpan<byte> toRaw = ReadAttrBytes(in batch, begin, attrCount, priorOutputs, _dateToBytes ?? [], _dateToDerivedIndex);
-                if (!TryParseDay(fromRaw, out DateOnly dFrom) || !TryParseDay(toRaw, out DateOnly dTo))
+                _dateRows = true;
+                // Both are read, so that each can report what is wrong with it.
+                bool hasFrom = _dateFrom!.TryRead(_days, in batch, begin, attrCount, priorOutputs, out DateOnly dFrom);
+                bool hasTo = _dateTo!.TryRead(_days, in batch, begin, attrCount, priorOutputs, out DateOnly dTo);
+                if (!hasFrom || !hasTo)
                 {
                     return ApplyFallback("");
                 }
@@ -288,23 +300,6 @@ internal sealed class DeriveEngine
             return null;
         }
 
-        private static bool TryParseDay(ReadOnlySpan<byte> utf8, out DateOnly day)
-        {
-            day = default;
-            if (utf8.IsEmpty) return false;
-            string s = Encoding.UTF8.GetString(utf8).Trim();
-            if (s.Length >= 10 && DateOnly.TryParseExact(s[..10], "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out day))
-                return true;
-            if (DateOnly.TryParse(s, CultureInfo.InvariantCulture, DateTimeStyles.None, out day))
-                return true;
-            if (DateTimeOffset.TryParse(s, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out DateTimeOffset dto))
-            {
-                day = DateOnly.FromDateTime(dto.UtcDateTime);
-                return true;
-            }
-            return false;
-        }
-
         private static ReadOnlySpan<byte> ReadAttrBytes(
             in RecordBatchView batch, int begin, int attrCount, string?[] priorOutputs, byte[] keyBytes, int derivedIdx)
         {
@@ -335,5 +330,42 @@ internal sealed class DeriveEngine
 
         private static Regex Compile(string pattern) =>
             new(pattern, RegexOptions.Compiled, TimeSpan.FromSeconds(1));
+    }
+
+    /// <summary>
+    /// One date that <c>dateDiffDays</c> reads. It remembers what went wrong; the flags are only ever set, so rows may
+    /// be read on several threads and more than once.
+    /// </summary>
+    private sealed class DateField(string name, Dictionary<string, int> priorDerived)
+    {
+        private readonly byte[] _key = Encoding.UTF8.GetBytes(name);
+        private readonly int _derived = priorDerived.TryGetValue(name, out int i) ? i : -1;
+        private volatile bool _seen;
+        private volatile bool _unreadable;
+
+        public string Name => name;
+        public bool Seen => _seen || _derived >= 0;
+        public bool Unreadable => _unreadable;
+
+        public bool TryRead(DayReader days, in RecordBatchView batch, int begin, int attrCount, string?[] priorOutputs, out DateOnly day)
+        {
+            day = default;
+            string? text = _derived >= 0 ? priorOutputs[_derived] : Find(in batch, begin, attrCount);
+            if (string.IsNullOrWhiteSpace(text)) return false;
+            if (days.TryRead(text, out day)) return true;
+            _unreadable = true;
+            return false;
+        }
+
+        private string? Find(in RecordBatchView batch, int begin, int attrCount)
+        {
+            for (int k = begin; k < begin + attrCount; k++)
+            {
+                if (!batch.AttrKey(k).SequenceEqual(_key)) continue;
+                _seen = true;
+                return Encoding.UTF8.GetString(batch.AttrValue(k));
+            }
+            return null;
+        }
     }
 }

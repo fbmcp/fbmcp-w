@@ -35,6 +35,22 @@ Exports in a Windows or ISO code page are read with `parse.options.encoding` (`w
 
 Written dates, such as `15/09/2025 08:56`, are read by fbmp. Set `parse.settings.date_order` (`dmy`, `mdy` or `ymd`) when day and month could be swapped, and `time_zone` (an IANA name such as `Europe/Lisbon`, or an offset) for times written without one.
 
+### Days between two dates
+
+`derive` with `dateDiffDays` counts the days from one date field to another, such as nights or lead time:
+
+```jsonc
+"parse": { "parser": "csv", "settings": {
+  "columns": "ts=Arrival,arrival_date=Arrival,departure_date=Departure",
+  "date_order": "dmy" } },
+"derive": [ { "name": "nights", "dateDiffDays": { "from": "arrival_date", "to": "departure_date" } } ]
+```
+
+- **The dates are read like the row's time.** `date_order` decides. Without it, a `time_format` layout such as `%d/%m/%Y` does. Without either, `02/11/2026` is refused, because it could be February or November.
+- **The time column needs a second name.** `ts=Arrival` alone makes it the row's time and not a field. In `jsonl`, `logfmt` and `xml` the time key is never a field, so `dateDiffDays` cannot use it.
+- **The day is the one written.** `time_zone` does not move it.
+- **A date that cannot be used gives no number, and the run says so** in its warnings: either no row has the field, or some of its values cannot be read as a date.
+
 ## Routes
 
 Every file result names its `route`:

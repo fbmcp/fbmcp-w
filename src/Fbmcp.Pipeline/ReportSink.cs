@@ -148,6 +148,9 @@ internal sealed class ReportSink : IDisposable
     /// <summary>Warnings about values written with the other decimal mark.</summary>
     public IEnumerable<string> DecimalWarnings => _hints?.Warnings() ?? [];
 
+    /// <summary>Warnings about dates that <c>derive</c> could not use.</summary>
+    public IEnumerable<string> DeriveWarnings => _derive?.Warnings ?? [];
+
     /// <summary>
     /// Writes the columnar batches of one file. <paramref name="owner"/> owns the native memory the batches
     /// point into and is kept alive until the write ends. Returns false if a destination stopped.

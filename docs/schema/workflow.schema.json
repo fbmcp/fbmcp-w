@@ -12,7 +12,7 @@
     },
     "schemaVersion": {
       "type": "integer",
-      "description": "The config format version. Must be 9."
+      "description": "The config format version. Must be 10."
     },
     "id": {
       "type": "string",
@@ -2068,7 +2068,7 @@
               }
             },
             "additionalProperties": false,
-            "description": "Whole-day difference between two date attributes (to - from), e.g. nights or lead_time."
+            "description": "Whole-day difference between two date attributes (to - from), e.g. nights or lead_time. Dates are read by parse.settings.date_order. For a csv column that is also the row's time, name it twice in parse.settings.columns: ts=Arrival,arrival_date=Arrival."
           },
           "fallback": {
             "type": [
@@ -2085,39 +2085,6 @@
         "additionalProperties": false
       },
       "description": "Unified row-level derivations evaluated during ingestion: filename/path/sheet captures, lookups, regex rules, numeric bucketing, or arithmetic expressions."
-    },
-    "expand": {
-      "type": [
-        "object",
-        "null"
-      ],
-      "properties": {
-        "startAttr": {
-          "type": "string",
-          "description": "Inclusive start date attribute (e.g. arrival_date)."
-        },
-        "endAttr": {
-          "type": "string",
-          "description": "Exclusive end date attribute (e.g. departure_date)."
-        },
-        "nightAttr": {
-          "type": "string",
-          "description": "Output attribute name for each expanded night date (ISO YYYY-MM-DD). Default: stay_date."
-        },
-        "splitAttrs": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "Numeric attributes divided evenly across expanded nights (e.g. room_revenue, total_revenue)."
-        },
-        "maxNights": {
-          "type": "integer",
-          "description": "Safety cap on nights expanded per row (1-366, default 365)."
-        }
-      },
-      "additionalProperties": false,
-      "description": "Optional stay-night / date-range row expansion (explodes [startAttr, endAttr) into one row per night)."
     },
     "audit": {
       "type": "object",

@@ -169,10 +169,6 @@ public static partial class ConfigValidator
         {
             ValidateDerive(v, c.Derive, reportAttrs, c.Categories);
         }
-        if (c.Expand is not null)
-        {
-            ValidateExpand(v, c.Expand);
-        }
         if (c.Rules is { } rules)
         {
             ValidateRules(v, rules);
@@ -433,18 +429,6 @@ public static partial class ConfigValidator
             if (d.MaxLength is < 0 or > 512)
                 v.Error($"{path}.maxLength", "must be 0-512 (0 means 128)");
         }
-    }
-
-    private static void ValidateExpand(Collector v, ExpandConfig e)
-    {
-        if (string.IsNullOrWhiteSpace(e.StartAttr))
-            v.Error("expand.startAttr", "must not be empty");
-        if (string.IsNullOrWhiteSpace(e.EndAttr))
-            v.Error("expand.endAttr", "must not be empty");
-        if (string.IsNullOrWhiteSpace(e.NightAttr) || !AttributeName().IsMatch(e.NightAttr))
-            v.Error("expand.nightAttr", "must be a valid attribute name");
-        if (e.MaxNights is < 1 or > 366)
-            v.Error("expand.maxNights", "must be 1-366");
     }
 
     /// <summary>An http reporter whose URL path ends in /ingest/rows: fbmcp-c's (docs/features/segments.md).</summary>

@@ -21,7 +21,7 @@ public sealed record WorkflowConfig
     [Description("Optional link to the JSON Schema, for editors. Ignored by fbmcp-w.")]
     public string? Schema { get; set; }
 
-    [Description("The config format version. Must be 9.")]
+    [Description("The config format version. Must be 10.")]
     public int SchemaVersion { get; set; } = CurrentSchemaVersion;
 
     [Description("The workflow id. Must match the file name.")]
@@ -64,9 +64,6 @@ public sealed record WorkflowConfig
 
     [Description("Unified row-level derivations evaluated during ingestion: filename/path/sheet captures, lookups, regex rules, numeric bucketing, or arithmetic expressions.")]
     public IReadOnlyList<DeriveConfig>? Derive { get; set; }
-
-    [Description("Optional stay-night / date-range row expansion (explodes [startAttr, endAttr) into one row per night).")]
-    public ExpandConfig? Expand { get; set; }
 
     public WorkflowAuditConfig Audit { get; set; } = new();
 }
@@ -497,7 +494,7 @@ public sealed record DeriveConfig
     [Description("Safe arithmetic expression over numeric attributes, e.g. \"(close - open) / open * 100\".")]
     public string? Expr { get; set; }
 
-    [Description("Whole-day difference between two date attributes (to - from), e.g. nights or lead_time.")]
+    [Description("Whole-day difference between two date attributes (to - from), e.g. nights or lead_time. Dates are read by parse.settings.date_order. For a csv column that is also the row's time, name it twice in parse.settings.columns: ts=Arrival,arrival_date=Arrival.")]
     public DeriveDateDiffConfig? DateDiffDays { get; set; }
 
     [Description("Fallback value when missing or unmatched. Empty drops the derived value.")]
@@ -526,24 +523,6 @@ public sealed record DeriveDateDiffConfig
 
     [Description("End date attribute name (e.g. departure_date or arrival_date).")]
     public string To { get; set; } = "";
-}
-
-public sealed record ExpandConfig
-{
-    [Description("Inclusive start date attribute (e.g. arrival_date).")]
-    public string StartAttr { get; set; } = "";
-
-    [Description("Exclusive end date attribute (e.g. departure_date).")]
-    public string EndAttr { get; set; } = "";
-
-    [Description("Output attribute name for each expanded night date (ISO YYYY-MM-DD). Default: stay_date.")]
-    public string NightAttr { get; set; } = "stay_date";
-
-    [Description("Numeric attributes divided evenly across expanded nights (e.g. room_revenue, total_revenue).")]
-    public IReadOnlyList<string> SplitAttrs { get; set; } = [];
-
-    [Description("Safety cap on nights expanded per row (1-366, default 365).")]
-    public int MaxNights { get; set; } = 365;
 }
 
 /// <summary>

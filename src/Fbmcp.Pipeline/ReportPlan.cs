@@ -31,7 +31,7 @@ internal sealed class ReportPlan : IDisposable
         _workflow = workflow;
         _request = request;
         _row = row;
-        DeriveEngine? deriveEngine = workflow.Derive is { Count: > 0 } deriveCfg ? new DeriveEngine(deriveCfg, workflow.Parse.DecimalComma()) : null;
+        DeriveEngine? deriveEngine = workflow.Derive is { Count: > 0 } deriveCfg ? new DeriveEngine(deriveCfg, workflow.Parse) : null;
         IReadOnlyList<string> reportAttrs = ReportColumns.Attributes(workflow.Report);
         IReadOnlyList<string>? derivedNames = deriveEngine?.Names;
         string fbmdrConfig = NativeMapping.ToFbmdrConfig(workflow.Report, request.Workflow.ResolvePath, standardColumns: true, derivedNames);
@@ -96,6 +96,7 @@ internal sealed class ReportPlan : IDisposable
             warnings.Add($"dataset.fields.{d}: almost every row has its own value, so its breakdown has a group per row; is it an id?");
         }
         warnings.AddRange(Sink.DecimalWarnings);
+        warnings.AddRange(Sink.DeriveWarnings);
         seed(Aggregator);
         IReadOnlyList<SummaryRow> summary = Aggregator.Rows();
         IReadOnlyList<CategoryRow> categories = Categories.Rows();
