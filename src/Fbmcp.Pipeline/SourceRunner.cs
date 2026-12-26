@@ -15,8 +15,9 @@ using Fbmq;
 namespace Fbmcp.Pipeline;
 
 /// <summary>
-/// Runs a workflow whose input is a source (docs/features/sources.md): fbma reads an API or fbmq a database, and
-/// every batch goes to the same report path as parsed files (<see cref="ReportPlan"/>). A read that is cut short is
+/// Runs a workflow whose input is a source (docs/features/sources.md): fbma reads an API, fbmq a database, or fbmp the
+/// CSV files a plug fetched (<see cref="PlugRunner"/>), and every batch goes to the same report path as parsed files
+/// (<see cref="ReportPlan"/>). A read that is cut short is
 /// a failed run, and only a succeeded run moves the cursor, after every record was delivered.
 /// </summary>
 internal static class SourceRunner
@@ -68,7 +69,19 @@ internal static class SourceRunner
             inputError = ex.Message; // fbmcp-c cannot be reached: a failed run that read nothing.
         }
 
+        bool plugMore = false;
+        string? after = claim?.Cursor;
+        if (source.Kind == SourceKind.Plug) (after, plugMore) = PlugCursor.Unpack(after);
+        if (request.SourceSchedule is { } schedule && !plugMore && claim?.SavedAt is { } saved
+            && schedule.DueAfter(saved) is var due && due > DateTimeOffset.UtcNow)
+        {
+            claim.Dispose();
+            Running.TryRemove(new KeyValuePair<string, object>(workflow.Id, gate));
+            throw new SourceNotDueException(due);
+        }
+
         string runDir = Path.Combine(Path.GetFullPath(request.WorkDir), "runs", runId);
+        string plugDir = Path.Combine(runDir, "plug");
         Fbmcp.Audit.PrivateDirectory.Create(runDir);
         var events = new WorkflowRunner.Events(request.Observer, runId);
         var warnings = new List<string>();
@@ -83,7 +96,7 @@ internal static class SourceRunner
             ConfigHash = request.Workflow.Hash ?? "",
             RunId = runId,
         };
-        string kind = source.Kind == SourceKind.Api ? "api" : "db";
+        string kind = source.Kind switch { SourceKind.Api => "api", SourceKind.Db => "db", _ => "plug" };
         string? error = null;
         ReportOutputs? outputs = null;
         Segments.SegmentTarget? runReport = null;
@@ -108,12 +121,29 @@ internal static class SourceRunner
             {
                 throw new RunInputException(inputError);
             }
+            PlugRunner.Fetched? fetched = null;
+            if (source.Kind == SourceKind.Plug)
+            {
+                events.Emit(RunEventTypes.StageStarted, new JsonObject { ["stage"] = "fetch" });
+                fetched = PlugRunner.Fetch(request.Runtime ?? new RuntimeConfig(), source.Plug!, written.Plug!, workflow.Id, after,
+                    plugDir, Path.Combine(Path.GetFullPath(request.WorkDir), "plugs", workflow.Id), cancellationToken);
+                // The originals first: rows never arrive from a file that was not kept.
+                sourceResult = sourceResult with
+                {
+                    Requests = fetched.Reply.Requests,
+                    Bytes = fetched.Reply.Bytes,
+                    More = fetched.More,
+                    Originals = PlugRunner.KeepOriginals(fetched.Originals, request.BackupDir, workflow.Id, runId, started),
+                };
+                if (fetched.Reply.Message is { } note) warnings.Add(note);
+                events.Emit(RunEventTypes.StageFinished, new JsonObject { ["stage"] = "fetch" });
+            }
+            using IDisposable? slot = fetched is null ? null : request.TakeSlot?.Invoke(cancellationToken);
             using var plan = new ReportPlan(workflow, request, row, warnings);
             runReport = plan.RunReport;
             ReportSink sink = plan.Sink;
             using CancellationTokenRegistration onCancel = cancellationToken.Register(sink.Cancel);
             var file = new FileSource(name, "", path, source.Terminal);
-            string? after = claim!.Cursor;
 
             events.Emit(RunEventTypes.StageStarted, new JsonObject { ["stage"] = "read" });
             bool stopped = false;
@@ -133,6 +163,11 @@ internal static class SourceRunner
             if (source.Kind == SourceKind.Api)
             {
                 (sourceResult, newCursor, readError) = ReadApi(request, source.Api!, workflow, after, Deliver, sourceResult);
+            }
+            else if (fetched is not null)
+            {
+                (sourceResult, newCursor, readError) = ReadPlug(request, fetched, workflow, name, source.Terminal, sink, sourceResult, cancellationToken);
+                stopped = readError is null && !sink.Accepting;
             }
             else
             {
@@ -198,7 +233,11 @@ internal static class SourceRunner
         {
             // Cancelled: the status says so.
         }
-        catch (Exception ex) when (ex is RunInputException or FbmaException or FbmqException or FbmdrException
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // Cancelled while a plug was fetching or waiting for a run slot.
+        }
+        catch (Exception ex) when (ex is RunInputException or FbmaException or FbmqException or Fbmp.FbmpException or FbmdrException
                                        or Fbmcp.Audit.AuditException
                                        or IOException or UnauthorizedAccessException or InvalidOperationException
                                        or ArgumentException or HttpRequestException or DllNotFoundException)
@@ -233,6 +272,7 @@ internal static class SourceRunner
             // Gives the source up when no cursor was stored, so the next read need not wait for the lease to end.
             claim?.Dispose();
             Running.TryRemove(new KeyValuePair<string, object>(workflow.Id, gate));
+            DeletePlugFiles(plugDir, warnings);
         }
 
         resources.Sample();
@@ -299,6 +339,64 @@ internal static class SourceRunner
         return (result, r.Status == FbmaStatus.Ok ? r.Cursor : null, error);
     }
 
+    /// <summary>
+    /// Parses the CSV files of a plug with fbmp, one after the other. The plug says how many records it wrote, so
+    /// without a filter a line that fbmp reads differently fails the run instead of losing a record.
+    /// </summary>
+    private static (SourceResult Result, string? Cursor, string? Error) ReadPlug(
+        RunRequest request, PlugRunner.Fetched fetched, WorkflowConfig workflow, string name, string terminal, ReportSink sink,
+        SourceResult result, CancellationToken ct)
+    {
+        ulong seen = 0, matched = 0, malformed = 0, id = 0;
+        string? error = null;
+        if (fetched.Files.Count > 0)
+        {
+            Fbmp.FbmpContext context = SharedContexts.ForFbmp(NativeMapping.ToFbmpContextOptions(workflow.Parse.Context), request.FbmpLicensePath);
+            using Fbmp.FbmpFilter? filter = NativeMapping.CompileFilter(workflow.Parse.Filter);
+            using RuleTags tags = NativeMapping.CompileRuleTags(workflow.Rules);
+            var plain = new ExtractConfig { Kind = ArchiveKind.File };
+            using var session = new Fbmp.FbmpSession(context, workflow.Parse.Parser, NativeMapping.ParserSettings(plain, workflow.Parse), filter,
+                NativeMapping.ToFbmpSessionOptions(workflow.Parse.Options), tags.Filters);
+            foreach (string path in fetched.Files)
+            {
+                if (ct.IsCancellationRequested) break;
+                using Fbmp.FbmpResults r = session.ParseFile(path, ++id);
+                Fbmp.FbmpInputStats? input = r.Inputs.Count > 0 ? r.Inputs[0] : null;
+                Fbmp.FbmpStatus status = r.Status != Fbmp.FbmpStatus.Ok ? r.Status : input?.Status ?? Fbmp.FbmpStatus.Ok;
+                if (status != Fbmp.FbmpStatus.Ok)
+                {
+                    error = $"{Path.GetFileName(path)}: fbmp: {status}";
+                    break;
+                }
+                seen += input?.Seen ?? 0;
+                matched += input?.Matched ?? 0;
+                malformed += input?.Malformed ?? 0;
+                if (!sink.Write(r, RecordBatchView.All(r), new FileSource(name, "", Path.GetFileName(path), terminal))) break;
+            }
+        }
+        // With a filter fbmp skips records without counting them, so only an unfiltered read can be compared.
+        bool counted = workflow.Parse.Filter is null;
+        if (error is null && !ct.IsCancellationRequested && sink.Accepting
+            && (malformed > 0 || (counted && seen != (ulong)Math.Max(0, fetched.Reply.Rows))))
+        {
+            error = $"the plug wrote {fetched.Reply.Rows} records, but fbmp read {seen} ({malformed} malformed)";
+        }
+        result = result with { Status = error is null ? "Ok" : "Failed", RecordsSeen = seen, RecordsMatched = matched };
+        return (result, error is null ? PlugCursor.Pack(fetched.Reply.Cursor!, fetched.More) : null, error);
+    }
+
+    private static void DeletePlugFiles(string dir, List<string> warnings)
+    {
+        try
+        {
+            if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            warnings.Add($"the plug's temporary files were not deleted: {ex.Message}");
+        }
+    }
+
     private static (SourceResult Result, string? Cursor, string? Error) ReadDb(
         RunRequest request, DbSourceConfig db, WorkflowConfig workflow, string? after, Func<RecordBatchView, bool> deliver,
         SourceResult result)
@@ -336,6 +434,12 @@ internal static class SourceRunner
                 "api", w.Url, string.Join("&", w.Query.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => $"{kv.Key}={kv.Value}")),
                 api.Records, api.Format.ToString(), api.CursorField, api.IdField, api.CursorParam);
             return (name, api.Records is { Length: > 0 } rec ? rec : "/", fingerprint);
+        }
+        if (source.Plug is { } plug)
+        {
+            // The settings as written, so ${env:} stays a reference. Other settings fetch other data.
+            string plugSettings = string.Join("\n", written.Plug!.Settings.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => $"{kv.Key}={kv.Value}"));
+            return ("plug:" + plug.Name, "/", SourceFingerprint.Of("plug", plug.Name, plugSettings));
         }
         DbSourceConfig db = source.Db!;
         string what = db.Table is { Length: > 0 } t ? t : "query";

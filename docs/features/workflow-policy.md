@@ -15,6 +15,8 @@ In remote mode, workflow configs come from fbmcp-c. The workflow policy keeps a 
 | `source.api.headers`, `source.api.query` | Secret-looking names (auth, token, key, secret, password, cookie, signature, session) must be `${env:NAME}` | none |
 | `source.api.caFile` | Must be under a listed folder | `runtime.allowedOutputRoots`; `runtime.workDir` is always allowed |
 | `source.db.connection` (postgres) | Every host and port must be listed; no `service`, `servicefile` or `passfile`; a password must be `${env:NAME}` | `runtime.allowedConnections` |
+| `source.plug.name` | Must be the name of a listed plug | `runtime.plugs` |
+| `source.plug.settings` | Secret-looking names must be `${env:NAME}` | none |
 | `source.db.connection` (sqlite) | The file must be under a listed folder | `runtime.allowedInputRoots` |
 
 Some variables are never readable, whatever `allowedEnv` says:

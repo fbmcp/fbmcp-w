@@ -140,6 +140,25 @@ public sealed record RuntimeConfig
 
     [Description("API hosts read directly, not through httpsProxy, as host or host:port: internal services the proxy cannot reach.")]
     public IReadOnlyList<string> NoProxyHosts { get; set; } = [];
+
+    [Description("The plugs workflows may use as a source (docs/features/plugs.md): programs that fetch data from one website or service. Empty means none, in local mode too.")]
+    public IReadOnlyList<PlugConfig> Plugs { get; set; } = [];
+}
+
+/// <summary>One plug of this instance: a program fbmcp-w may start. A workflow names it and never gives a path.</summary>
+public sealed record PlugConfig
+{
+    [Description("The name workflows use in source.plug.name: small letters, digits and '-'.")]
+    public string Name { get; set; } = "";
+
+    [Description("The program's full path.")]
+    public string Path { get; set; } = "";
+
+    [Description("The hosts the plug may call, as host or host:port. fbmcp-w hands them to the plug, which refuses every other host.")]
+    public IReadOnlyList<string> AllowedHosts { get; set; } = [];
+
+    [Description("Seconds one fetch may take before the plug is stopped. Default 6 hours.")]
+    public int TimeoutSec { get; set; } = 21600;
 }
 
 /// <summary>Where the native libraries are. Each value is a file or a folder; null uses the default.</summary>

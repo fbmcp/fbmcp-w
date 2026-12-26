@@ -25,6 +25,9 @@ public interface ISourceClaim : IDisposable
     /// <summary>The cursor to read after, or null: read from the beginning.</summary>
     string? Cursor { get; }
 
+    /// <summary>When <see cref="Cursor"/> was stored; null when there is none.</summary>
+    DateTimeOffset? SavedAt { get; }
+
     /// <summary>
     /// Stores the cursor. Called only after the run's records were all delivered. <paramref name="rows"/>: the rows sent
     /// to fbmcp-c, which must hold them first (null: no check). Returns null when stored, else why not.
@@ -48,16 +51,24 @@ public sealed class SourceBusyException : Exception
     }
 }
 
+/// <summary>A scheduled read came too early: the source was read less than its interval ago, for example before a restart.</summary>
+public sealed class SourceNotDueException(DateTimeOffset due) : Exception($"the source is due at {due:O}")
+{
+    public DateTimeOffset Due { get; } = due;
+}
+
 /// <summary>The cursor in a file: <c>&lt;workDir&gt;/cursors/&lt;workflow&gt;.json</c>, replaced atomically. For instances without fbmcp-c.</summary>
 public sealed class LocalCursorStore(string workDir) : ISourceCursorStore
 {
     private readonly string _dir = Path.Combine(Path.GetFullPath(workDir), "cursors");
 
     public ISourceClaim Claim(string workflowId, string fingerprint, string runId) =>
-        new LocalClaim(this, workflowId, fingerprint, runId, Load(workflowId, fingerprint));
+        new LocalClaim(this, workflowId, fingerprint, runId, Read(workflowId, fingerprint));
 
     /// <summary>The stored cursor, or null when there is none for this fingerprint.</summary>
-    public string? Load(string workflowId, string fingerprint)
+    public string? Load(string workflowId, string fingerprint) => Read(workflowId, fingerprint)?.Cursor;
+
+    private CursorFile? Read(string workflowId, string fingerprint)
     {
         string path = PathOf(workflowId);
         if (!File.Exists(path))
@@ -67,7 +78,7 @@ public sealed class LocalCursorStore(string workDir) : ISourceCursorStore
         try
         {
             CursorFile? file = JsonSerializer.Deserialize(File.ReadAllText(path), PipelineJsonContext.Default.CursorFile);
-            return file is not null && file.Fingerprint == fingerprint ? file.Cursor : null;
+            return file is not null && file.Fingerprint == fingerprint ? file : null;
         }
         catch (JsonException)
         {
@@ -87,9 +98,11 @@ public sealed class LocalCursorStore(string workDir) : ISourceCursorStore
 
     private string PathOf(string workflowId) => Path.Combine(_dir, workflowId + ".json");
 
-    private sealed class LocalClaim(LocalCursorStore store, string workflowId, string fingerprint, string runId, string? cursor) : ISourceClaim
+    private sealed class LocalClaim(LocalCursorStore store, string workflowId, string fingerprint, string runId, CursorFile? stored) : ISourceClaim
     {
-        public string? Cursor { get; } = cursor;
+        public string? Cursor { get; } = stored?.Cursor;
+
+        public DateTimeOffset? SavedAt { get; } = stored?.SavedAt;
 
         public string? Save(string cursor, long? rows)
         {

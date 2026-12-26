@@ -72,6 +72,18 @@ public sealed record RunRequest
     public ISourceCursorStore? Cursors { get; init; }
 
     /// <summary>
+    /// A scheduled read of a source: when it is read. When the source was read and is not due again, there is no run
+    /// and <see cref="SourceNotDueException"/> says when it is due, so a restart does not read every source again. Null: read now.
+    /// </summary>
+    public SourceScheduleConfig? SourceSchedule { get; init; }
+
+    /// <summary>
+    /// Takes a run slot. A plug source calls it once its fetch is done, so hours of downloading hold no slot.
+    /// Null: the caller holds a slot already, or there is no limit.
+    /// </summary>
+    public Func<CancellationToken, IDisposable>? TakeSlot { get; init; }
+
+    /// <summary>
     /// Set by <see cref="Sandbox.SandboxRunner"/> only: an fbmp explain session and a supplied machine name.
     /// Internal, so no other caller (the CLI's run, the agent) can turn it on (docs/features/sandbox.md).
     /// </summary>
@@ -370,7 +382,7 @@ public sealed record RunResult
 /// <summary>What a source run read. Never holds a query string, a header or a connection password.</summary>
 public sealed record SourceResult
 {
-    /// <summary>api or db.</summary>
+    /// <summary>api, db or plug.</summary>
     public string Kind { get; init; } = "";
 
     /// <summary>The source without secrets: scheme, host, port and path of an API; driver, host and table of a database.</summary>
@@ -398,4 +410,10 @@ public sealed record SourceResult
 
     /// <summary>The run stored a new cursor: the next run starts after this one.</summary>
     public bool CursorSaved { get; init; }
+
+    /// <summary>A plug has more to fetch: the next scheduled read starts at once.</summary>
+    public bool More { get; init; }
+
+    /// <summary>The files as a plug's website gave them, in the backup folder.</summary>
+    public IReadOnlyList<OriginalFile> Originals { get; init; } = [];
 }

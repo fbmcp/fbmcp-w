@@ -13,8 +13,9 @@ using Fbmcp.Config.Validation;
 namespace Fbmcp.Pipeline;
 
 /// <summary>
-/// Reads each workflow source on its schedule (<c>source.schedule.intervalSec</c>, docs/features/sources.md). Apart
-/// from cycles: a source has no archives to back up. Each read takes a run slot; a source is never read twice at once.
+/// Reads each workflow source on its schedule (<c>source.schedule</c>, docs/features/sources.md). Apart
+/// from cycles: a source has no archives to back up. Each read takes a run slot (a plug only once it has fetched);
+/// a source is never read twice at once. When a source was read last comes from its cursor, so a restart keeps the schedule.
 /// </summary>
 public sealed class SourceScheduler
 {
@@ -22,6 +23,9 @@ public sealed class SourceScheduler
 
     /// <summary>How often the workflows are looked at. A schedule is at least a minute.</summary>
     public static readonly TimeSpan Tick = TimeSpan.FromSeconds(15);
+
+    /// <summary>A read that failed is tried again after this, or at the next read when that is sooner.</summary>
+    public static readonly TimeSpan RetryAfter = TimeSpan.FromHours(1);
 
     private readonly LoadedConfig<InstanceConfig> _instance;
     private readonly IReadOnlyDictionary<string, string> _environment;
@@ -122,7 +126,7 @@ public sealed class SourceScheduler
         foreach (string id in store.ListIds())
         {
             LoadedConfig<WorkflowConfig> wf = store.Load(id, new LoadOptions { Environment = _environment });
-            if (wf.Config?.Source?.Schedule is not { IntervalSec: > 0 })
+            if (wf.Config?.Source?.Schedule is null)
             {
                 continue;
             }
@@ -142,13 +146,17 @@ public sealed class SourceScheduler
     private async Task ReadAsync(LoadedConfig<WorkflowConfig> wf, SemaphoreSlim? slots, CancellationToken ct)
     {
         string id = wf.Config!.Id;
-        int interval = wf.Config.Source!.Schedule!.IntervalSec;
+        SourceScheduleConfig schedule = wf.Config.Source!.Schedule!;
+        // Unless the read says otherwise: a failure must not cost a monthly source a month.
+        TimeSpan wait = Shorter(Until(schedule), RetryAfter);
+        SemaphoreSlim? fetchSlots = wf.Config.Source.Kind == SourceKind.Plug ? slots : null;
+        if (fetchSlots is not null) slots = null;
         try
         {
             if (slots is not null) await slots.WaitAsync(ct).ConfigureAwait(false);
             try
             {
-                await Task.Run(() => ReadOnce(wf, ct), CancellationToken.None).ConfigureAwait(false);
+                wait = await Task.Run(() => ReadOnce(wf, schedule, wait, fetchSlots, ct), CancellationToken.None).ConfigureAwait(false);
             }
             finally
             {
@@ -170,12 +178,21 @@ public sealed class SourceScheduler
             {
                 _running.Remove(id);
                 // From the end of this read: a slow source is never read back to back.
-                _next[id] = DateTimeOffset.UtcNow.AddSeconds(Math.Max(60, interval));
+                _next[id] = DateTimeOffset.UtcNow + wait;
             }
         }
     }
 
-    private void ReadOnce(LoadedConfig<WorkflowConfig> wf, CancellationToken ct)
+    /// <summary>A slot of <paramref name="slots"/>, given back when disposed.</summary>
+    private sealed class Slot(SemaphoreSlim slots) : IDisposable
+    {
+        private SemaphoreSlim? _slots = slots;
+
+        public void Dispose() => Interlocked.Exchange(ref _slots, null)?.Release();
+    }
+
+    /// <summary>Reads the source once and returns how long to wait before the next read.</summary>
+    private TimeSpan ReadOnce(LoadedConfig<WorkflowConfig> wf, SourceScheduleConfig schedule, TimeSpan retry, SemaphoreSlim? fetchSlots, CancellationToken ct)
     {
         string id = wf.Config!.Id;
         IReadOnlyList<ConfigIssue> issues = ConfigValidator.ValidateWorkflow(wf, WorkflowPolicy.From(_instance), _nativeCheck);
@@ -184,12 +201,20 @@ public sealed class SourceScheduler
         {
             Log($"source {id} skipped: the workflow has errors: " +
                 string.Join("; ", issues.Where(i => i.Severity == IssueSeverity.Error).Select(i => i.ToString())));
-            return;
+            return retry;
         }
         var store = new WorkflowStore(_instance.ResolvePath(_instance.Resolved!.WorkflowsDir));
         long revision = store.Snapshot(id, RevisionOrigins.Local, Actor).Revision;
         using var observer = new AuditObserver(_trail, Actor);
-        RunRequest request = Request(_instance, wf, revision, observer);
+        RunRequest request = Request(_instance, wf, revision, observer) with
+        {
+            SourceSchedule = schedule,
+            TakeSlot = fetchSlots is null ? null : token =>
+            {
+                fetchSlots.Wait(token);
+                return new Slot(fetchSlots);
+            },
+        };
         if (_adjust is not null) request = _adjust(request);
         RunResult result;
         try
@@ -199,11 +224,32 @@ public sealed class SourceScheduler
         catch (SourceBusyException ex)
         {
             Log($"source {id} skipped: {ex.Message}");
-            return;
+            return retry;
+        }
+        catch (SourceNotDueException ex)
+        {
+            TimeSpan left = ex.Due - DateTimeOffset.UtcNow;
+            return left <= TimeSpan.Zero ? TimeSpan.Zero : Shorter(left, RetryAfter);
         }
         Log($"source {id} run {result.RunId}: {JsonSerializer.SerializeToNode(result.Status, PipelineJsonContext.Default.RunStatus)}, " +
             $"{result.Report?.RowsOut ?? 0} row(s){(result.Error is { } e ? $"; {e}" : "")}");
+        if (result.Status != RunStatus.Succeeded) return retry;
+        // More to fetch: at the next tick. Without a stored cursor the next read would fetch the same again.
+        if (result.Source is { More: true } source) return source.CursorSaved ? TimeSpan.Zero : retry;
+        // A stored cursor says when the source is due, so it is looked at every hour: a changed source or a cursor
+        // reset in the portal is then read soon, and not a month later.
+        TimeSpan next = Until(schedule);
+        return result.Source is { CursorSaved: true } ? Shorter(next, RetryAfter) : next;
     }
+
+    /// <summary>From now, the end of a read, to the next one.</summary>
+    private static TimeSpan Until(SourceScheduleConfig schedule)
+    {
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        return schedule.DueAfter(now) - now;
+    }
+
+    private static TimeSpan Shorter(TimeSpan a, TimeSpan b) => a < b ? a : b;
 
     private void Log(string message) =>
         _log?.WriteLine(string.Create(CultureInfo.InvariantCulture, $"{DateTimeOffset.UtcNow:yyyy-MM-ddTHH:mm:ssZ} {message}"));

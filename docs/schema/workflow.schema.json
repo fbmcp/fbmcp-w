@@ -37,9 +37,10 @@
         "kind": {
           "enum": [
             "api",
-            "db"
+            "db",
+            "plug"
           ],
-          "description": "api (fbma reads a JSON API) or db (fbmq reads a database)."
+          "description": "api (fbma reads a JSON API), db (fbmq reads a database) or plug (a program of runtime.plugs fetches the data)."
         },
         "terminal": {
           "type": "string",
@@ -282,6 +283,35 @@
           "additionalProperties": false,
           "description": "kind db: the database to read."
         },
+        "plug": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "name": {
+              "type": "string",
+              "description": "The plug's name in runtime.plugs of the instance config."
+            },
+            "settings": {
+              "type": "object",
+              "additionalProperties": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "array"
+                ],
+                "items": {
+                  "type": "string"
+                }
+              },
+              "description": "The plug's own settings, as text. In remote mode a value that is a secret must be ${env:NAME}."
+            }
+          },
+          "additionalProperties": false,
+          "description": "kind plug: the program that fetches the data, and its settings (docs/features/plugs.md)."
+        },
         "schedule": {
           "type": [
             "object",
@@ -289,8 +319,18 @@
           ],
           "properties": {
             "intervalSec": {
-              "type": "integer",
-              "description": "Seconds between reads, at least 60."
+              "type": [
+                "integer",
+                "null"
+              ],
+              "description": "Seconds between reads, at least 60. Not together with dayOfMonth."
+            },
+            "dayOfMonth": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "description": "Read once a month, from this day at 00:00 UTC, 1-28. Sources with the same day are read together. Not together with intervalSec."
             }
           },
           "additionalProperties": false,

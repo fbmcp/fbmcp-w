@@ -20,6 +20,7 @@ public static partial class ConfigValidator
         CheckHosts(v, "runtime.allowedHttpApiHosts", r.Runtime.AllowedHttpApiHosts);
         CheckHosts(v, "runtime.allowedConnections", r.Runtime.AllowedConnections, allowPaths: true);
         CheckHosts(v, "runtime.noProxyHosts", r.Runtime.NoProxyHosts);
+        ValidatePlugs(v, r.Runtime.Plugs);
         for (int i = 0; i < r.Runtime.AllowedHttpApiHosts.Count; i++)
         {
             string h = r.Runtime.AllowedHttpApiHosts[i];
@@ -43,10 +44,42 @@ public static partial class ConfigValidator
             v.Error("runtime.httpsProxyAuthorization", "must be ${env:NAME}, never the value itself");
     }
 
+    private static void ValidatePlugs(Collector v, IReadOnlyList<PlugConfig> plugs)
+    {
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        for (int i = 0; i < plugs.Count; i++)
+        {
+            PlugConfig p = plugs[i];
+            string at = $"runtime.plugs[{i}]";
+            if (!PlugName().IsMatch(p.Name)) v.Error($"{at}.name", "must be 1-64 small letters, digits or '-', starting with a letter");
+            else if (!names.Add(p.Name)) v.Error($"{at}.name", $"'{p.Name}' is listed twice");
+            if (!Path.IsPathFullyQualified(p.Path)) v.Error($"{at}.path", "must be a full path");
+            else if (!File.Exists(p.Path)) v.Warning($"{at}.path", $"'{p.Path}' does not exist");
+            if (p.AllowedHosts.Count == 0) v.Error($"{at}.allowedHosts", "must list at least one host");
+            CheckHosts(v, $"{at}.allowedHosts", p.AllowedHosts);
+            if (p.TimeoutSec is < 1 or > 86400) v.Error($"{at}.timeoutSec", "must be 1-86400");
+        }
+    }
+
+    [System.Text.RegularExpressions.GeneratedRegex("^[a-z][a-z0-9-]{0,63}$")]
+    private static partial System.Text.RegularExpressions.Regex PlugName();
+
+    private static void ValidatePlug(Collector v, WorkflowConfig c, PlugSourceConfig p)
+    {
+        if (!PlugName().IsMatch(p.Name)) v.Error("source.plug.name", "must be 1-64 small letters, digits or '-', starting with a letter");
+        foreach (string name in p.Settings.Keys.Where(string.IsNullOrWhiteSpace))
+            v.Error("source.plug.settings", "has an empty name");
+        if (c.Parse.Parser != "csv") v.Error("parse.parser", "must be csv with a plug: a plug hands over CSV files");
+    }
+
     private static void ValidateSource(Collector v, WorkflowConfig c, SourceConfig s)
     {
         if (s.Terminal.Length is < 1 or > 128 || string.IsNullOrWhiteSpace(s.Terminal))
             v.Error("source.terminal", "must be 1-128 characters");
+        if (s.Schedule is { } schedule && schedule.IntervalSec is null == schedule.DayOfMonth is null)
+            v.Error("source.schedule", "needs either intervalSec or dayOfMonth");
+        if (s.Schedule is { DayOfMonth: < 1 or > 28 })
+            v.Error("source.schedule.dayOfMonth", "must be 1 to 28, a day that every month has");
         if (s.Schedule is { IntervalSec: < 60 })
             v.Error("source.schedule.intervalSec", "must be at least 60");
         // What a source does not use.
@@ -58,6 +91,7 @@ public static partial class ConfigValidator
         {
             case SourceKind.Api:
                 if (s.Db is not null) v.Error("source.db", "is used only by kind db");
+                if (s.Plug is not null) v.Error("source.plug", "is used only by kind plug");
                 if (s.Api is null)
                 {
                     v.Error("source.api", "is required by kind api");
@@ -65,8 +99,19 @@ public static partial class ConfigValidator
                 }
                 ValidateApi(v, s.Api);
                 break;
+            case SourceKind.Plug:
+                if (s.Api is not null) v.Error("source.api", "is used only by kind api");
+                if (s.Db is not null) v.Error("source.db", "is used only by kind db");
+                if (s.Plug is null)
+                {
+                    v.Error("source.plug", "is required by kind plug");
+                    return;
+                }
+                ValidatePlug(v, c, s.Plug);
+                break;
             default:
                 if (s.Api is not null) v.Error("source.api", "is used only by kind api");
+                if (s.Plug is not null) v.Error("source.plug", "is used only by kind plug");
                 if (s.Db is null)
                 {
                     v.Error("source.db", "is required by kind db");

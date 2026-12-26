@@ -33,8 +33,8 @@ public sealed class RemoteCursorStore(IRemoteApi api, TextWriter? log = null) : 
         {
             throw new IOException($"the source's cursor could not be read from fbmcp-c: {ex.Message}", ex);
         }
-        string? cursor = lease.Cursor is { } c && c.Fingerprint == fingerprint ? c.Cursor : null;
-        return new RemoteClaim(this, workflowId, fingerprint, runId, cursor, lease.LeaseSeconds);
+        SourceCursorDocument? stored = lease.Cursor is { } c && c.Fingerprint == fingerprint ? c : null;
+        return new RemoteClaim(this, workflowId, fingerprint, runId, stored, lease.LeaseSeconds);
     }
 
     private static T Wait<T>(Task<T> task) => task.GetAwaiter().GetResult();
@@ -52,18 +52,21 @@ public sealed class RemoteCursorStore(IRemoteApi api, TextWriter? log = null) : 
         private bool _stopped;
         private bool _ended;
 
-        public RemoteClaim(RemoteCursorStore store, string workflowId, string fingerprint, string runId, string? cursor, int leaseSeconds)
+        public RemoteClaim(RemoteCursorStore store, string workflowId, string fingerprint, string runId, SourceCursorDocument? stored, int leaseSeconds)
         {
             _store = store;
             _workflowId = workflowId;
             _fingerprint = fingerprint;
             _runId = runId;
-            Cursor = cursor;
+            Cursor = stored?.Cursor;
+            SavedAt = stored?.SavedAt;
             TimeSpan every = TimeSpan.FromSeconds(Math.Max(10, leaseSeconds / 3));
             _renew = new Timer(_ => Renew(), null, every, every);
         }
 
         public string? Cursor { get; }
+
+        public DateTimeOffset? SavedAt { get; }
 
         private void Renew()
         {

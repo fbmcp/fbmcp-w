@@ -526,12 +526,12 @@ public sealed record DeriveDateDiffConfig
 }
 
 /// <summary>
-/// An API or a database as the workflow's input (docs/features/sources.md). parse.filter and rules still apply;
-/// extract, parse.parser and terminal are not used.
+/// An API, a database or a plug as the workflow's input (docs/features/sources.md). parse.filter and rules still apply;
+/// extract and terminal are not used, and parse.parser only by a plug, whose CSV files fbmp parses.
 /// </summary>
 public sealed record SourceConfig
 {
-    [Description("api (fbma reads a JSON API) or db (fbmq reads a database).")]
+    [Description("api (fbma reads a JSON API), db (fbmq reads a database) or plug (a program of runtime.plugs fetches the data).")]
     public SourceKind Kind { get; set; } = SourceKind.Api;
 
     [Description("The terminal reported on every row, for example the API's or the database's name. 1-128 characters.")]
@@ -543,14 +543,38 @@ public sealed record SourceConfig
     [Description("kind db: the database to read.")]
     public DbSourceConfig? Db { get; set; }
 
+    [Description("kind plug: the program that fetches the data, and its settings (docs/features/plugs.md).")]
+    public PlugSourceConfig? Plug { get; set; }
+
     [Description("How often fbmcp serve and the agent read the source. Null: only when run by hand or by the portal.")]
     public SourceScheduleConfig? Schedule { get; set; }
 }
 
+public sealed record PlugSourceConfig
+{
+    [Description("The plug's name in runtime.plugs of the instance config.")]
+    public string Name { get; set; } = "";
+
+    [Description("The plug's own settings, as text. In remote mode a value that is a secret must be ${env:NAME}.")]
+    public Dictionary<string, string> Settings { get; set; } = [];
+}
+
 public sealed record SourceScheduleConfig
 {
-    [Description("Seconds between reads, at least 60.")]
-    public int IntervalSec { get; set; }
+    [Description("Seconds between reads, at least 60. Not together with dayOfMonth.")]
+    public int? IntervalSec { get; set; }
+
+    [Description("Read once a month, from this day at 00:00 UTC, 1-28. Sources with the same day are read together. Not together with intervalSec.")]
+    public int? DayOfMonth { get; set; }
+
+    /// <summary>When a source that was last read at <paramref name="read"/> is due again.</summary>
+    public DateTimeOffset DueAfter(DateTimeOffset read)
+    {
+        if (DayOfMonth is not { } day) return read + TimeSpan.FromSeconds(Math.Max(60, IntervalSec ?? 0));
+        DateTimeOffset utc = read.ToUniversalTime();
+        var due = new DateTimeOffset(utc.Year, utc.Month, Math.Clamp(day, 1, 28), 0, 0, 0, TimeSpan.Zero);
+        return due > utc ? due : due.AddMonths(1);
+    }
 }
 
 public sealed record ApiSourceConfig

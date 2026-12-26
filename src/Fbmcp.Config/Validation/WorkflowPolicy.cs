@@ -14,7 +14,8 @@ namespace Fbmcp.Config.Validation;
 /// from the API there, so a config must not be able to load code, read secrets from the environment, write files
 /// anywhere, send rows to any host or read any API or database. The instance config, which only the machine's operator
 /// writes, lists what is allowed: <c>runtime.allowedPlugins</c>, <c>allowedEnv</c>, <c>allowedOutputRoots</c>,
-/// <c>allowedReportHosts</c>, <c>allowedApiHosts</c>, <c>allowedHttpApiHosts</c> and <c>allowedConnections</c>.
+/// <c>allowedReportHosts</c>, <c>allowedApiHosts</c>, <c>allowedHttpApiHosts</c>, <c>allowedConnections</c> and
+/// <c>plugs</c>.
 /// </summary>
 public sealed class WorkflowPolicy
 {
@@ -230,6 +231,16 @@ public sealed class WorkflowPolicy
         if (s.Db is { } db)
         {
             CheckDb(loaded, written.Db!, db, error);
+        }
+        if (s.Plug is { } plug)
+        {
+            if (!_runtime.Plugs.Any(p => p.Name == plug.Name))
+                error("source.plug.name", $"'{plug.Name}' is not listed in runtime.plugs of this instance");
+            foreach ((string name, string value) in written.Plug!.Settings)
+            {
+                if (LooksSecret(name) && !ConfigValidator.IsEnvReference(value))
+                    error($"source.plug.settings.{name}", "must be ${env:NAME} in remote mode: the config is kept in history and run records");
+            }
         }
     }
 

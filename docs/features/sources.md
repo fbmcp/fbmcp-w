@@ -1,6 +1,6 @@
-# Sources: APIs and databases
+# Sources: APIs, databases and plugs
 
-A workflow can read records from a web API or a database instead of archives. **fbma** reads APIs and **fbmq** reads databases. Both hand over the same record batches as fbmp ([record-batches.md](record-batches.md)), so summaries, categories, measures, rules, segments and fbmdr reporters work as they do for files.
+A workflow can read records from a web API or a database instead of archives. For a website with its own way in there are plugs, separate programs with a page of their own: [plugs.md](plugs.md). **fbma** reads APIs and **fbmq** reads databases. Both hand over the same record batches as fbmp ([record-batches.md](record-batches.md)), so summaries, categories, measures, rules, segments and fbmdr reporters work as they do for files.
 
 A workflow has one source or archives, never both.
 
@@ -68,7 +68,7 @@ The SQL Server driver needs an ODBC driver on the machine: FreeTDS (`apt install
 ## Running it
 
 - `fbmcp run --workflow orders` reads the source once. A source workflow takes no archives.
-- `fbmcp serve` reads each source on its `source.schedule`, with or without fbmcp-c. Each read takes a run slot. The next read starts `intervalSec` after the last one ended, and a source is never read twice at once.
+- `fbmcp serve` reads each source on its `source.schedule`, with or without fbmcp-c. Each read takes a run slot. A schedule is one of two: with `intervalSec` the next read starts that long after the last good one ended; with `dayOfMonth` (1-28) it starts on that day at 00:00 UTC, so all sources with the same day are read together and never drift apart. When fbmcp-w was off on that day, it reads as soon as it is back. A source is never read twice at once. With a stored cursor this holds over a restart too. A failed read is tried again after an hour, or at the next read when that is sooner.
 - Cycles skip source workflows: a source has no archives to back up.
 - The sandbox does not read sources yet.
 
@@ -135,4 +135,4 @@ A workflow pulled from fbmcp-c is checked by the workflow policy ([workflow-poli
 
 fbma and fbmq each need a license (`licenses/fbma.lic`, `licenses/fbmq.lic`, or `license.fbmaPath` / `license.fbmqPath`). Their libraries are loaded when a source first needs them, with the same version check and attestation as fbme, fbmp and fbmdr ([native-interop.md](native-interop.md)). `fbmcp license status` shows both licenses.
 
-Related: [record-batches.md](record-batches.md), [workflow-policy.md](workflow-policy.md), [run-report.md](run-report.md).
+Related: [plugs.md](plugs.md), [record-batches.md](record-batches.md), [workflow-policy.md](workflow-policy.md), [run-report.md](run-report.md).

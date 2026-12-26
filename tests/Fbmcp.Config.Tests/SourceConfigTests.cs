@@ -87,6 +87,27 @@ public sealed class SourceConfigTests : IDisposable
     public void A_schedule_is_at_least_a_minute() =>
         HasError(Validate(Api(extra: """, "schedule": { "intervalSec": 10 }""")), "source.schedule.intervalSec");
 
+    [Theory]
+    [InlineData("""{ "dayOfMonth": 0 }""", "source.schedule.dayOfMonth")]
+    [InlineData("""{ "dayOfMonth": 29 }""", "source.schedule.dayOfMonth")]
+    [InlineData("""{ "dayOfMonth": 1, "intervalSec": 3600 }""", "source.schedule")]
+    [InlineData("{ }", "source.schedule")]
+    public void A_schedule_is_an_interval_or_a_day_that_every_month_has(string schedule, string path) =>
+        HasError(Validate(Api(extra: $", \"schedule\": {schedule}")), path);
+
+    [Fact]
+    public void A_schedule_with_a_day_of_the_month_is_valid() =>
+        Assert.DoesNotContain(Validate(Api(extra: """, "schedule": { "dayOfMonth": 1 }""")), i => i.Path?.StartsWith("source.schedule", StringComparison.Ordinal) == true);
+
+    [Theory]
+    [InlineData("2026-12-25T01:40:11Z", "2027-01-01T00:00:00Z")]
+    [InlineData("2026-12-26T07:51:20Z", "2027-01-01T00:00:00Z")]
+    [InlineData("2027-01-01T03:20:00Z", "2027-02-01T00:00:00Z")]
+    [InlineData("2027-01-01T00:00:00Z", "2027-02-01T00:00:00Z")]
+    [InlineData("2027-02-01T02:00:00+04:00", "2027-02-01T00:00:00Z")]
+    public void Sources_read_on_different_days_are_due_together(string read, string due) =>
+        Assert.Equal(DateTimeOffset.Parse(due, null), new SourceScheduleConfig { DayOfMonth = 1 }.DueAfter(DateTimeOffset.Parse(read, null)));
+
     [Fact]
     public void A_cursor_needs_an_id()
     {
@@ -251,5 +272,50 @@ public sealed class SourceConfigTests : IDisposable
             parse: """{ "decimal": "," }""", extra: $$""", "source": {{Api()}}"""), new LoadOptions { Environment = Env });
 
         HasError(ConfigValidator.ValidateWorkflow(wf), "parse.decimal", "source");
+    }
+
+    private const string PlugSource = """{ "kind": "plug", "terminal": "Dubai", "plug": { "name": "dubai-dld", "settings": { "dataset": "sales" } } }""";
+
+    private List<ConfigIssue> ValidatePlug(string source, string parse = """{ "parser": "csv" }""")
+    {
+        LoadedConfig<WorkflowConfig> wf = _files.LoadWorkflow("wf", TestFiles.MinimalWorkflow(
+            parse: parse, extra: $$""", "source": {{source}}"""), new LoadOptions { Environment = Env });
+        return [.. wf.Issues, .. ConfigValidator.ValidateWorkflow(wf)];
+    }
+
+    [Fact]
+    public void A_plug_source_is_checked()
+    {
+        NoErrors(ValidatePlug(PlugSource));
+        HasError(ValidatePlug(PlugSource, """{ "parser": "jsonl" }"""), "parse.parser", "csv");
+        HasError(ValidatePlug("""{ "kind": "plug", "terminal": "Dubai" }"""), "source.plug", "required");
+        HasError(ValidatePlug(PlugSource.Replace("dubai-dld", "../x")), "source.plug.name");
+        HasError(ValidatePlug(PlugSource.Replace("\"plug\", \"terminal\"", "\"db\", \"terminal\"")), "source.plug", "only by kind plug");
+    }
+
+    [Fact]
+    public void The_instances_plugs_are_checked()
+    {
+        NoErrors(ConfigValidator.ValidateInstance(Instance(""", "plugs": [ { "name": "a", "path": "/opt/plugs/a", "allowedHosts": [ "x.test" ] } ]""")));
+        List<ConfigIssue> bad = [.. ConfigValidator.ValidateInstance(Instance(
+            """, "plugs": [ { "name": "a", "path": "plugs/a", "allowedHosts": [] }, { "name": "a", "path": "/b", "allowedHosts": [ "http://x" ], "timeoutSec": 0 } ]"""))];
+        HasError(bad, "runtime.plugs[0].path");
+        HasError(bad, "runtime.plugs[0].allowedHosts");
+        HasError(bad, "runtime.plugs[1].name", "twice");
+        HasError(bad, "runtime.plugs[1].allowedHosts[0]");
+        HasError(bad, "runtime.plugs[1].timeoutSec");
+    }
+
+    [Fact]
+    public void In_remote_mode_a_plug_must_be_listed_and_its_secrets_must_come_from_the_environment()
+    {
+        LoadedConfig<InstanceConfig> instance = Instance(
+            """, "allowedEnv": [ "API_TOKEN" ], "plugs": [ { "name": "dubai-dld", "path": "/opt/plugs/dubai-dld", "allowedHosts": [ "x.test" ] } ]""");
+        List<ConfigIssue> Check(string source) => [.. WorkflowPolicy.From(instance)!.Check(_files.LoadWorkflow("wf",
+            TestFiles.MinimalWorkflow(parse: """{ "parser": "csv" }""", extra: $$""", "source": {{source}}"""), new LoadOptions { Environment = Env }))];
+        Assert.DoesNotContain(Check(PlugSource), i => i.Path.StartsWith("source", StringComparison.Ordinal));
+        HasError(Check(PlugSource.Replace("dubai-dld", "other")), "source.plug.name", "runtime.plugs");
+        HasError(Check(PlugSource.Replace("\"dataset\"", "\"clientKey\"")), "source.plug.settings.clientKey", "${env:NAME}");
+        Assert.DoesNotContain(Check(PlugSource.Replace("\"dataset\": \"sales\"", "\"clientKey\": \"${env:API_TOKEN}\"")), i => i.Path.StartsWith("source", StringComparison.Ordinal));
     }
 }

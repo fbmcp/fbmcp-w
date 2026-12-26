@@ -392,6 +392,9 @@ public enum SourceKind
 
     /// <summary>A database, read by fbmq.</summary>
     [JsonStringEnumMemberName("db")] Db,
+
+    /// <summary>A website or service with its own way in, fetched by a plug: a separate program (docs/features/plugs.md).</summary>
+    [JsonStringEnumMemberName("plug")] Plug,
 }
 
 /// <summary>The unit of a time stored as a number. Maps 1:1 onto fbma's and fbmq's time units.</summary>

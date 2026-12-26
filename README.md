@@ -36,7 +36,7 @@ Platforms: macOS ARM64 (macOS 15+), Linux x64 and ARM64, Windows x64.
 
 - **Overview:** [system](docs/system.md), [architecture](docs/architecture.md), [data flow](docs/data-flow.md)
 - **Commands and configuration:** [cli](docs/features/cli.md), [configuration](docs/features/configuration.md)
-- **Input:** [extraction](docs/features/extraction.md), [sources: APIs and databases](docs/features/sources.md), [terminals](docs/features/terminals.md), [record batches](docs/features/record-batches.md)
+- **Input:** [extraction](docs/features/extraction.md), [sources: APIs and databases](docs/features/sources.md), [plugs: websites](docs/features/plugs.md), [terminals](docs/features/terminals.md), [record batches](docs/features/record-batches.md)
 - **Output:** [bridge](docs/features/bridge.md), [segments](docs/features/segments.md), [summaries](docs/features/summaries.md), [categories](docs/features/categories.md), [rules](docs/features/rules.md), [datasets](docs/features/datasets.md), [measures](docs/features/measures.md)
 - **Operation:** [cycles and backups](docs/features/cycles-and-backups.md), [remote agent](docs/features/remote-agent.md), [config sync](docs/features/config-sync.md), [sandbox](docs/features/sandbox.md), [run stats](docs/features/run-stats.md), [run report](docs/features/run-report.md)
 - **Trust and safety:** [audit trail](docs/features/audit-trail.md), [safety](docs/features/safety.md), [workflow policy](docs/features/workflow-policy.md), [licensing](docs/features/licensing.md)

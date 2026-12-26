@@ -108,6 +108,35 @@
             "type": "string"
           },
           "description": "API hosts read directly, not through httpsProxy, as host or host:port: internal services the proxy cannot reach."
+        },
+        "plugs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "description": "The name workflows use in source.plug.name: small letters, digits and '-'."
+              },
+              "path": {
+                "type": "string",
+                "description": "The program's full path."
+              },
+              "allowedHosts": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "The hosts the plug may call, as host or host:port. fbmcp-w hands them to the plug, which refuses every other host."
+              },
+              "timeoutSec": {
+                "type": "integer",
+                "description": "Seconds one fetch may take before the plug is stopped. Default 6 hours."
+              }
+            },
+            "additionalProperties": false
+          },
+          "description": "The plugs workflows may use as a source (docs/features/plugs.md): programs that fetch data from one website or service. Empty means none, in local mode too."
         }
       },
       "additionalProperties": false

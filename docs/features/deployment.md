@@ -38,7 +38,8 @@ On macOS the binary is not signed or notarized. Remove the quarantine flag from 
 2. Give it its own `instanceId`. Two instances on one machine also need their own work, audit, backup and input folders.
 3. Set `backup.dir` and `backup.mode`. For scheduled cycles set `cycle.inputDir` and `cycle.intervalSec`.
 4. Put the audit key in the environment, never in the file: `FBMCP_AUDIT_KEY`, 32 or more random characters (`openssl rand -hex 32`).
-5. For fbmcp-c: set `remote.enabled`, `remote.baseUrl`, `remote.workflows`, `runtime.allowedInputRoots`, and the agent token in `FBMCP_API_TOKEN`. List what pulled workflows may use: `runtime.allowedOutputRoots`, `allowedReportHosts`, `allowedEnv` and `allowedPlugins`, and for APIs and databases `allowedApiHosts`, `allowedHttpApiHosts` and `allowedConnections` ([sources.md](sources.md)).
+5. To read websites, install the programs of fbmcp-plugs and list them in `runtime.plugs` ([plugs.md](plugs.md)).
+6. For fbmcp-c: set `remote.enabled`, `remote.baseUrl`, `remote.workflows`, `runtime.allowedInputRoots`, and the agent token in `FBMCP_API_TOKEN`. List what pulled workflows may use: `runtime.allowedOutputRoots`, `allowedReportHosts`, `allowedEnv` and `allowedPlugins`, and for APIs and databases `allowedApiHosts`, `allowedHttpApiHosts` and `allowedConnections` ([sources.md](sources.md)).
 6. Put the license files in `license.dir`: `fbmcp-w.lic`, `fbme.lic`, `fbmp.lic`, `fbmdr.lic`, and `fbma.lic` or `fbmq.lic` for APIs or databases. Check them with `fbmcp license status`.
 7. Check it: `fbmcp validate -c /path/to/fbmcp.json`.
 

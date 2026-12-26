@@ -42,6 +42,8 @@ In copy mode the archives stay in the input folder. `<workDir>/cycles/processed.
 
 `backup.retentionDays` (1 to 36500) deletes old backups after each cycle's backups are made: day folders more than that many UTC days old are removed with everything in them. Only folders named like a date are touched, never today's, never anything else in the backup folder. Left out, nothing is deleted. Pruning runs at the end of a cycle that is not cancelled.
 
+The original files of plugs, in `<backup.dir>/sources/`, are never deleted ([plugs.md](plugs.md)).
+
 `fbmcp serve` tells fbmcp-c what the backup folder holds and the retention every 10 minutes, so the portal's Coverage page shows it.
 
 ## Status

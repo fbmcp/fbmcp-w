@@ -18,6 +18,8 @@ flowchart LR
   c["fbmcp-c<br/>agent and ingest APIs"]
   sinks[("CSV, JSON, XLSX, SQLite,<br/>DuckDB, other HTTP APIs")]
   sources[("Source APIs and databases")]
+  plugs["Plugs<br/>(own processes)"]
+  sites[("Websites")]
 
   op --> fbmcp
   fbmcp --> libs
@@ -30,6 +32,9 @@ flowchart LR
   libs -- "fbmdr http reporter" --> c
   libs --> sinks
   sources -- "fbma: HTTPS, fbmq: SQL" --> libs
+  fbmcp -- "starts, request and cursor" --> plugs
+  sites -- "HTTPS" --> plugs
+  plugs -- "CSV files" --> fbmcp
 ```
 
 fbmcp-w works with or without fbmcp-c. Without it, fbmcp-w runs from the command line or on a timer and fbmdr writes to local files or databases.
@@ -65,7 +70,7 @@ flowchart TB
   R["Workflow run"] --> IG["Input checks<br/>paths, roots, hashes"]
   R --> TR["Terminal resolution"]
   R --> EX["Extraction<br/>fbme → fbmp"]
-  R -- "workflow with a source" --> SR["Source read<br/>fbma or fbmq"]
+  R -- "workflow with a source" --> SR["Source read<br/>fbma, fbmq, or a plug and fbmp"]
   EX -- "each parsed file" --> RS["Report sink"]
   SR -- "each batch, copied" --> BR["Batch relay<br/>writer thread"]
   BR -- "every batch waiting, in order" --> RS
@@ -82,7 +87,7 @@ flowchart TB
   R --> RJ[("run.json")]
 ```
 
-A workflow with a source skips input checks and extraction: the source runner reads the API or database and sends each batch to the same report sink ([sources.md](features/sources.md)). The batch relay copies each batch and writes the batches on its own thread, so reading and writing run at the same time. Both kinds of run share the report setup and the end of the run (`run.json`, run report).
+A workflow with a source skips input checks and extraction: the source runner reads the API or database, or parses the files a plug fetched ([plugs.md](features/plugs.md)), and sends each batch to the same report sink ([sources.md](features/sources.md)). The batch relay copies each batch and writes the batches on its own thread, so reading and writing run at the same time. Both kinds of run share the report setup and the end of the run (`run.json`, run report).
 
 A run reports what happens through one observer interface. The audit observer writes to the trail, the remote observer streams events to fbmcp-c, and the service uses both.
 
