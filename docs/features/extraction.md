@@ -1,82 +1,40 @@
-# Extraction: from archive to parsed file
+# Extraction and File Ingestion
 
-fbme finds the files inside an archive and fbmp parses them. `extract.strategy` decides how the bytes travel between the two.
+`Extraction` (`src/Fbmcp.Pipeline/Extraction.cs`) reads archives, plain files, and Excel workbooks and delivers records to `fbmp` and `ReportSink`.
 
-## Strategies
+## Input Kinds (`extract.kind`)
 
-| Strategy | fbme | fbmp | Use it when |
-|---|---|---|---|
-| `auto` (default) | Reports where each file's bytes lie, then decodes the files fbmp cannot read in place. | Reads in place where possible, else from a stream. | Almost always. |
-| `locations` | Reports locations only. | Reads in place only; a file that needs fbme's decoder fails. | Decoding in fbme is not allowed. |
-| `callback` | Decodes every file and hands the bytes over in chunks. | One stream per file, fed chunk by chunk. | Archive formats or methods fbmp cannot read in place. |
-| `folder` | Writes the files to the run folder. | Parses each written file. The folder is deleted when the run ends. | Debugging, or a parser that needs a real file. |
+| Kind | Reader | Behavior |
+| --- | --- | --- |
+| `zip`, `cab` | `fbme` | Single-level ZIP or CAB archive. |
+| `zipWithCab`, `cabWithZip`, `cabWithCab` | `fbme` | Nested archives; controlled by `extract.nested` (`innerDetect`: `extension` or `magic`, `innerFolder`, `innerZipMode`: `stream` or `materialize`). |
+| `file` | `fbmp` directly | Each input path is parsed directly without `fbme`. When `extract.skipRows > 0`, streams the file and skips the first `skipRows` newline-terminated lines before feeding `FbmpSession.OpenStream()`. |
+| `xlsx` | `XlsxWorkbook` + `fbmp` | Opens each `.xlsx` workbook, selects sheets matching `extract.sheets` globs (empty selects all sheets), converts each sheet to CSV (respecting `parse.decimal` and `extract.skipRows`), and streams it into `FbmpSession.OpenStream()`. Each sheet is reported as one file named after the sheet. |
 
-## Plain files and workbooks
+Custom archive format names can also be passed via `extract.format` and `extract.innerFormat`.
 
-`extract.kind` has two kinds that fbme never sees:
+## Archive Extraction Strategies (`extract.strategy`)
 
-| Kind | Input | What fbmcp-w does | Route |
-|---|---|---|---|
-| `file` | Any file, such as a CSV or a log. | fbmp parses the file from disk as it is. | `file` |
-| `xlsx` | An Excel workbook (`.xlsx`). | Writes each worksheet as CSV and streams it to fbmp in pieces. | `stream` |
+For archive kinds (`zip`, `cab`, and nested kinds), `extract.strategy` controls how bytes reach `fbmp`:
 
-The input stands in for the archive: a file result's `archive` is the input's path. Its `path` is the file name for `file` and the sheet name for `xlsx`, so one workbook gives one file result per sheet. `extract.sheets` picks sheets by name with globs (`*` and `?`, case ignored); empty reads every worksheet. Chart sheets are left out.
+- **`auto` (default)**: Runs `fbme` in `Locations` mode first. Files whose location can be read directly by `fbmp` are parsed in place in bounded batches (up to 64 files or 64 MiB per batch, flushed at archive boundaries). Any remaining files (such as nested or non-deflate entries) fall back to `Callback` mode automatically.
+- **`locations`**: In-place reading only. Files that cannot be read in place fail with an error rather than falling back to callback.
+  - Stored files with a non-zero CRC32 use `FileRoute.Compressed` (stored codec with CRC verification) unless `extract.callback.skipCrcCheck` is `true`, in which case they use zero-copy `FileRoute.Ranges`.
+  - Deflate files with a single extent use `FileRoute.Compressed` (`FbmpCodec.Deflate`).
+- **`callback`**: Streams decoded chunks from `fbme` into `FbmpSession.OpenStream()`. Completed `FbmpResults` are passed through a bounded single-reader `CallbackReportQueue` (capacity 1) so `fbme`+`fbmp` can decode and parse the next file while `ReportSink` encodes and writes the current one.
+- **`folder`**: Extracts matching files into `<runDir>/extracted/` (using `folderOutput.layout`, `overwrite`, `skipTimestamps`, `skipAttributes`, `durable`), hashes each file, parses it via `FbmpSession.ParseFile()`, and deletes `<runDir>/extracted/` in a `finally` block.
 
-A worksheet becomes CSV as follows:
+## Matching, Budgets, and Error Reporting
 
-- Each cell gives its value: the text of a string, the cached value of a formula, `TRUE` or `FALSE`, or an error's text such as `#N/A`.
-- A number with a date or time format becomes ISO 8601 text. Both the 1900 and the 1904 date systems are read.
-- Blank rows are left out. `extract.skipRows` then skips a title block, and the first row left is the header. Shorter rows are padded to its width. Empty cells between filled ones stay empty fields.
-- The CSV uses commas, double quotes and `\n`. fbmcp-w sets the csv parser's `delimiter`, `quote`, `header` and `quoted_newlines` itself, so the config may not set them.
+- `extract.folder` scopes extraction to a subfolder inside the archive.
+- `extract.match` filters entries by `extensions`, `globs` (file name), `pathGlobs` (path below folder), `recursive`, and `caseSensitive`.
+- `extract.context` configures `threads`, `maxOpenArchives`, `maxActiveArchives`, `maxInnerArchives`, `memoryBudgetMb`, `memoryBudgetPercent` (default 75%), `maxMemoryBudgetMb` (default 16 GB), and `maxCpuPercent`.
+- `extract.callback` configures `serial`, `chunked` (default `true`), `chunkSizeKb` (default 1024 KB), and `skipCrcCheck`.
+- `extract.ioMode` selects `auto`, `read`, or `map`.
+- `extract.hints` passes optional `archiveCount`, `totalBytes`, and `expectedEntries` planning hints to `fbme`.
+- When `workflow.audit.hashFiles` is `true`, `Extraction` computes SHA-256 of each file (reading in-place extents a second time, or hashing streamed chunks incrementally).
 
-Neither kind needs an fbme license. Both need `parse.parser` to fit the data: `xlsx` needs `csv`. `match.globs` and `match.extensions` are allowed: in a cycle they pick which files of the input folder the workflow reads. Settings that only make sense for archives are refused.
+## Input Guardrails (`InputGuard` and `InputFiles`)
 
-Exports in a Windows or ISO code page are read with `parse.options.encoding` (`windows1250` to `windows1258`, `iso88591`, `iso88592`, `iso88597`, `iso885915`); `auto` also follows an XML declaration. XML exports use the `xml` parser.
-
-Written dates, such as `15/09/2025 08:56`, are read by fbmp. Set `parse.settings.date_order` (`dmy`, `mdy` or `ymd`) when day and month could be swapped, and `time_zone` (an IANA name such as `Europe/Lisbon`, or an offset) for times written without one.
-
-### Days between two dates
-
-`derive` with `dateDiffDays` counts the days from one date field to another, such as nights or lead time:
-
-```jsonc
-"parse": { "parser": "csv", "settings": {
-  "columns": "ts=Arrival,arrival_date=Arrival,departure_date=Departure",
-  "date_order": "dmy" } },
-"derive": [ { "name": "nights", "dateDiffDays": { "from": "arrival_date", "to": "departure_date" } } ]
-```
-
-- **The dates are read like the row's time.** `date_order` decides. Without it, a `time_format` layout such as `%d/%m/%Y` does. Without either, `02/11/2026` is refused, because it could be February or November.
-- **The time column needs a second name.** `ts=Arrival` alone makes it the row's time and not a field. In `jsonl`, `logfmt` and `xml` the time key is never a field, so `dateDiffDays` cannot use it.
-- **The day is the one written.** `time_zone` does not move it.
-- **A date that cannot be used gives no number, and the run says so** in its warnings: either no row has the field, or some of its values cannot be read as a date.
-
-## Routes
-
-Every file result names its `route`:
-
-| fbme says | Route | What happens |
-|---|---|---|
-| Stored, has a CRC, one byte range | `compressed` (stored codec) | fbmp loads the range and checks the CRC. |
-| Stored, CRC check skipped, no CRC (CAB), or several ranges | `ranges` | fbmp reads the ranges in place, zero copy, unchecked. |
-| Deflate, one range | `compressed` (deflate codec) | fbmp decodes it and checks the CRC. |
-| Anything else (MSZIP, LZX, Deflate64, a file in a nested archive) | `stream` with `auto` | fbme decodes it in a callback pass. |
-| Written to disk | `file` | `folder` strategy and `extract.kind: file`. |
-
-CRC checks are on by default. `extract.callback.skipCrcCheck: true` turns them off and lets stored files take the zero-copy route.
-
-## Statuses and errors
-
-fbmp can report a bad input, such as a CRC mismatch, in the input's own status while the overall status stays `Ok`. A file is good only when fbme, the overall fbmp status and the input's fbmp status all say so.
-
-fbme's `LimitExceeded` status carries a detail code. The result turns it into words, for example: "the file is too big to deliver whole; set extract.callback.chunked or raise extract.context.memoryBudgetMb".
-
-## File hashes
-
-- `folder`: every written file gets a SHA-256.
-- `file` and `xlsx`: with `audit.hashFiles: true`, the file, or the CSV written for each sheet.
-- `callback`, `locations` and `auto`: files get a SHA-256 only with `audit.hashFiles: true`. In-place files are then read a second time. Without it, fbme's CRC32 and the archive's SHA-256 identify the content.
-
-Extracted files are never kept. Only their hashes and results are.
-
-Related: [data-flow.md](../data-flow.md), [in-place-batching.md](../performance/in-place-batching.md), [streaming-and-back-pressure.md](../performance/streaming-and-back-pressure.md).
+- `InputGuard.Check()` verifies that every input path exists, is a regular file, and resolves (following symlinks via `RealPaths`) under `runtime.allowedInputRoots` when configured.
+- `InputFiles.Classify()` inspects magic bytes and extensions to route files in cycles to the matching workflow (`zip`, `cab`, `xlsx`, or `file`) and skips executable binaries and temporary/lock leftovers (`~$` lock files, hidden files, `.partial`, `.tmp`).

@@ -1,54 +1,40 @@
-# Workflow policy (remote mode)
+# Remote-Mode Workflow Policy
 
-In remote mode, workflow configs come from fbmcp-c. The workflow policy keeps a config from making an agent load code, read its secrets or send its rows anywhere. The policy is written in the instance config, which only the machine's operator writes. A workflow cannot change it.
+When `remote.enabled` is `true`, workflow configs come from `fbmcp-c`. `WorkflowPolicy` (`src/Fbmcp.Config/Validation/WorkflowPolicy.cs`) enforces machine-local allowlists defined by the operator in `fbmcp.json` so a remote workflow cannot load arbitrary native plugins, read host secrets, write files outside approved directories, or contact unapproved hosts or databases.
 
-## What a workflow may do
+When `remote.enabled` is `false`, `WorkflowPolicy.From()` returns `null` and only `runtime.plugs` and `runtime.allowedInputRoots` (when non-empty) are enforced.
 
-| Workflow key | Rule | Instance setting |
-|---|---|---|
-| `parse.plugins`, `reporters[].plugin`, `report.runtime.plugin_dirs` | The path, links followed, must be listed exactly | `runtime.allowedPlugins` (empty: no plugins) |
-| `${env:NAME}` anywhere | `NAME` must be listed | `runtime.allowedEnv` (empty: none) |
-| reporter `path`, `dead_letter_path`, `ca_file` | Must be under a listed folder, links followed. `-` (stdout) is allowed | `runtime.allowedOutputRoots`; `runtime.workDir` is always allowed |
-| reporter `url`, `proxy` | `https` (http only for localhost), and the host must be listed | `runtime.allowedReportHosts`; the host of `remote.baseUrl` is always allowed |
-| reporter `verify_tls` | Must not be `false` | none |
-| `source.api.url` | The host and port must be listed; plain http needs the second list too. No secret-looking query parameter in the URL | `runtime.allowedApiHosts`, `runtime.allowedHttpApiHosts` |
-| `source.api.headers`, `source.api.query` | Secret-looking names (auth, token, key, secret, password, cookie, signature, session) must be `${env:NAME}` | none |
-| `source.api.caFile` | Must be under a listed folder | `runtime.allowedOutputRoots`; `runtime.workDir` is always allowed |
-| `source.db.connection` (postgres) | Every host and port must be listed; no `service`, `servicefile` or `passfile`; a password must be `${env:NAME}` | `runtime.allowedConnections` |
-| `source.plug.name` | Must be the name of a listed plug | `runtime.plugs` |
-| `source.plug.settings` | Secret-looking names must be `${env:NAME}` | none |
-| `source.db.connection` (sqlite) | The file must be under a listed folder | `runtime.allowedInputRoots` |
+## Environment Variable Restrictions (`runtime.allowedEnv`)
 
-Some variables are never readable, whatever `allowedEnv` says:
+- Every `${env:NAME}` reference in the written workflow config must be listed in `runtime.allowedEnv`.
+- Even if listed in `runtime.allowedEnv`, the following are unconditionally blocked:
+  - `FBMCP_API_TOKEN`, `FBMCP_AUDIT_KEY`
+  - Any variable referenced by `remote.auth.token` or `audit.hmacKey` in `fbmcp.json`
+  - Any variable starting with `KEYCLOAK_` or `FBMCP__` (case-insensitive).
 
-- `FBMCP_API_TOKEN` and `FBMCP_AUDIT_KEY`;
-- every name starting with `KEYCLOAK_` or `FBMCP__`;
-- the variables that `remote.auth.token` and `audit.hmacKey` of this instance use, whatever their name.
+## Plugin and File Path Restrictions
 
-The rules cover every reporter list: `report.reporters`, `summary.reporters`, `categories.reporters`, `rules.rowReporters` and `rules.summaryReporters`. `--set` values of a work item are checked too, because the policy runs on the final config.
+- **`runtime.allowedPlugins`**: Every path in `parse.plugins[]`, `report.runtime.plugin_dirs[]`, and any reporter `plugin` field must resolve (following symlinks via `RealPaths`) to an entry in `runtime.allowedPlugins`. Empty means no plugins are allowed.
+- **`runtime.allowedOutputRoots`**: Every reporter `path`, `dead_letter_path`, and `ca_file` (across `report`, `summary`, `categories`, `rules.rowReporters`, `rules.summaryReporters`) and `source.api.caFile` must resolve under `runtime.workDir` or `runtime.allowedOutputRoots` (`"-"` stdout is permitted).
+- **`runtime.allowedInputRoots`**: Required in remote mode. Archive inputs and `sqlite`/`duckdb` database files must resolve under `runtime.allowedInputRoots`.
 
-## Reporters that send to fbmcp-c
+## Reporter Network Restrictions (`runtime.allowedReportHosts`)
 
-A workflow never names the agent token. Before a run, fbmcp-w adds its own credential (`remote.auth`) to every http reporter whose URL has the same scheme, host and port as `remote.baseUrl`, and replaces any auth that reporter names itself. Reporters to other hosts never get it. The credential is added only to the copy used to run, so it is not in the hash, the audit trail or `run.json`.
+- Reporter `url` and `proxy` fields must be absolute `https://` URLs (`http://` is permitted only for loopback hosts).
+- The host must be listed in `runtime.allowedReportHosts` (the host of `remote.baseUrl` is automatically included).
+- `verify_tls: false` is always rejected.
 
-## When it runs
+## Source Restrictions
 
-- When a config is pulled: a config that breaks the policy is rejected and never written.
-- Before every run: in `fbmcp serve` (work items, cycles and source schedules), `fbmcp run`, `fbmcp cycle` and `fbmcp validate`. This is a second line of defence for files changed on disk.
-
-The policy goes before the native checks, because those load `parse.plugins`. A local instance has no policy: its workflow files are written by its own operator.
-
-## Example
-
-```json
-"runtime": {
-  "workDir": "./work",
-  "allowedInputRoots": ["/data/inbox"],
-  "allowedOutputRoots": ["/data/reports"],
-  "allowedReportHosts": ["siem.example.com"],
-  "allowedEnv": ["SIEM_TOKEN"],
-  "allowedPlugins": []
-}
-```
-
-Related: [safety.md](safety.md), [config-sync.md](config-sync.md), [sandbox.md](sandbox.md).
+- **API sources (`source.api`)**:
+  - Host and port must match `runtime.allowedApiHosts` (`host` or `host:port`).
+  - Plain `http://` additionally requires the host/port in `runtime.allowedHttpApiHosts`.
+  - Query parameters in `url` whose names contain secret keywords (`auth`, `token`, `key`, `secret`, `password`, `cookie`, `signature`, `session`) are rejected.
+  - Any `headers` or `query` entry whose name contains a secret keyword must use `${env:NAME}` (not a literal secret).
+- **Database sources (`source.db`)**:
+  - `sqlite` and `duckdb`: file path must be under `runtime.allowedInputRoots`.
+  - `postgres`: `service`, `servicefile`, and `passfile` options are forbidden; `host` or `hostaddr` is required and every target host:port (or Unix socket folder) must match `runtime.allowedConnections`; `password` must be `${env:NAME}`.
+  - `mysql` and `sqlserver`: host/server and port must match `runtime.allowedConnections` (SQL Server named instances with `\` are rejected so the port is explicit); password must be `${env:NAME}`.
+- **Plug sources (`source.plug`)**:
+  - `source.plug.name` must match an entry in `runtime.plugs`.
+  - Any setting key containing a secret keyword must use `${env:NAME}`.

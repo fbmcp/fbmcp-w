@@ -1,60 +1,41 @@
-# Cycles and backups
+# Cycles and Backups
 
-A cycle runs every workflow in `workflowsDir` on a set of archives, then moves or copies the archives to the backup folder.
+Cycles (`src/Fbmcp.Pipeline/Cycle.cs` and `BackupStore.cs`) process a set of input archives/files across every matching workflow in an instance, then back up the processed inputs and prune expired backup folders.
 
-## Starting a cycle
+## Input Scanning (`CycleRunner.Scan`)
 
-- `fbmcp cycle -a a.cab -a b.cab` takes the archives given.
-- `fbmcp cycle` takes the ready archives in `cycle.inputDir`.
-- `fbmcp serve` starts a cycle every `cycle.intervalSec` (at least 10) when `cycle.inputDir` is set, with or without fbmcp-c. Each cycle takes one run slot.
+When `fbmcp cycle` runs without `--archive`, or when `CycleScheduler` triggers on `cycle.intervalSec` inside `fbmcp serve`:
+1. Scans `cycle.inputDir` (recursively if `cycle.recursive` is `true`, skipping hidden files).
+2. Matches file names against `cycle.patterns` (case-insensitive `*` and `?` globs, default `["*"]`).
+3. Skips files modified less than `cycle.settleSec` seconds ago (default `30`) so files still being written are ignored.
+4. Skips programs and temporary leftovers (`InputFiles.Skipped`: executables, `~$` lock files, hidden files, `.partial`, `.tmp`).
+5. Skips files already recorded in `<workDir>/cycles/processed.tsv` (keyed by path, size, and last-write time) so `backup.mode: "copy"` does not reprocess the same files.
 
-A file in `cycle.inputDir` is ready when its name matches `cycle.patterns` (default `*`, case ignored), its last write is older than `cycle.settleSec` seconds (default 30), it is not recorded as backed up, and it is not a program or a leftover:
+## Workflow Routing and Execution (`CycleRunner.Run`)
 
-- **Programs** are never read: files that start like an executable or a script, and the extensions `.exe`, `.dll`, `.so`, `.dylib`, `.msi`, `.bat`, `.cmd`, `.ps1`, `.sh`, `.app`, `.com`, `.scr`, `.vbs` and `.jar`.
-- **Leftovers** are never read: Excel lock files (`~$book.xlsx`), hidden files, `Thumbs.db`, `desktop.ini`, and `.partial`, `.tmp`, `.part` and `.crdownload` files.
+For each cycle:
+1. Generates a ULID `cycleId` and creates `<workDir>/cycles/<cycleId>/`.
+2. Classifies every input once via `InputFiles.Classify()`.
+3. Iterates through all validated workflows in the instance:
+   - Skips workflows with `source` set (sources run on `SourceScheduler`, emitting `cycle.workflow.skipped`).
+   - Filters inputs to those matching `extract.kind` (`zip`, `cab`, `xlsx`, or `file`), `extract.match` (for `file` and `xlsx`), and `extract.sheets` (for `xlsx`). Workflows with no matching inputs are skipped without creating an empty run.
+   - Runs each matching workflow sequentially via `WorkflowRunner.Run()`, stamping the shared `cycleId` and `backupDir` on every row.
+4. Writes `<workDir>/cycles/<cycleId>/cycle.json` atomically.
 
-Neither is backed up or moved.
+## Verified Archive Backup
 
-```jsonc
-"backup": { "dir": "./backup", "mode": "move" },
-"cycle":  { "inputDir": "/data/inbox", "patterns": ["*.cab"], "recursive": false, "settleSec": 30, "intervalSec": 600 }
-```
+If the cycle was not cancelled, each input archive is backed up after all workflows complete:
+- **Destination**:
+  - Success across all workflows: `<backup.dir>/<yyyy-MM-dd>/<cycleId>/<filename>`
+  - Failed in any workflow or file: `<backup.dir>/failed/<yyyy-MM-dd>/<cycleId>/<filename>`
+  - Name collisions append ` (2)`, ` (3)`, etc.
+- **Verification**: Copies the archive to `<destination>.partial`, computes its SHA-256, and verifies it matches the SHA-256 recorded during analysis. If the file changed after analysis, the `.partial` file is deleted and the original is left untouched with a backup failure.
+- **Mode (`backup.mode`)**:
+  - `copy` (default): Leaves the original file in place.
+  - `move`: Deletes the original file only after the verified copy is atomically renamed into place.
+- When `fromInputDir` is true, appends the file key and SHA-256 to `<workDir>/cycles/processed.tsv`.
 
-## Steps
+## Retention and Storage Reporting (`BackupStore`)
 
-1. **Validate all workflows** with the native checks. One invalid workflow stops the cycle before anything is read or moved. Each workflow is recorded as a history revision.
-2. **Give each workflow its inputs.** Each file is told apart by its first bytes, not its name: `MSCF` is a CAB, `PK` a ZIP (a workbook when named `.xlsx` or `.xlsm`), anything else a plain file. A file that cannot be opened is judged by its name.
-   - `cab`, `cabWithZip` and `cabWithCab` workflows get the CABs; `zip` and `zipWithCab` the ZIPs.
-   - `xlsx` workflows get the workbooks with a sheet their `extract.sheets` picks. A workbook that cannot be opened still goes to them, so their runs report the error.
-   - `file` workflows get the plain files. For `file` and `xlsx`, `extract.match` narrows the input by `globs` and `extensions`.
-   - A workflow with a source gets no run: it is read on its own schedule ([sources.md](sources.md)).
-   - A workflow with no input gets no run: it would have nothing to read.
-3. **Run each workflow** one after another, with its own run id, `run.json` and summary. All runs share one `cycle_id`, which is on every row.
-4. **Back up each archive**, unless the cycle is cancelled.
-   - The destination is `<backup>/<yyyy-MM-dd>/<cycleId>/`, or `<backup>/failed/<yyyy-MM-dd>/<cycleId>/` when the archive failed in any workflow. Dates are UTC.
-   - The archive is copied to `<name>.partial`, and the copy's SHA-256 is compared with the hash recorded when the archive is analyzed. Only then is it renamed. With `mode: move` the original is deleted after that. If the hashes differ, the archive changed during the cycle and is left where it is.
-   - An existing name gets a suffix: `a (2).cab`.
-5. **Write the result** to `<workDir>/cycles/<cycleId>/cycle.json`.
-
-In copy mode the archives stay in the input folder. `<workDir>/cycles/processed.tsv` remembers each backed-up archive so the next scan skips it.
-
-## Retention
-
-`backup.retentionDays` (1 to 36500) deletes old backups after each cycle's backups are made: day folders more than that many UTC days old are removed with everything in them. Only folders named like a date are touched, never today's, never anything else in the backup folder. Left out, nothing is deleted. Pruning runs at the end of a cycle that is not cancelled.
-
-The original files of plugs, in `<backup.dir>/sources/`, are never deleted ([plugs.md](plugs.md)).
-
-`fbmcp serve` tells fbmcp-c what the backup folder holds and the retention every 10 minutes, so the portal's Coverage page shows it.
-
-## Status
-
-| Status | When |
-|---|---|
-| succeeded | Every run succeeded and every backup worked. |
-| partially succeeded | A run is not a full success, or a backup fails. |
-| failed | Every run failed. |
-| cancelled | No archive is backed up. |
-
-Each workflow reads the archives again; there is no shared extraction between the workflows of a cycle. The archive's SHA-256 is computed only once.
-
-Related: [cli.md](cli.md), [remote-agent.md](remote-agent.md).
+- `BackupStore.Prune()`: After each cycle, if `backup.retentionDays >= 1`, deletes `yyyy-MM-dd` subdirectories older than `retentionDays` UTC days under `<backup.dir>` and `<backup.dir>/failed`. Never touches symlinks, non-date folders, today's folder, or `<backup.dir>/sources/` (plug originals). Emits `backup.pruned`.
+- `BackupStore.Measure()`: Counts non-`.partial` files and total bytes in `backup.dir`. Reported periodically to `fbmcp-c` by `AgentService` (every 10 minutes by default).

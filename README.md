@@ -1,45 +1,54 @@
 # fbmcp-w
 
-fbmcp-w is the worker of the fbmcp system. It runs workflows on log archives, APIs and databases: **fbme** extracts the files, **fbmp** parses and filters the log lines, **fbma** reads web APIs, **fbmq** reads databases, and **fbmdr** reports the matched rows to files, databases or HTTP APIs. It runs from the command line or as a service that takes work from fbmcp-c, and it keeps a signed, hash-chained audit trail of everything it does.
+`fbmcp-w` is the ingestion and workflow execution agent for `fbmcp-suite`. Built on .NET 10 (published as a NativeAOT `fbmcp` executable), it reads archives, files, Excel workbooks, HTTP APIs, databases, and external plug executables, applies filtering, derivations, aggregations, and business rules, writes an HMAC-signed audit trail, and ships data to `fbmcp-c` or configured `fbmdr` reporters.
 
-fbmcp-w runs next to the archives, calls the three native libraries in-process, and sends rows, summaries, run events and audit entries to [fbmcp-c](../fbmcp-c), which serves the [daph](../daph) portal.
+For the full documentation map, see [index.md](./index.md).
 
-## Build and test
+## Prerequisites
 
-Requirements: .NET 10 SDK, CMake 3.24+, a C/C++20 compiler, and the sibling repositories `../fbme`, `../fbmp`, `../fbma`, `../fbmq`, `../fbmdr` (or set `FBMCP_SRC`). fbma needs libcurl; fbmq needs libpq for PostgreSQL.
+- .NET SDK `10.0.100` or compatible (`global.json`).
+- CMake, a C11/C++20 compiler, and platform packaging tools (`patchelf` on Linux; `install_name_tool` and `codesign` on macOS).
+- Sibling native engine repositories checked out alongside `fbmcp-w` (or pointed to by `FBMCP_SRC`): `fbme`, `fbmp`, `fbma`, `fbmq`, and `fbmdr` (pinned in `.github/dependencies.env`, currently `v4.0.0`).
+- System `libzstd` at runtime for segment compression.
+- For `fbma` (API sources): `libcurl`. For `fbmq` (database sources): `libpq`, SQLite, DuckDB, MariaDB Connector/C, and unixODBC (on Ubuntu, `scripts/install-source-deps.sh` installs these).
+- Node.js when running release packaging (`scripts/package.sh` / `scripts/harden.mjs` / `scripts/verify-dist.mjs`).
 
-```sh
-scripts/build-native.sh   # builds libfbme, libfbmp, libfbma, libfbmq, libfbmdr into native/<rid>/
-dotnet build
-dotnet test
-scripts/package.sh        # NativeAOT release package in artifacts/
+## Build and Test
+
+1. Build the five native shared libraries (`libfbme`, `libfbmp`, `libfbma`, `libfbmq`, `libfbmdr`) plus `abi.json` and `versions.json` into `native/<rid>/`:
+
+```bash
+# macOS (ARM64) or Linux (x64 / ARM64)
+scripts/build-native.sh
+
+# Windows
+pwsh scripts/build-native.ps1
 ```
 
-## Run
+2. Build and test the managed solution:
 
-```sh
-cd examples
-export FBMCP_AUDIT_KEY=...            # 32+ random characters
-fbmcp validate
-fbmcp run --workflow driver-logs --archive /path/to/setup.zip
-fbmcp audit verify
-fbmcp serve                           # with remote.enabled or scheduled cycles
+```bash
+dotnet build fbmcp-w.slnx -c Release
+dotnet test fbmcp-w.slnx -c Release
 ```
 
-Exit codes: 0 succeeded, 1 failed, 2 invalid config, 3 partially succeeded, 4 license missing or not usable, 130 cancelled.
+3. Run the CLI from source:
 
-fbmcp-w, fbme, fbmp, fbma, fbmq and fbmdr each need a license file in `licenses/` (`fbmcp license status` shows them).
+```bash
+dotnet run --project src/Fbmcp.Cli -- version
+dotnet run --project src/Fbmcp.Cli -- validate --config examples/fbmcp.json
+```
 
-Platforms: macOS ARM64 (macOS 15+), Linux x64 and ARM64, Windows x64.
+## Release Packaging (NativeAOT)
+
+`scripts/package.sh` (and `scripts/package.ps1` on Windows) runs the test suite, publishes `src/Fbmcp.Cli` as a NativeAOT binary (`-p:FbmcpAot=true -p:FbmcpIntegrityEnforce=true`), stages the binary, native libraries, schemas, OpenAPI spec, examples, and license, signs `integrity.json` using `INTEGRITY_SIGNING_KEY`, verifies the staged directory, smoke-tests `fbmcp version`, and archives `artifacts/fbmcp-w-<version>-<platform>.tar.gz` with its `.sha256` checksum.
+
+```bash
+INTEGRITY_SIGNING_KEY=... scripts/package.sh
+```
+
+Set `FBMCP_SKIP_TESTS=1` to skip the `dotnet test` step during packaging.
 
 ## Documentation
 
-- **Overview:** [system](docs/system.md), [architecture](docs/architecture.md), [data flow](docs/data-flow.md)
-- **Commands and configuration:** [cli](docs/features/cli.md), [configuration](docs/features/configuration.md)
-- **Input:** [extraction](docs/features/extraction.md), [sources: APIs and databases](docs/features/sources.md), [plugs: websites](docs/features/plugs.md), [terminals](docs/features/terminals.md), [record batches](docs/features/record-batches.md)
-- **Output:** [bridge](docs/features/bridge.md), [segments](docs/features/segments.md), [summaries](docs/features/summaries.md), [categories](docs/features/categories.md), [rules](docs/features/rules.md), [datasets](docs/features/datasets.md), [measures](docs/features/measures.md)
-- **Operation:** [cycles and backups](docs/features/cycles-and-backups.md), [remote agent](docs/features/remote-agent.md), [config sync](docs/features/config-sync.md), [sandbox](docs/features/sandbox.md), [run stats](docs/features/run-stats.md), [run report](docs/features/run-report.md)
-- **Trust and safety:** [audit trail](docs/features/audit-trail.md), [safety](docs/features/safety.md), [workflow policy](docs/features/workflow-policy.md), [licensing](docs/features/licensing.md)
-- **Runtime:** [native libraries](docs/features/native-interop.md), [deployment](docs/features/deployment.md)
-- **Performance:** [overview](docs/performance/overview.md), [shared native contexts](docs/performance/shared-native-contexts.md), [in-place batching](docs/performance/in-place-batching.md), [streaming](docs/performance/streaming-and-back-pressure.md), [columnar records](docs/performance/columnar-records.md), [segment encoding](docs/performance/segment-encoding.md), [avoided work](docs/performance/avoided-work.md)
-- **Contracts:** [agent API](docs/api/openapi.yaml), [config schemas](docs/schema/)
+See [index.md](./index.md) for the complete index of architecture documents, agent rules, and per-feature references.

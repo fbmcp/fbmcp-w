@@ -1,87 +1,66 @@
 # Configuration
 
-fbmcp-w has two kinds of config file. Both are JSON with comments and trailing commas allowed. Unknown keys are errors, so a typo is reported instead of ignored. The JSON Schemas are in [docs/schema/](../schema/) and `fbmcp config schema instance|workflow` prints them.
+`fbmcp-w` separates machine-local instance configuration (`fbmcp.json`) from workflow definitions (`workflows/<id>.json`). All loading, merging, hashing, validation, and schema generation live in `src/Fbmcp.Config`.
 
-## The instance config (`fbmcp.json`)
+## Instance Config (`fbmcp.json`, `schemaVersion: 1`)
 
-The instance config holds the settings of one machine and process. It is never synced. Relative paths are relative to the file's folder.
+`InstanceConfig` is local to the worker machine and is never synced from `fbmcp-c`. Relative paths are resolved relative to the folder containing `fbmcp.json`.
 
-```jsonc
-{
-  "schemaVersion": 10,
-  "instanceId": "lab-01",                       // required, unique; on every row; the agent id
-  "runtime": { "maxConcurrentRuns": 4, "workDir": "./work", "allowedInputRoots": ["/data/inbox"] },
-  "native": { "fbme": null, "fbmp": null, "fbmdr": null, "checkVersions": true },
-  "workflowsDir": "./workflows",
-  "audit": { "dir": "./audit", "hmacKey": "${env:FBMCP_AUDIT_KEY}" },
-  "remote": {
-    "enabled": true,
-    "baseUrl": "https://fbmcp-c.example",
-    "auth": { "type": "bearer", "token": "${env:FBMCP_API_TOKEN}" },
-    "sync": { "intervalSec": 300 },
-    "workflows": ["driver-logs"]
-  },
-  "backup": { "dir": "./backup", "mode": "copy" },
-  "cycle": { "inputDir": "/data/inbox", "patterns": ["*"], "settleSec": 30, "intervalSec": 600 },
-  "license": { "dir": "./licenses" }
-}
-```
+Top-level sections:
+- `schemaVersion`: Must be `1`.
+- `instanceId`: Required unique identifier (1–128 characters: letters, digits, `.`, `_`, `-`). Used as the agent ID toward `fbmcp-c` and stamped on every reported row.
+- `workflowsDir`: Directory containing `<id>.json` workflow files (default `./workflows`).
+- `runtime`: Concurrency (`maxConcurrentRuns`, default `4`), `workDir` (default `./work`), `httpsProxy`, `httpsProxyAuthorization`, `noProxyHosts`, `plugs`, and remote-mode allowlists (`allowedInputRoots`, `allowedPlugins`, `allowedEnv`, `allowedOutputRoots`, `allowedReportHosts`, `allowedApiHosts`, `allowedHttpApiHosts`, `allowedConnections`).
+- `native`: Optional explicit file or folder paths for `fbme`, `fbmp`, `fbmdr`, `fbma`, `fbmq`, and `checkVersions` (default `true`).
+- `audit`: `dir` (default `./audit`), `hmacKey` (`${env:NAME}`), and `allowUnsigned` (default `false`).
+- `remote`: `enabled` (default `false`), `baseUrl`, `auth` (`type`: `bearer` or `apiKey`, `token`, `headerName` default `X-Api-Key`), `sync.intervalSec` (default `300`), and `workflows` list.
+- `backup`: `dir` (default `./backup`), `mode` (`copy` or `move`, default `copy`), and `retentionDays` (optional UTC days).
+- `cycle`: `inputDir`, `patterns` (default `["*"]`), `recursive` (default `false`), `settleSec` (default `30`), and `intervalSec` (default `0`).
+- `license`: `dir` (default `./licenses`) and optional explicit paths (`path`, `fbmePath`, `fbmpPath`, `fbmaPath`, `fbmqPath`, `fbmdrPath`).
 
-## Workflow configs (`workflows/<id>.json`)
+## Workflow Config (`workflows/<id>.json`, `schemaVersion: 10`)
 
-One file per workflow. The file name equals the `id`.
+Workflow IDs must match `^[a-z0-9][a-z0-9_-]{0,63}$` and match the file name.
 
-| Section | Used by | Purpose |
-|---|---|---|
-| `extract` | fbme, or fbmcp-w | Archive kind, which files to take, nested archives, strategy. Kind `file` reads plain files and `xlsx` reads Excel workbooks without fbme. |
-| `parse` | fbmp | Parser, settings, options, filter and parser plugins. `decimal` (`.` or `,`, read by fbmcp-w and fbmcp-c) says how the files write numbers ([measures.md](measures.md#numbers)). |
-| `report` | fbmdr | fbmdr's config (`runtime`, `reporters`), plus `attributes`. |
-| `bridge` | fbmcp-w | `duplicateAttributes`: `first`, `last` or `array`. |
-| `terminal` | fbmcp-w | How to find each archive's terminal. |
-| `summary` | fbmcp-w, fbmdr | `groupBy` and the summary's reporters. |
-| `categories` | fbmcp-w, fbmdr | Derived findings per day and their reporters. |
-| `rules` | fbmp, fbmcp-w, fbmdr | Durations and sequences across log lines, with their reporters. |
-| `dataset` | readers | What the rows are: shape, key, field roles and labels. |
-| `audit` | fbmcp-w | `hashFiles`: also hash files that are read in place. |
+Top-level sections:
+- `schemaVersion`: Must be `10`.
+- `id`, `revision`, `description`.
+- `source`: Optional external input (`api`, `db`, or `plug`) and `schedule`. When null, the workflow reads archives/files via `extract` and `parse`.
+- `extract`: Archive/file kind, folder, `match`, `nested`, `strategy`, `callback`, `folderOutput`, `ioMode`, `hints`, `sheets`, `skipRows`.
+- `parse`: `context`, `parser` (default `"lines"`), `settings`, `options`, `decimal` (`"."` or `","`), `filter` (`FilterNode`), `plugins`.
+- `report`: Pass-through `fbmdr` config JSON plus `attributes` (list of parsed attribute names to report as text columns).
+- `bridge`: `duplicateAttributes` (`first`, `last`, or `array`, default `first`).
+- `terminal`: Terminal identity resolution (`source`, `pattern`, `file`, `archive`, `kind`, `encoding`, `maxFileKb`, `onMissing`).
+- `summary`: `groupBy` (default `["terminal", "day"]`) and `reporters`.
+- `categories`: `entries` and `reporters`.
+- `rules`: `entries`, `conditions`, `rowReporters`, `summaryReporters`.
+- `dataset`: `shape`, `dedupe`, `key`, `fields`, `group`, `source`, `labels`, `subject`, `views`, `order`, `dashboard`.
+- `derive`: Ordered list of row-level derivations.
+- `audit`: `hashFiles` (compute SHA-256 of files read in place).
 
-`extract` and `parse` use friendly names (`"kind": "zip"`) that map one to one onto fbme's and fbmp's C structs. A key left out behaves as the library does without it.
+## Layered Resolution and Overrides
 
-A filter node has exactly one operator: `all`, `none`, `timeRange`, `contains`, `equals`, `prefix`, `exists`, `regex`, `and`, `or`, `not`. Text operators test the raw record, or the attribute named in `attribute`:
+`ConfigLoader` merges layers from lowest to highest priority (`LayerNames`):
+1. `defaults` — Model property defaults.
+2. `file` — Local JSON file (comments and trailing commas allowed via `ConfigJson.DocumentOptions`).
+3. `remote` — Pulled remote JSON (when provided).
+4. `env` — Environment variables:
+   - Instance overrides: `FBMCP__<SECTION>__<KEY>=value` (case-insensitive path matching, `__` as separator).
+   - Workflow overrides: `FBMCP__WORKFLOWS__<WORKFLOW_ID>__<SECTION>__<KEY>=value`, where `<WORKFLOW_ID>` is uppercased with `-` replaced by `_`.
+5. `cli` — `--set path.to.key=value` arguments.
 
-```json
-{ "and": [ { "attribute": "level", "equals": "ERROR" }, { "contains": "timeout", "caseInsensitive": true } ] }
-```
+File and remote layers deep-merge objects key by key (arrays and scalars replace). `env` and `cli` overrides replace the entire value at their resolved path. Scalar text values starting with digits, `-`, `[`, `{`, `"`, `true`, `false`, or `null` are parsed as JSON; all other values remain strings.
 
-Parser settings may be strings, numbers, booleans or lists. fbmp receives them as strings; lists are joined with commas.
+## Environment References (`${env:}`)
 
-## Layers
+`EnvReferences` expands `${env:NAME}` and `${env:NAME:-default}` inside string values:
+- `LoadedConfig<T>.Config` keeps references unexpanded. Hashing, `config show`, `WorkflowStore` history, `run.json`, and audit entries use `Config` so secrets never leak to disk or logs.
+- `LoadedConfig<T>.Resolved` expands all references against the environment. Missing variables without a default produce a validation error.
 
-A config is built from layers, lowest priority first:
+## Canonical Hashing and Workflow History (`WorkflowStore`)
 
-1. Built-in defaults.
-2. The local file.
-3. The remote config from fbmcp-c, for workflows. It wins over the local file.
-4. Environment variables: `FBMCP__RUNTIME__MAXCONCURRENTRUNS=2` for the instance, `FBMCP__WORKFLOWS__DRIVER_LOGS__EXTRACT__KIND=cab` for a workflow (upper case, `-` as `_`).
-5. `--set path=value` on the command line, for example `--set parse.parser=jsonl`.
-
-Files merge key by key. Environment and `--set` values replace the whole value at their path, objects included. `fbmcp config show --sources` prints which layer set each value. Environment overrides never take part in sync.
-
-## Secrets: `${env:NAME}`
-
-Any string may hold `${env:NAME}` or `${env:NAME:-default}`. The config is shown, hashed, stored in history and audited with the reference in place. Only the resolved copy used to run has the value, and it is never logged.
-
-## Hash and history
-
-- **Hash.** The SHA-256 of the canonical JSON: defaults filled in, keys sorted, no whitespace, references in place, without `revision` and `$schema`. The same meaning always gives the same hash, and the hash never depends on a secret. It is on every report row as `config_hash`.
-- **Revisions.** Each distinct hash is saved as `workflows/history/<id>/<revision>.json`, with its origin (`local`, `remote`, `local-overridden`), actor and time. A run, a cycle, a sync and `workflow snapshot` record the file before they use it. The history is the authority for revision numbers. Writes take a lock file, so the CLI and the service can record at once.
-
-## Validation
-
-Validation has two passes:
-
-1. **fbmcp-w's rules.** Examples: `instanceId` is 1-128 letters, digits, `.`, `_` or `-`; remote mode needs `runtime.allowedInputRoots`; an attribute cannot take a standard column's name; a terminal pattern needs a group. In remote mode the [workflow policy](workflow-policy.md) also checks each workflow against the instance's allow-lists. Unknown settings of built-in parsers are warnings, because fbmp ignores them silently.
-2. **The native libraries.** They build the fbme context, the fbmp session with its filter and the fbmdr context exactly as a run would. A wrong parser name, a bad regex or a bad reporter is caught here. Two workflows may not bring different plugins for the same parser name.
-
-A run, a cycle and a pulled config are validated with both passes before anything is read or written.
-
-Related: [cli.md](cli.md), [config-sync.md](config-sync.md), [workflow-policy.md](workflow-policy.md).
+- `CanonicalJson` serializes `Config` with recursively sorted keys and computes its lowercase SHA-256 hash (`LoadedConfig<T>.Hash`). The `revision` field is excluded from workflow content hashes.
+- `WorkflowStore` stores immutable workflow snapshots under `<workflowsDir>/history/<id>/<000001>.json` guarded by `history/.lock` (30-second acquisition timeout) and atomic temp-file writes.
+- Revisions carry `revision`, `hash`, `origin` (`local`, `remote`, or `local-overridden`), `actor`, `savedAt`, and the full unexpanded `config`.
+- `Snapshot()` records a new revision only when the canonical hash differs from the latest saved revision.
+- `ConfigSchema.Instance()` and `ConfigSchema.Workflow()` generate JSON Schemas directly from the config models (exposed by `fbmcp config schema`).

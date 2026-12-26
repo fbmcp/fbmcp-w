@@ -1,56 +1,91 @@
-# The `fbmcp` command line
+# CLI Reference
 
-Every feature is reached through one program, `fbmcp`. The instance config is `--config <file>`, else `$FBMCP_CONFIG`, else `./fbmcp.json`.
+The `fbmcp` executable is built from `src/Fbmcp.Cli` using `System.CommandLine`. Every invocation runs `StartupIntegrity.VerifyOnStartup()` before command parsing. Process termination timeout on `Ctrl+C` / `SIGTERM` is 60 seconds so `serve` can finish reporting active runs and ship pending audit entries.
+
+## Global Options
+
+- `--config`, `-c <path>` (recursive): Path to the instance config file. Defaults to `$FBMCP_CONFIG`, or `./fbmcp.json` if unset (built-in defaults are used when `./fbmcp.json` does not exist and no explicit path was given).
+
+## Exit Codes (`ExitCodes.cs`)
+
+| Code | Name | Meaning |
+| --- | --- | --- |
+| `0` | `Ok` | Command succeeded. |
+| `1` | `Failed` | Runtime, native library, remote API, audit trail, or integrity failure. |
+| `2` | `InvalidConfig` | Invalid instance or workflow configuration, policy violation, or missing required argument. |
+| `3` | `PartialSuccess` | Run or cycle completed with at least one failed archive, file, or backup. |
+| `4` | `LicenseError` | Worker or module license is missing, expired, invalid, or rejected. |
+| `130` | `Cancelled` | Command or run was cancelled (`Ctrl+C` / `SIGTERM`). |
 
 ## Commands
 
-| Command | What it does |
-|---|---|
-| `fbmcp version` | Prints the versions of fbmcp-w, fbme, fbmp, fbmdr, fbma and fbmq. For fbma and fbmq it says why when the library cannot load. |
-| `fbmcp run -w <id> [-a <archive>…] [--set k=v] [--json]` | Runs one workflow on the archives, or reads its source once ([sources.md](sources.md)); a source workflow takes no `-a`. `--json` prints the full result. |
-| `fbmcp cycle [-a <archive>…] [--json]` | Runs every workflow on the archives or on `cycle.inputDir`, then backs the archives up. |
-| `fbmcp validate [-w <id>] [--set k=v] [--no-native]` | Checks the instance config and the workflows. `--no-native` skips the checks that load the libraries. |
-| `fbmcp config show [-w <id>] [--set k=v] [--sources]` | Prints the effective config with defaults filled in. `--sources` shows which layer set each value. |
-| `fbmcp config schema instance\|workflow` | Prints a JSON Schema. |
-| `fbmcp config sync\|pull [-w <id>]` | Pulls workflow configs from fbmcp-c. |
-| `fbmcp config diff -w <id>` | Shows how the local config differs from the remote one, secrets hidden. |
-| `fbmcp workflow list` | Lists workflow files with their latest revision and hash. |
-| `fbmcp workflow history <id>` | Lists the saved revisions, oldest first. |
-| `fbmcp workflow snapshot <id>` | Records the file as a new revision if it changed. |
-| `fbmcp audit verify` | Checks the whole audit trail. |
-| `fbmcp audit export --run <runId> [-o file]` | Prints everything the trail holds about one run, as JSON. |
-| `fbmcp audit ship` | Sends the audit entries fbmcp-c does not have yet. |
-| `fbmcp sandbox --dir <dir> --input <name> [--max-detail N]` | Runs a workflow from stdin on one input and prints what it found as JSON. Used by fbmcp-c's sandbox. |
-| `fbmcp serve` | Runs as a service: remote work, config sync and scheduled cycles. |
-| `fbmcp license status [--json]` | Shows the license state of fbmcp-w, fbme, fbmp, fbmdr, fbma and fbmq. |
-| `fbmcp license verify <file> [-p fbmcp-w\|fbme\|fbmp\|fbmdr\|fbma\|fbmq]` | Verifies one license file offline. |
+### `fbmcp version`
 
-Commands that change state write `command.started` and `command.finished` and refuse to start when the audit trail cannot be written.
+Loads the instance config and initializes `fbme`, `fbmp`, and `fbmdr`. Prints versions of `fbmcp-w`, `fbme`, `fbmp`, and `fbmdr` (with features), then attempts to load `fbma` and `fbmq` via `NativeLibraries.LoadSource()` (printing `unavailable` if a source library or its OS dependency is not installed).
 
-## Exit codes
+### `fbmcp run`
 
-| Code | Meaning |
-|---|---|
-| 0 | Succeeded. |
-| 1 | Failed, or the audit trail is broken for `audit verify`. |
-| 2 | The config is invalid. |
-| 3 | Partly succeeded: some archives or files failed. |
-| 4 | A license is missing or not usable. |
-| 130 | Cancelled (Ctrl+C or SIGTERM). |
+Runs one workflow on archives/files or on its configured source.
+- `-w`, `--workflow <id>` (required): Workflow ID.
+- `-a`, `--archive <path>` (repeatable): Input archive or file path. Required when `workflow.source` is null; rejected when `workflow.source` is set.
+- `--set <path=value>` (repeatable): Override workflow config values for this run.
+- `--json`: Print the full `RunResult` JSON to stdout instead of the text summary.
+- `--run-id <ulid>`: Use a pre-allocated run ID instead of generating a new ULID.
 
-`serve` stops gracefully: it cancels running work, reports it, sends the remaining audit entries and exits.
+Requires a valid worker license and writable audit trail. Snapshots the workflow file into history before running and writes `<workDir>/runs/<runId>/run.json`.
 
-## Example
+### `fbmcp cycle`
 
-```sh
-$ fbmcp run -w driver-logs -a /data/setup.zip
-run 01KB3Z…: succeeded
-  workflow driver-logs r1 (9f2c…)
-  1 archive(s), 1 file(s), 0 failed
-  terminal (none): setup.zip
-  1 row(s) reported, 0 rejected
-  summary: 1 group(s)
-  details: /srv/fbmcp/work/runs/01KB3Z…/run.json
-```
+Runs every archive/file workflow on a batch of archives, then copies or moves the archives to `backup.dir` and prunes old backup folders according to `backup.retentionDays`.
+- `-a`, `--archive <path>` (repeatable): Explicit archive paths. When omitted, scans `cycle.inputDir`.
+- `--json`: Print the `CycleResult` JSON to stdout.
 
-Related: [configuration.md](configuration.md), [remote-agent.md](remote-agent.md), [cycles-and-backups.md](cycles-and-backups.md).
+### `fbmcp validate`
+
+Validates the instance config and either all workflows in `workflowsDir` or one workflow.
+- `-w`, `--workflow <id>`: Validate only this workflow.
+- `--set <path=value>` (repeatable): Requires `--workflow`.
+- `--no-native`: Skip checks that load the native libraries.
+
+When native checks are enabled, validates each workflow via `NativeValidator.ValidateWorkflow()` and checks cross-workflow plugin conflicts via `NativeValidator.ValidatePluginConflicts()`. Returns exit code `2` if any errors are found.
+
+### `fbmcp config`
+
+- `fbmcp config show [-w <id>] [--set <path=value>...] [--sources]`: Prints the effective instance or workflow config JSON with defaults filled in and `${env:}` references unexpanded. With `--sources`, prints each leaf path and the layer (`defaults`, `file`, `remote`, `env`, `cli`, or `mixed`) that set it.
+- `fbmcp config schema <instance|workflow>`: Prints the JSON Schema for `fbmcp.json` or `workflows/<id>.json`.
+- `fbmcp config sync [-w <id>]`: Pulls remote workflow configs that changed (for `remote.workflows` or one workflow). Requires `remote.enabled: true` and a valid worker license.
+- `fbmcp config pull [-w <id>]`: Pulls remote workflow configs unconditionally while preserving local versions in history.
+- `fbmcp config diff -w <id> [--remote]`: Prints the JSON diff between the local workflow config and the remote config (with secrets masked).
+
+### `fbmcp workflow`
+
+- `fbmcp workflow list`: Lists workflow files in `workflowsDir` with their latest revision, 12-character config hash prefix, and description.
+- `fbmcp workflow history <id>`: Lists all saved revisions of `<id>` from oldest to newest (`revision`, UTC timestamp, `origin`, `actor`, hash).
+- `fbmcp workflow snapshot <id>`: Validates `<id>` and records a new local history revision if its hash changed since the latest revision.
+
+### `fbmcp audit`
+
+- `fbmcp audit verify`: Verifies every daily NDJSON file, sequence numbers, hash chain, HMAC-SHA-256 signatures (when `audit.hmacKey` is set), `head.json`, and all referenced `runs/<runId>.files.ndjson` files. Exits `1` if broken.
+- `fbmcp audit export --run <runId> [-o|--out <file>]`: Exports all audit entries and per-file lines for `<runId>` as JSON, along with `trailVerified` status.
+- `fbmcp audit ship`: Ships unshipped audit entries to `POST /audit/batches` on the remote API and updates `shipped.json`.
+
+### `fbmcp serve`
+
+Runs as a long-lived service until `Ctrl+C` or `SIGTERM`:
+- When `remote.enabled: true`: runs `AgentService` (registers with `fbmcp-c`, syncs configs, long-polls and executes remote work, ships audit entries, reports backup storage, and runs scheduled cycles and scheduled sources).
+- When `remote.enabled: false`: runs `CycleScheduler` (if `cycle.inputDir` and `cycle.intervalSec > 0`) and `SourceScheduler` (if any workflow defines `source.schedule`). Exits `2` if none of these are configured.
+
+### `fbmcp license`
+
+- `fbmcp license status [--json]`: Checks and prints license status for `fbmcp-w`, `fbme`, `fbmp`, `fbmdr`, `fbma`, and `fbmq`. Exits `0` when `fbmcp-w`, `fbme`, `fbmp`, and `fbmdr` are all usable, else `4`.
+- `fbmcp license verify <file> [-p|--product <fbmcp-w|fbme|fbmp|fbmdr|fbma|fbmq>]`: Verifies a `.lic` file offline. Defaults to `fbmcp-w`.
+
+### `fbmcp sandbox`
+
+Runs an untrusted workflow config on a single uploaded file without touching external reporters, the audit trail, or process environment variables (used by `fbmcp-c`).
+- `--dir <path>` (required): Private run directory containing `input/<input>`.
+- `--input <name>` (required): File name inside `<dir>/input/`.
+- `--max-detail <int>`: Maximum lines, rows, and rule rows returned in detail (default `5000`).
+- `--max-records <int>`: Maximum records read across all files; `0` means no limit (default `50000`).
+
+Reads the JSON request (max 1 MiB) from stdin and writes the sanitized JSON `SandboxResult` to stdout.

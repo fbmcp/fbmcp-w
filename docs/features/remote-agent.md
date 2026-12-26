@@ -1,56 +1,40 @@
-# Remote agent: `fbmcp serve`
+# Remote Agent and Config Sync
 
-With `remote.enabled: true`, `fbmcp serve` makes fbmcp-w an agent of fbmcp-c. It takes work from fbmcp-c, runs it and reports back. It makes outbound HTTPS calls only, so it works behind firewalls and NAT. The contract is [the agent API](../api/openapi.yaml).
+`Fbmcp.Remote` (`src/Fbmcp.Remote/`) implements the outbound-only control plane client for `fbmcp-c`. The agent never opens a listening port.
 
-## The calls
+## HTTP Client (`HttpRemoteApi`)
 
-| Call | Purpose |
-|---|---|
-| `POST /agents/{agentId}/register` | Announces the agent: versions, license states, workflows, run slots and a random session id per process. It is sent again every 10 minutes with what the backup folder holds. 409 means another session of the same id is active. |
-| `GET /agents/{agentId}/work?wait=30` | Long-polls for a work item. 204 means none. |
-| `POST /work/{workId}/claim` | Claims an item and gets a lease. 409 means another agent got it. |
-| `POST /work/{workId}/lease` | Renews the lease. 409 means the lease is lost. `cancelRequested: true` asks to cancel. |
-| `POST /runs/{runId}/events` | The run's events in order, in batches; the last is `run.result`. |
-| `GET/PUT /workflows/{id}/config[/{revision}]` | Config sync. |
-| `POST /audit/batches` | A copy of the audit entries. |
-| `POST`/`DELETE /workflows/{id}/source/lease`, `PUT /workflows/{id}/source/cursor` | The read lease and cursor of a workflow that reads an API or a database ([sources.md](sources.md)). |
+Connects to `remote.baseUrl` using `remote.auth`:
+- `type: "bearer"` sends `Authorization: Bearer <token>`.
+- `type: "apiKey"` sends `<headerName>: <token>` (default header `X-Api-Key`).
+- Sends `User-Agent: fbmcp-w/<version>`.
+- Retries network errors, timeouts, HTTP 408, 429, and 5xx up to 4 attempts (`RetryPolicy.Default`: 500 ms initial delay, exponential backoff with jitter up to 30 s, 100 s per-attempt timeout, honoring `Retry-After`).
+- HTTP 401/403 throws `RemoteAuthException` immediately without exposing the token in error messages.
 
-Every call carries `Authorization: Bearer <token>` or an API key header (`remote.auth`). The token comes from `${env:…}` and never appears in logs, errors, the audit trail or the User-Agent. 408, 429, 5xx and network errors are retried with backoff; 401 and 403 are not.
+## Serve Loop (`AgentService`)
 
-## The loop
+Started by `fbmcp serve` when `remote.enabled: true`:
+1. **Registration (`POST /agents/{agentId}/register`)**: Sends `agentId` (`instanceId`), random per-process `sessionId`, `fbmcp-w` and native library versions, license snapshots for all modules, configured `workflows`, `maxConcurrentRuns`, and backup usage. If the API returns HTTP 409 (another active session with the same `agentId`), retries every 10 seconds for up to 2 minutes (`DuplicateWait`) to handle restarts cleanly before failing with `DuplicateAgentException`.
+2. **Background loops**:
+   - Config sync every `remote.sync.intervalSec` (default 300 s).
+   - Audit shipping every 1 minute (`AuditShipper`).
+   - Backup storage reporting every 10 minutes (`BackupStore.Measure()`).
+   - Scheduled archive cycles (`CycleScheduler`) if `cycle.inputDir` and `cycle.intervalSec > 0`.
+   - Scheduled source reads (`SourceScheduler`) using `RemoteCursorStore`.
+3. **Work polling & execution**:
+   - Checks `CheckWorkerLicense` and `RuntimeSeal.VerifyProof` before every poll; stops with `LicenseRejectedException` (exit code `4`) if unusable.
+   - Acquires a concurrency slot from `runtime.maxConcurrentRuns` and long-polls `GET /agents/{agentId}/work?wait=30`.
+   - Consults `WorkLedger` (`<workDir>`) so a `workId` already completed is never executed twice (if unreported, re-reports its saved `run.json`).
+   - Claims work via `POST /work/{workId}/claim` (HTTP 409 skips items claimed by another agent).
+   - Renews the lease in the background via `POST /work/{workId}/lease` while executing; cancels the run if the lease is lost.
+   - Streams run events and final results via `RemoteEventsObserver` (`POST /runs/{runId}/events`, flushed every 1 second).
+   - On shutdown (`Ctrl+C` / `SIGTERM`), waits for active runs to finish reporting, appends `agent.stopped`, and runs a final 10-second `AuditShipper` flush.
 
-1. Register, retrying until fbmcp-c answers. Record `agent.started`.
-2. Sync every workflow in `remote.workflows`, then again every `remote.sync.intervalSec`.
-3. In the background: send audit entries every minute, and run scheduled cycles if configured.
-4. While a run slot is free (`runtime.maxConcurrentRuns`), check the license, then long-poll for work. An unusable license stops the agent.
-5. For each item:
-   - If this agent already finished that work id, also before a restart, it does not run it again; it only reports it again.
-   - Otherwise claim it. A 409 skips it.
-   - Refuse workflows not in `remote.workflows` and archives outside `runtime.allowedInputRoots`. The refusal is reported as a failed result.
-   - Load the requested revision, or sync and take the latest. Apply the item's `sets`. Validate with the native checks.
-   - Run it like `fbmcp run`, with the audit trail and the event stream as observers.
-   - Renew the lease every third of its time. A lost lease or `cancelRequested` cancels the run.
-   - Send `run.result`, record the work id and record `work.finished`.
-6. On Ctrl+C or SIGTERM: cancel running work, report it, send the last audit entries and record `agent.stopped`.
+## Pull-Only Config Sync (`ConfigSync`)
 
-When fbmcp-c does not answer, the agent waits 2 seconds, then doubles the pause up to 5 minutes. Unreachable and reachable are recorded once per change. If the audit trail cannot be written, the agent stops.
-
-## A work item
-
-```json
-{ "workId": "w-123", "workflowId": "driver-logs", "revision": 7,
-  "archives": ["/data/inbox/setup.zip"], "sets": ["parse.options.maxRecords=1000"],
-  "requestedBy": "alice", "requestId": "r-9" }
-```
-
-A work item for a workflow that reads a source has an empty `archives` list ([sources.md](sources.md)).
-
-fbmcp-w never downloads archives. The paths must already be readable on the agent machine, on a local disk or a mounted share. The audit trail records remote work with `remote:<requestedBy>` as the actor, and the names of the `sets`, not their values.
-
-## Run events
-
-Each event is queued and sent in batches of up to 200, or whatever arrived within one second, from a background task. A slow API never slows the run. Each event has a `seq` per run, so a resent batch is safe. After the run, `run.result` carries the whole result, and the run waits up to two minutes for delivery.
-
-With `remote.enabled: false`, `fbmcp serve` only runs scheduled cycles.
-
-Related: [config-sync.md](config-sync.md), [audit-trail.md](audit-trail.md), [deployment.md](deployment.md).
+Workflow configurations are authored in the portal and stored in `fbmcp-c`. `fbmcp-w` never pushes local configs back.
+- Tracks the last synced hash per workflow in `<workflowsDir>/history/<id>.sync.json`.
+- Ignores `FBMCP__*` environment overrides during sync comparisons.
+- **Validation gate**: Before writing a pulled config, `ConfigSync` validates it against `ConfigValidator`, `WorkflowPolicy` (remote-mode allowlists), and `NativeValidator`. Invalid configs are rejected (`SyncOutcome.PullRejected`), audited as `config.pull.rejected`, and the existing local file is kept.
+- **Conflict handling**: If the local file changed since the last synced base hash, the remote config wins (`SyncOutcome.RemoteWon`), the local file is preserved in `WorkflowStore` history with origin `local-overridden`, and `config.conflict` + `config.pulled` are audited.
+- `fbmcp config diff -w <id>` computes `JsonDiff.Diff` between the local and remote configs without expanding `${env:}` references.

@@ -1,50 +1,37 @@
-# Terminals
+# Terminal Resolution
 
-A terminal is the device an archive came from. Every row carries it, and summaries group by it by default. One run may hold archives from many terminals, so the terminal is found per archive before extraction starts.
+`TerminalResolver` (`src/Fbmcp.Pipeline/TerminalResolver.cs`) determines the `terminal` identifier attached to every row extracted from an archive or file. Resolution runs before extraction begins; if a terminal cannot be resolved, `terminal.onMissing` decides whether the archive is skipped or assigned a fallback value.
 
-## Sources
+## Sources (`terminal.source`)
 
-| `terminal.source` | The terminal is |
-|---|---|
-| `none` (default) | Empty. |
-| `machineName` | The name of the machine fbmcp-w runs on. |
-| `archiveName` | A regex match on the archive's file name, or on the input's file name for `file` and `xlsx`. |
-| `archiveFile` | A regex match on the text of a file inside the archive, or inside a sibling archive. Archives only. |
+| Source | Behavior |
+| --- | --- |
+| `none` (default) | Reports an empty terminal (`""`). |
+| `machineName` | Reports `Environment.MachineName` (or the user-supplied `machineName` in sandbox runs). |
+| `archiveName` | Applies `terminal.pattern` (regex with 2-second timeout) to the archive file name. |
+| `archiveFile` | Extracts `terminal.file` from the archive (or a sibling holding archive) using `fbme` in serial callback mode, decodes it, and applies `terminal.pattern`. |
 
-The terminal is the regex group named `terminal`, or else group 1. Each regex has a 2-second time limit.
+## Pattern Extraction (`terminal.pattern`)
 
-## Examples
+- Uses `RegexOptions.CultureInvariant | RegexOptions.Multiline` with a 2-second match timeout.
+- Reads the named capture group `(?<terminal>...)` if present, otherwise capture group `1`, and trims whitespace.
+- An empty captured value is treated as a resolution error.
 
-From the archive name, `ArchMan_0890_250105030357_ALWAYS ON LOGS.cab` gives `0890`:
+## Reading from an Archive File (`terminal.source: "archiveFile"`)
 
-```jsonc
-"terminal": { "source": "archiveName", "pattern": "^ArchMan_(?<terminal>\\d+)_" }
-```
+- `terminal.file`: If it contains `/`, matched as a path glob below the archive root; otherwise matched as a file name glob in any folder (case-insensitive, recursive).
+- `terminal.archive` (optional): Locates a sibling holding archive in the same directory as the log archive:
+  - `match`: Regex run on the log archive's file name.
+  - `name`: Template with `{groupName}` placeholders filled from `match`'s named groups (for example `"{set}_CONFIG FOLDER.cab"`).
+  - The holding archive is validated against `runtime.allowedInputRoots` and cached per run so multiple log archives referencing the same holding archive read it only once.
+- `terminal.kind` (optional): Overrides `extract.kind` when opening the holding archive.
+- `terminal.maxFileKb` (default `1024`): Files exceeding this size fail resolution.
+- `terminal.encoding`:
+  - `auto` (default): Checks UTF-8, UTF-16LE, and UTF-16BE BOMs. Without a BOM, inspects zero-byte distribution across odd/even byte positions (if >40% of one parity is zero and <10% of the other is zero, decodes as UTF-16LE or UTF-16BE); otherwise decodes as UTF-8.
+  - Explicit options: `utf8`, `utf16le`, `utf16be`, `latin1`.
 
-From a file in a sibling archive. For `ArchMan_0890_250105_LOGS.cab`, fbmcp-w opens `ArchMan_0890_250105_CONFIG FOLDER.cab` in the same folder and reads `Config/terminal.ini`:
+## Missing Terminal Handling (`terminal.onMissing`)
 
-```jsonc
-"terminal": {
-  "source": "archiveFile",
-  "file": "Config/terminal.ini",                 // with '/': a path; without: the name anywhere
-  "pattern": "TerminalId=(?<terminal>\\w+)",
-  "archive": { "match": "^(?<set>ArchMan_\\d+_\\d+)_", "name": "{set}_CONFIG FOLDER.cab" },
-  "kind": null,                                  // the holding archive's kind; null = extract.kind
-  "encoding": "auto",                            // auto | utf8 | utf16le | utf16be | latin1
-  "maxFileKb": 1024
-}
-```
-
-`auto` encoding looks for a byte order mark, then for UTF-16 without one, then falls back to UTF-8. A holding archive is read once per run, however many archives point to it, and must be under `runtime.allowedInputRoots` too.
-
-## When no terminal is found
-
-| `terminal.onMissing.action` | Result |
-|---|---|
-| `fail` (default) | The archive is left out of the run. Its status is `TerminalNotFound` and the run is partial. If no archive has a terminal, the run fails. |
-| `empty` | The terminal is empty. |
-| `value` | The terminal is `onMissing.value`. |
-
-Every archive's terminal, its source, the holding archive and file, and any error are in the run result and in a `terminal.resolved` event.
-
-Related: [summaries.md](summaries.md), [bridge.md](bridge.md).
+- `fail` (default): The archive is excluded from extraction and marked `TerminalNotFound`. If no archives remain in the run, the run fails.
+- `empty`: The archive is processed with `terminal = ""` and a warning is added to the run result.
+- `value`: The archive is processed with `terminal = terminal.onMissing.value` and a warning is added.

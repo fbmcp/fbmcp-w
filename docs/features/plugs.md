@@ -1,111 +1,72 @@
-# Plugs: data from a website or service with its own way in
+# External Plugs
 
-A plug is a separate program that fetches data from one website or service and hands it over as CSV files. fbmcp-w starts it, parses the files with fbmp, and sends the rows on like any others. So filters, rules, summaries, dedupe and dashboards work as they do for files.
+Plugs (`source.kind: "plug"`) are standalone executables that fetch data from external websites or services and emit CSV files for `fbmcp-w` to parse with `fbmp`. Implementation lives in `src/Fbmcp.Pipeline/PlugRunner.cs` and `SourceRunner.ReadPlug()`.
 
-Use a plug only when `source.kind` `api` cannot read the site: a page to read, a file to download and sort, a sign-in with several steps. A plain JSON API needs no plug ([sources.md](sources.md)).
+## Instance Registration (`runtime.plugs`)
 
-The plugs live in their own repository, fbmcp-plugs. fbmcp-w knows none of them by name.
+A workflow never specifies an executable path. The operator registers allowed plugs in `fbmcp.json` under `runtime.plugs` (required in both local and remote mode):
+- `name`: Lowercase letters, digits, and `-`. Referenced by `workflow.source.plug.name`.
+- `path`: Full path to the executable (in `fbmcp-docker`, plugs from `fbmcp-plugs` live in `/opt/fbmcp/plugs`).
+- `allowedHosts`: Hosts (`host` or `host:port`) the plug is permitted to contact. Passed to the plug in the request JSON.
+- `timeoutSec`: Maximum fetch duration before the process tree is killed (default `21600`, 6 hours).
 
-## In the workflow
+## Process Isolation
 
-```jsonc
-"source": {
-  "kind": "plug",
-  "terminal": "Dubai",
-  "schedule": { "dayOfMonth": 1 },
-  "plug": { "name": "dubai-dld", "settings": { "dataset": "transactions" } }
-},
-"parse": { "parser": "csv", "settings": { "time_keys": [ "instance_date" ] } }
-```
+When `PlugRunner.Fetch()` starts a plug:
+- Clears the child process environment completely so the plug cannot read `FBMCP_API_TOKEN`, `FBMCP_AUDIT_KEY`, or other host secrets.
+- Passes only `SSL_CERT_FILE` and `SSL_CERT_DIR` (when set), `PATH=/usr/bin:/bin`, `HOME=<outDir>/.tmp`, `TMPDIR=<outDir>/.tmp` (plus `TEMP`, `TMP`, and `SystemRoot` on Windows).
+- Sets `WorkingDirectory` to `<runDir>/plug` (an owner-only directory deleted after the run).
+- Creates a persistent `<workDir>/plugs/<workflowId>` directory passed as `stateDir` for multi-batch downloads.
+- Redacts any resolved `${env:}` setting values and `httpsProxyAuthorization` from stderr logs and reply messages (replacing them with `***`) before recording them in run results.
+- Kills the entire process tree on cancellation or timeout.
 
-- `parse.parser` must be `csv`. `parse.settings`, `parse.filter`, `derive` and `rules` work as for a CSV file with a header.
-- `settings` are texts that only the plug understands. A secret is written as `${env:NAME}`.
+## Protocol v1 (JSON over stdin / stdout)
 
-## In the instance config
+### Request (written to stdin)
 
-```jsonc
-"runtime": {
-  "plugs": [
-    { "name": "dubai-dld", "path": "/opt/fbmcp/plugs/dubai-dld",
-      "allowedHosts": [ "data.dubai", "cdn.data.dubai" ], "timeoutSec": 21600 }
-  ]
+```json
+{
+  "protocol": 1,
+  "workflow": "<workflow-id>",
+  "settings": { "...": "..." },
+  "cursor": "<previous-cursor-or-null>",
+  "outDir": "<runDir>/plug",
+  "stateDir": "<workDir>/plugs/<workflow-id>",
+  "allowedHosts": ["example.com"],
+  "proxy": "http://proxy:3128",
+  "proxyAuthorization": "Basic ..."
 }
 ```
 
-Only the machine's operator writes this. A workflow names a plug and never a path, so a workflow from fbmcp-c cannot start another program. An unlisted plug is refused, in local mode too.
+### Reply (read from stdout, max 8 MiB)
 
-## A run
-
-```mermaid
-sequenceDiagram
-  participant S as Schedule
-  participant W as fbmcp-w run
-  participant P as Plug (own process)
-  participant B as Backup folder
-  participant C as fbmcp-c
-  S->>W: the source is due
-  W->>C: read lease + stored cursor
-  W->>P: request (JSON, standard input)
-  P->>P: fetch, check, write CSV files
-  P-->>W: reply (JSON, standard output)
-  W->>B: original files, copied and checked
-  Note over W: takes a run slot
-  W->>C: rows
-  W->>C: new cursor, once every row is stored
+```json
+{
+  "status": "ready | more | nothing | failed",
+  "files": ["relative/output.csv"],
+  "rows": 1234,
+  "originals": ["relative/raw-download.xlsx"],
+  "cursor": "<opaque-next-cursor>",
+  "message": "optional note or failure reason",
+  "requests": 5,
+  "bytes": 65536
+}
 ```
 
-- **Slots.** A scheduled read takes a run slot only after the fetch, so hours of downloading block no other run. A run that is asked for in the portal holds its slot from start to end.
-- **Counting.** The plug says how many records it wrote. Without `parse.filter`, a different number read by fbmp fails the run. With a filter fbmp does not count the records it skips, so only malformed records fail the run.
-- **Failures.** A failed or cancelled run stores no cursor, so the next one fetches the same data again.
+Validation rules enforced by `PlugRunner`:
+- `status` must be `ready`, `more`, `nothing`, or `failed`.
+- Non-failed replies must include a non-empty `cursor` under 4 MB (`(4 * 1024 * 1024) - 64` bytes).
+- `more` must advance `cursor` relative to the input cursor.
+- `nothing` must not return `files` or non-zero `rows`.
+- Every path in `files` and `originals` must be a relative path that resolves inside `outDir` (following symlinks via `RealPaths`).
 
-## The protocol
+## Cursor Packaging (`PlugCursor`)
 
-The request, on standard input:
+`fbmcp-w` prefixes the plug's cursor with `more:` when `status == "more"` and `done:` otherwise. When `SourceScheduler` sees a `more:` cursor, it triggers the next fetch immediately instead of waiting for `source.schedule`.
 
-| Field | Meaning |
-|---|---|
-| `protocol` | `1` |
-| `workflow` | The workflow id. |
-| `settings` | `source.plug.settings`, with `${env:}` filled in. |
-| `cursor` | What the plug returned last time. Missing on the first run and after the source changed. |
-| `outDir` | Where the plug writes. New for each run and deleted after it. |
-| `stateDir` | A folder kept between runs of this workflow, for work in progress. It may be gone at any time. |
-| `allowedHosts` | The hosts the plug may call. |
-| `proxy`, `proxyAuthorization` | From `runtime.httpsProxy`. |
+## Original File Archiving and Parsing
 
-The reply, on standard output, with exit code 0:
-
-| Field | Meaning |
-|---|---|
-| `status` | `ready`: rows, and all is up to date. `more`: rows, and the next scheduled read starts at once. `nothing`: no new data. `failed`: see `message`. |
-| `files` | CSV files in `outDir` with the same header, in the order to report them. |
-| `rows` | The records in all files. |
-| `originals` | Files in `outDir` as the site gave them, to keep. |
-| `cursor` | Required unless `failed`. Up to 4 MB. |
-| `message` | The reason of a failure, or a warning for the run. |
-| `requests`, `bytes` | For the run report. |
-
-Standard error is a log. Its last lines are shown when the plug ends without a reply.
-
-## Safety
-
-- The plug gets **none of fbmcp-w's environment**, so it cannot see the agent's token or the audit key. It gets `PATH`, a temporary folder, and the place of the system's certificates.
-- Values that came from `${env:}` are replaced by `***` in the plug's messages.
-- A named file must be a real file inside `outDir`, links followed.
-- A plug that runs longer than `timeoutSec` is stopped with its children, as is one whose run is cancelled.
-- fbmcp-w passes `allowedHosts` on but does not watch the plug's connections: a plug is trusted code that the operator installs. The plugs of fbmcp-plugs refuse every other host.
-
-## The original files
-
-They are kept in `<backup.dir>/sources/<workflow>/<day>/<run id>/`, copied and checked before the first row is sent. `run.json` lists them with size and SHA-256. `backup.retentionDays` never deletes them, because a site may not offer an old file again. A file with the same name and content is kept once, so a failed run that is tried again adds no second copy; `run.json` then names the earlier one. If they cannot be kept, the run fails.
-
-## The schedule
-
-The time of the last good read is stored with the cursor. So a restart keeps the schedule and does not read a monthly source again.
-
-- A read that is not due does nothing and leaves no run record. fbmcp-w looks at least every hour.
-- After `more`, the next read starts at the next tick, also after a restart.
-- A failed read is tried again after an hour, or at the next read when that is sooner.
-- `fbmcp run` and runs from the portal always read.
-
-Related: [sources.md](sources.md), [workflow-policy.md](workflow-policy.md), [run-report.md](run-report.md).
+1. Before parsing begins, `PlugRunner.KeepOriginals()` copies all files listed in `reply.originals` into `<backup.dir>/sources/<workflowId>/<yyyy-MM-dd>/<runId>/`, verifying each copy's SHA-256 via a `.partial` temp file. If an earlier run already archived a file with the same name, size, and SHA-256, it reuses that copy. `backup.retentionDays` never prunes `sources/`.
+2. `SourceRunner.ReadPlug()` parses each file in `reply.files` in order with `fbmp` using `workflow.parse.parser` and `workflow.parse.settings`.
+3. When `workflow.parse.filter` is null, `ReadPlug()` verifies that `malformed == 0` and that total `recordsSeen` equals `reply.rows`; any mismatch fails the run and prevents the cursor from advancing.
+4. `<runDir>/plug` is deleted after the run completes.
