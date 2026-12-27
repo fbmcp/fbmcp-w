@@ -63,10 +63,7 @@ internal static class TestLicenseBootstrap
             return;
         }
         Environment.SetEnvironmentVariable(envVar, token);
-        if (!OperatingSystem.IsWindows())
-        {
-            _ = SetEnvUnix(envVar, token, overwrite: 0);
-        }
+        _ = SetEnvUnix(envVar, token, overwrite: 0);
     }
 
     /// <summary>../fbmcp-l/&lt;product&gt;/issued/fbmcp-ci.lic, searched upwards from the test output folder.</summary>

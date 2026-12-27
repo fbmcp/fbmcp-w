@@ -192,7 +192,6 @@ public sealed class SandboxTests : IDisposable
         JsonObject r = SandboxRunner.Rewrite(wf, "/run/out", "zip");
 
         Assert.Null(r["report"]!["runtime"]);
-        // Paths are built with Path.Combine, so on Windows the separator is '\'.
         var rows = new JsonObject { ["type"] = "json", ["layout"] = "ndjson", ["path"] = Path.Combine("/run/out", "rows.ndjson") };
         Assert.Equal(new JsonArray(rows).ToJsonString(), r["report"]!["reporters"]!.ToJsonString());
         Assert.Empty(r["summary"]!["reporters"]!.AsArray());
@@ -298,7 +297,10 @@ public sealed class SandboxTests : IDisposable
         string dir2 = RunDir("a.zip", File.ReadAllBytes(zip));
         SandboxResult m = SandboxRunner.Run(new SandboxRequest
         {
-            Workflow = byMachine, WorkDir = dir2, InputName = "a.zip", MachineName = "ATM-7",
+            Workflow = byMachine,
+            WorkDir = dir2,
+            InputName = "a.zip",
+            MachineName = "ATM-7",
         });
         Assert.Equal("ATM-7", m.Run!.Terminals.Single().Terminal);
         Assert.NotEqual(Environment.MachineName, m.Run.Terminals.Single().Terminal);

@@ -93,7 +93,7 @@ public sealed class AuditShipper : IDisposable
         if (!Directory.Exists(_dir)) yield break;
         foreach (string file in Directory.EnumerateFiles(_dir, "????-??-??.ndjson").Order(StringComparer.Ordinal))
         {
-            // The audit trail keeps today's file open for writing: share it, or Windows refuses the read.
+            // The audit trail keeps today's file open for writing: share it.
             using var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             using var reader = new StreamReader(fs);
             while (reader.ReadLine() is { } line)

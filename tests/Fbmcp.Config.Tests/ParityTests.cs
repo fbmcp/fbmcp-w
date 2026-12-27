@@ -88,8 +88,14 @@ public class ParityTests
             Context = new ParseContextConfig { Threads = 2, MemoryBudgetMb = 8, MaxCpuPercent = 40, MemoryBudgetPercent = 70, MaxMemoryBudgetMb = 10 },
             Options = new ParseOptionsConfig
             {
-                CopyStrings = true, LineNumbers = false, Multiline = false, KeepMalformed = true,
-                AssumeSorted = true, DefaultYear = 2020, MaxRecords = 9, Encoding = TextEncoding.Utf16Be,
+                CopyStrings = true,
+                LineNumbers = false,
+                Multiline = false,
+                KeepMalformed = true,
+                AssumeSorted = true,
+                DefaultYear = 2020,
+                MaxRecords = 9,
+                Encoding = TextEncoding.Utf16Be,
             },
         },
     };

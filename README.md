@@ -20,9 +20,6 @@ For the full documentation map, see [index.md](./index.md).
 ```bash
 # macOS (ARM64) or Linux (x64 / ARM64)
 scripts/build-native.sh
-
-# Windows
-pwsh scripts/build-native.ps1
 ```
 
 2. Build and test the managed solution:
@@ -41,13 +38,21 @@ dotnet run --project src/Fbmcp.Cli -- validate --config examples/fbmcp.json
 
 ## Release Packaging (NativeAOT)
 
-`scripts/package.sh` (and `scripts/package.ps1` on Windows) runs the test suite, publishes `src/Fbmcp.Cli` as a NativeAOT binary (`-p:FbmcpAot=true -p:FbmcpIntegrityEnforce=true`), stages the binary, native libraries, schemas, OpenAPI spec, examples, and license, signs `integrity.json` using `INTEGRITY_SIGNING_KEY`, verifies the staged directory, smoke-tests `fbmcp version`, and archives `artifacts/fbmcp-w-<version>-<platform>.tar.gz` with its `.sha256` checksum.
+`scripts/package.sh` runs the test suite, publishes `src/Fbmcp.Cli` as a NativeAOT binary (`-p:FbmcpAot=true -p:FbmcpIntegrityEnforce=true`), stages the binary, native libraries, schemas, OpenAPI spec, examples, and license, signs `integrity.json` using `INTEGRITY_SIGNING_KEY`, verifies the staged directory, smoke-tests `fbmcp version`, and archives `artifacts/fbmcp-w-<version>-<platform>.tar.gz` with its `.sha256` checksum.
 
 ```bash
 INTEGRITY_SIGNING_KEY=... scripts/package.sh
 ```
 
 Set `FBMCP_SKIP_TESTS=1` to skip the `dotnet test` step during packaging.
+
+## Format and Lint
+
+```bash
+scripts/lint.sh                        # check every source file (needs uv)
+scripts/lint.sh --fix                  # fix what the tools can fix
+git config core.hooksPath .githooks    # once per clone: run the check before every commit
+```
 
 ## Documentation
 

@@ -6,9 +6,9 @@ namespace Fbmcp.Config.Loading;
 /// <summary>Paths with symbolic links followed, so a link cannot lead out of an allowed folder.</summary>
 public static class RealPaths
 {
-    /// <summary>The comparison for paths on this system: case is ignored on Windows and macOS.</summary>
+    /// <summary>The comparison for paths on this system: case is ignored on macOS.</summary>
     public static StringComparison Comparison =>
-        OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
     /// <summary>The absolute path <paramref name="full"/> with every symbolic link on the way followed. Parts that do not exist yet are kept.</summary>
     public static string Of(string full)

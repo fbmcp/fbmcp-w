@@ -195,7 +195,12 @@ public sealed class DatasetFieldsConverter : JsonConverter<Dictionary<string, Da
             throw new JsonException($"dataset.fields['{field}'] requires 'role'");
         return new DatasetFieldConfig
         {
-            Role = r, Label = label, Unit = unit, Format = format, DefaultAgg = defaultAgg, Polarity = polarity,
+            Role = r,
+            Label = label,
+            Unit = unit,
+            Format = format,
+            DefaultAgg = defaultAgg,
+            Polarity = polarity,
         };
     }
 

@@ -227,11 +227,9 @@ public static class NativeLibraries
     /// </summary>
     public static NativeVersions? ExpectedVersions()
     {
-        // MSBuild names the resource after the folder, with a backslash on Windows (win-x64\versions.json).
         System.Reflection.Assembly assembly = typeof(NativeLibraries).Assembly;
         string wanted = $"native-versions/{RuntimeIdentifier}/versions.json";
-        string? name = assembly.GetManifestResourceNames().FirstOrDefault(n => n.Replace('\\', '/') == wanted);
-        using Stream? s = name is null ? null : assembly.GetManifestResourceStream(name);
+        using Stream? s = assembly.GetManifestResourceStream(wanted);
         if (s is null) return null;
         using var doc = System.Text.Json.JsonDocument.Parse(s);
         System.Text.Json.JsonElement root = doc.RootElement;
@@ -329,13 +327,11 @@ public static class NativeLibraries
     }
 
     internal static string FileName(string name) =>
-        OperatingSystem.IsWindows() ? $"{name}.dll"
-        : OperatingSystem.IsMacOS() ? $"lib{name}.dylib"
-        : $"lib{name}.so";
+        OperatingSystem.IsMacOS() ? $"lib{name}.dylib" : $"lib{name}.so";
 
     private static string GetRuntimeIdentifier()
     {
-        string os = OperatingSystem.IsWindows() ? "win" : OperatingSystem.IsMacOS() ? "osx" : "linux";
+        string os = OperatingSystem.IsMacOS() ? "osx" : "linux";
         string arch = RuntimeInformation.ProcessArchitecture switch
         {
             Architecture.X64 => "x64",

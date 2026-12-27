@@ -22,15 +22,27 @@ function parsePrivateKey(raw) {
     return createPrivateKey({ key: trimmed, format: 'pem', type: 'pkcs8' });
   }
   if (/^[0-9a-fA-F]{64}$/.test(trimmed)) {
-    return createPrivateKey({ key: Buffer.concat([PKCS8_ED25519_PREFIX, Buffer.from(trimmed, 'hex')]), format: 'der', type: 'pkcs8' });
+    return createPrivateKey({
+      key: Buffer.concat([PKCS8_ED25519_PREFIX, Buffer.from(trimmed, 'hex')]),
+      format: 'der',
+      type: 'pkcs8',
+    });
   }
   const b64u = Buffer.from(trimmed, 'base64url');
   if (b64u.length === 32) {
-    return createPrivateKey({ key: Buffer.concat([PKCS8_ED25519_PREFIX, b64u]), format: 'der', type: 'pkcs8' });
+    return createPrivateKey({
+      key: Buffer.concat([PKCS8_ED25519_PREFIX, b64u]),
+      format: 'der',
+      type: 'pkcs8',
+    });
   }
   const b64 = Buffer.from(trimmed, 'base64');
   if (b64.length === 32) {
-    return createPrivateKey({ key: Buffer.concat([PKCS8_ED25519_PREFIX, b64]), format: 'der', type: 'pkcs8' });
+    return createPrivateKey({
+      key: Buffer.concat([PKCS8_ED25519_PREFIX, b64]),
+      format: 'der',
+      type: 'pkcs8',
+    });
   }
   return createPrivateKey({ key: b64, format: 'der', type: 'pkcs8' });
 }
@@ -76,7 +88,14 @@ if (payload.v !== 1 || payload.product !== 'fbmcp-w') {
 }
 
 const pubKey = getTrustedPublicKey();
-if (!verify(null, Buffer.from(`${parts[0]}.${parts[1]}`, 'utf8'), pubKey, Buffer.from(parts[2], 'base64url'))) {
+if (
+  !verify(
+    null,
+    Buffer.from(`${parts[0]}.${parts[1]}`, 'utf8'),
+    pubKey,
+    Buffer.from(parts[2], 'base64url'),
+  )
+) {
   throw new Error('Ed25519 manifest signature check failed.');
 }
 

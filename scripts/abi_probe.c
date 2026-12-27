@@ -3,8 +3,9 @@
  *
  * Prints sizeof and offsetof of every C struct that fbmcp-w mirrors in C#,
  * as JSON. tests/Fbmcp.Native.Tests compares the C# layouts against it, so a
- * header change in fbme, fbmp, fbma or fbmq fails the tests instead of corrupting memory.
- * Add a struct here when you mirror one in src/Fbmcp.Native. */
+ * header change in fbme, fbmp, fbma or fbmq fails the tests instead of
+ * corrupting memory. Add a struct here when you mirror one in src/Fbmcp.Native.
+ */
 #include <stddef.h>
 #include <stdio.h>
 
@@ -13,6 +14,8 @@
 #include "fbmp/fbmp_c.h"
 #include "fbmq/fbmq_c.h"
 
+// The macro table below is aligned by hand; the formatter would break it up.
+// clang-format off
 static int first_struct = 1;
 static int first_field = 1;
 

@@ -24,15 +24,27 @@ function parsePrivateKey(raw) {
     return createPrivateKey({ key: trimmed, format: 'pem', type: 'pkcs8' });
   }
   if (/^[0-9a-fA-F]{64}$/.test(trimmed)) {
-    return createPrivateKey({ key: Buffer.concat([PKCS8_ED25519_PREFIX, Buffer.from(trimmed, 'hex')]), format: 'der', type: 'pkcs8' });
+    return createPrivateKey({
+      key: Buffer.concat([PKCS8_ED25519_PREFIX, Buffer.from(trimmed, 'hex')]),
+      format: 'der',
+      type: 'pkcs8',
+    });
   }
   const b64u = Buffer.from(trimmed, 'base64url');
   if (b64u.length === 32) {
-    return createPrivateKey({ key: Buffer.concat([PKCS8_ED25519_PREFIX, b64u]), format: 'der', type: 'pkcs8' });
+    return createPrivateKey({
+      key: Buffer.concat([PKCS8_ED25519_PREFIX, b64u]),
+      format: 'der',
+      type: 'pkcs8',
+    });
   }
   const b64 = Buffer.from(trimmed, 'base64');
   if (b64.length === 32) {
-    return createPrivateKey({ key: Buffer.concat([PKCS8_ED25519_PREFIX, b64]), format: 'der', type: 'pkcs8' });
+    return createPrivateKey({
+      key: Buffer.concat([PKCS8_ED25519_PREFIX, b64]),
+      format: 'der',
+      type: 'pkcs8',
+    });
   }
   return createPrivateKey({ key: b64, format: 'der', type: 'pkcs8' });
 }
@@ -65,7 +77,7 @@ function collectIntegrityTargets(root) {
       } else if (ent.isFile()) {
         const rel = path.relative(root, full).split(path.sep).join('/');
         if (rel === 'integrity.json' || rel === 'SHA256SUMS') continue;
-        if (rel === 'fbmcp' || rel === 'fbmcp.exe' || rel.endsWith('.dll') || rel.endsWith('.dylib') || rel.endsWith('.so')) {
+        if (rel === 'fbmcp' || rel.endsWith('.dylib') || rel.endsWith('.so')) {
           out.push({ rel, full });
         }
       }
@@ -132,4 +144,6 @@ const manifest = {
   kid,
 };
 fs.writeFileSync(path.join(dir, 'integrity.json'), JSON.stringify(manifest, null, 2));
-console.log(`Hardened fbmcp-w stage (${Object.keys(files).length} binary files signed, kid=${kid}).`);
+console.log(
+  `Hardened fbmcp-w stage (${Object.keys(files).length} binary files signed, kid=${kid}).`,
+);

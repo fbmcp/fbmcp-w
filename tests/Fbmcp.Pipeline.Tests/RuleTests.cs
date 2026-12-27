@@ -25,13 +25,13 @@ public sealed class RuleEngineTests
 
     private static RuleConfig Rule(RuleKind kind, string? within = null, RuleRestart onRestart = RuleRestart.Restart,
         params (string Name, RuleStepMode Mode)[] steps) => new()
-    {
-        Name = "r",
-        Kind = kind,
-        Within = within,
-        OnRestart = onRestart,
-        Steps = [.. steps.Select(s => new RuleStepConfig { Name = s.Name, Mode = s.Mode })],
-    };
+        {
+            Name = "r",
+            Kind = kind,
+            Within = within,
+            OnRestart = onRestart,
+            Steps = [.. steps.Select(s => new RuleStepConfig { Name = s.Name, Mode = s.Mode })],
+        };
 
     private static RuleConfig Duration(string? within = null, RuleRestart onRestart = RuleRestart.Restart) =>
         Rule(RuleKind.Duration, within, onRestart, ("start", RuleStepMode.Required), ("end", RuleStepMode.Required));

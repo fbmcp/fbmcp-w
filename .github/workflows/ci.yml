@@ -9,7 +9,7 @@
 # Every build trusts only fbmcp-l's real license keys. The tests use real licenses from the
 # FBME_LICENSE, FBMP_LICENSE, FBMA_LICENSE, FBMQ_LICENSE, FBMDR_LICENSE and FBMCP_W_LICENSE secrets.
 #
-# Every job must pass, Windows included: fbmcp-c's CI and packages download the windows-x64 package.
+# Every job must pass: fbmcp-c's CI and packages download these packages.
 #
 # It runs only as the ci stage of release.yml, when a vX.Y.Z tag is pushed. Nothing else starts it.
 name: ci
@@ -34,6 +34,19 @@ env:
   FBMQ_LICENSE: ${{ secrets.FBMQ_LICENSE }}
 
 jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v6
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: scripts/lint.sh
+
   unix:
     runs-on: ${{ matrix.os }}
     strategy:
@@ -131,80 +144,4 @@ jobs:
         with:
           name: dist-${{ matrix.platform }}
           path: fbmcp-w/artifacts/fbmcp-w-${{ inputs.version }}-${{ matrix.platform }}.tar.gz
-          if-no-files-found: error
-
-  windows:
-    runs-on: windows-2022
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          path: fbmcp-w
-      - name: Read the pinned library tags
-        shell: bash
-        run: grep -E '^[A-Z_]+=' fbmcp-w/.github/dependencies.env >> "$GITHUB_ENV"
-      - uses: actions/checkout@v5
-        with:
-          repository: fbmcp/fbme
-          ref: ${{ env.FBME_REF }}
-          path: fbme
-          token: ${{ secrets.FBMCP_REPOS_TOKEN || github.token }}
-      - uses: actions/checkout@v5
-        with:
-          repository: fbmcp/fbmp
-          ref: ${{ env.FBMP_REF }}
-          path: fbmp
-          token: ${{ secrets.FBMCP_REPOS_TOKEN || github.token }}
-      - uses: actions/checkout@v5
-        with:
-          repository: fbmcp/fbmdr
-          ref: ${{ env.FBMDR_REF }}
-          path: fbmdr
-          token: ${{ secrets.FBMCP_REPOS_TOKEN || github.token }}
-
-      - name: Install PCRE2 and curl (static, dynamic CRT)
-        shell: pwsh
-        run: vcpkg install pcre2:x64-windows-static-md curl:x64-windows-static-md
-
-      - uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: x64
-
-      - uses: actions/setup-dotnet@v4
-        with:
-          global-json-file: fbmcp-w/global.json
-
-      - name: Build the native libraries
-        working-directory: fbmcp-w
-        shell: pwsh
-        run: scripts/build-native.ps1
-
-      # msvc-dev-cmd sets Platform=x64, and dotnet would then look for a "Release|x64" solution
-      # configuration, which does not exist. The .NET steps run without it.
-      - name: Build
-        working-directory: fbmcp-w
-        env:
-          Platform: ""
-        run: dotnet build -c Release
-
-      - name: Test
-        working-directory: fbmcp-w
-        env:
-          Platform: ""
-        run: dotnet test -c Release --no-build
-
-      - name: Package
-        working-directory: fbmcp-w
-        shell: pwsh
-        env:
-          Platform: ""
-          FBMCP_SKIP_TESTS: "1"
-          INTEGRITY_SIGNING_KEY: ${{ secrets.INTEGRITY_SIGNING_KEY }}
-          INTEGRITY_KEY_ID: ${{ secrets.INTEGRITY_KEY_ID }}
-          REQUIRE_INTEGRITY_KEY: "true"
-        run: scripts/package.ps1
-
-      - uses: actions/upload-artifact@v5
-        with:
-          name: dist-windows-x64
-          path: fbmcp-w/artifacts/fbmcp-w-${{ inputs.version }}-windows-x64.zip
           if-no-files-found: error

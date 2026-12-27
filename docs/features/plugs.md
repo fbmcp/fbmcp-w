@@ -14,7 +14,7 @@ A workflow never specifies an executable path. The operator registers allowed pl
 
 When `PlugRunner.Fetch()` starts a plug:
 - Clears the child process environment completely so the plug cannot read `FBMCP_API_TOKEN`, `FBMCP_AUDIT_KEY`, or other host secrets.
-- Passes only `SSL_CERT_FILE` and `SSL_CERT_DIR` (when set), `PATH=/usr/bin:/bin`, `HOME=<outDir>/.tmp`, `TMPDIR=<outDir>/.tmp` (plus `TEMP`, `TMP`, and `SystemRoot` on Windows).
+- Passes only `SSL_CERT_FILE` and `SSL_CERT_DIR` (when set), `PATH=/usr/bin:/bin`, `HOME=<outDir>/.tmp`, and `TMPDIR=<outDir>/.tmp`.
 - Sets `WorkingDirectory` to `<runDir>/plug` (an owner-only directory deleted after the run).
 - Creates a persistent `<workDir>/plugs/<workflowId>` directory passed as `stateDir` for multi-batch downloads.
 - Redacts any resolved `${env:}` setting values and `httpsProxyAuthorization` from stderr logs and reply messages (replacing them with `***`) before recording them in run results.

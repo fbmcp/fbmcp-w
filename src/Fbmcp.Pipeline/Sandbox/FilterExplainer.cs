@@ -107,30 +107,30 @@ internal sealed class FilterExplainer : IDisposable
         {
             case "and":
             case "or":
-            {
-                IReadOnlyList<FilterNode> items = ops[0] == "and" ? f.And! : f.Or!;
-                var group = new Node(ops[0] == "and" ? NodeKind.And : NodeKind.Or, Add(path, ops[0] == "and"
-                    ? $"all of {items.Count} conditions"
-                    : $"none of {items.Count} alternatives matched", -1));
-                for (int i = 0; i < items.Count; i++)
                 {
-                    group.Children.Add(Build(items[i], $"{path}/{ops[0]}/{i}"));
+                    IReadOnlyList<FilterNode> items = ops[0] == "and" ? f.And! : f.Or!;
+                    var group = new Node(ops[0] == "and" ? NodeKind.And : NodeKind.Or, Add(path, ops[0] == "and"
+                        ? $"all of {items.Count} conditions"
+                        : $"none of {items.Count} alternatives matched", -1));
+                    for (int i = 0; i < items.Count; i++)
+                    {
+                        group.Children.Add(Build(items[i], $"{path}/{ops[0]}/{i}"));
+                    }
+                    return group;
                 }
-                return group;
-            }
             case "not":
-            {
-                var not = new Node(NodeKind.Not, Add(path, $"not ({Describe(f.Not!)})", -1));
-                not.Children.Add(Build(f.Not!, path + "/not"));
-                return not;
-            }
+                {
+                    var not = new Node(NodeKind.Not, Add(path, $"not ({Describe(f.Not!)})", -1));
+                    not.Children.Add(Build(f.Not!, path + "/not"));
+                    return not;
+                }
             default:
-            {
-                FbmpFilter probe = NativeMapping.CompileFilter(f)!;
-                _probes.Add(probe);
-                int index = _probes.Count - 1;
-                return new Node(NodeKind.Leaf, Add(path, Describe(f), index)) { Probe = index };
-            }
+                {
+                    FbmpFilter probe = NativeMapping.CompileFilter(f)!;
+                    _probes.Add(probe);
+                    int index = _probes.Count - 1;
+                    return new Node(NodeKind.Leaf, Add(path, Describe(f), index)) { Probe = index };
+                }
         }
     }
 

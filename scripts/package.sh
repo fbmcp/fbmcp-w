@@ -15,7 +15,7 @@ case "$os-$(uname -m)" in
   Darwin-arm64)  rid="osx-arm64";   platform="macos-arm64"; ext="dylib" ;;
   Linux-x86_64)  rid="linux-x64";   platform="linux-x64";   ext="so" ;;
   Linux-aarch64) rid="linux-arm64"; platform="linux-arm64"; ext="so" ;;
-  *) echo "unsupported host $os-$(uname -m); use scripts/package.ps1 on Windows" >&2; exit 1 ;;
+  *) echo "unsupported host $os-$(uname -m)" >&2; exit 1 ;;
 esac
 [ -f "$root/native/$rid/versions.json" ] || { echo "run scripts/build-native.sh first" >&2; exit 1; }
 

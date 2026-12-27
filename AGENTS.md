@@ -19,6 +19,7 @@ Mandatory rules for agents working in `/Users/ioannis/Documents/GitHub/fbmcp-w`.
 
 - `fbmcp-w.slnx` — Solution file referencing all `src/` projects, `tests/` projects, and `../fbmdr/bindings/csharp/Fbmdr/Fbmdr.csproj`.
 - `Directory.Build.props` — Shared .NET 10 settings (`TargetFramework=net10.0`, `TreatWarningsAsErrors=true`, `Version=4.0.0`, `FbmcpSrc`, integrity compiler properties).
+- `Directory.Build.targets` — Limits the .NET platform check (CA1416) to Linux and macOS.
 - `src/Fbmcp.Cli` — CLI entry point (`Program.cs`, `CliApp.cs`, `ExitCodes.cs`), published as `fbmcp`.
 - `src/Fbmcp.Config` — Instance and workflow models, layered loader, canonical JSON hashing, `WorkflowStore`, validators, `WorkflowPolicy`, offline licensing, and startup/runtime integrity.
 - `src/Fbmcp.Config.Integrity.Generators` — Roslyn source generator (`MaskedKeyVault`, `NativeKeyVault`, module-initializer witnesses) and integrity analyzers (`FBMINT001`–`FBMINT003`).
@@ -26,9 +27,14 @@ Mandatory rules for agents working in `/Users/ioannis/Documents/GitHub/fbmcp-w`.
 - `src/Fbmcp.Pipeline` — Execution engine: `WorkflowRunner`, `Extraction`, `XlsxWorkbook`, `SourceRunner`, `PlugRunner`, `TerminalResolver`, `DeriveEngine`, `ReportPlan`, `ReportSink`, `SummaryAggregator`, `CategoryAggregator`, `Rules/`, `Measures/`, `Segments/`, `Cycle.cs`, `BackupStore`, and `Sandbox/`.
 - `src/Fbmcp.Audit` — Append-only, hash-chained, HMAC-SHA-256 signed NDJSON audit trail (`AuditTrail`, `AuditVerifier`, `JsonDiff`).
 - `src/Fbmcp.Remote` — Control plane HTTP client (`HttpRemoteApi`), `AgentService` (`fbmcp serve`), `ConfigSync`, `AuditShipper`, `RemoteCursorStore`, `RemoteEventsObserver`, and `WorkLedger`.
-- `scripts/` — Native build (`build-native.sh`, `build-native.ps1`), packaging (`package.sh`, `package.ps1`), integrity signing/verification (`harden.mjs`, `verify-dist.mjs`), ABI/version probes (`abi_probe.c`, `version_probe.c`), and Ubuntu source dependency installer (`install-source-deps.sh`).
+- `scripts/` — Native build (`build-native.sh`), packaging (`package.sh`), integrity signing/verification (`harden.mjs`, `verify-dist.mjs`), ABI/version probes (`abi_probe.c`, `version_probe.c`), and Ubuntu source dependency installer (`install-source-deps.sh`).
 - `examples/` — Sample instance (`examples/fbmcp.json`) and workflow (`examples/workflows/*.json`) configs.
 - `tests/` — Unit and integration test projects for each library (`Fbmcp.Audit.Tests`, `Fbmcp.Cli.Tests`, `Fbmcp.Config.Tests`, `Fbmcp.Native.Tests`, `Fbmcp.Pipeline.Tests`, `Fbmcp.Remote.Tests`).
+
+## Format and Lint
+
+- Run `scripts/lint.sh --fix` after every change; `scripts/lint.sh` must pass. The release pipeline runs it as the `lint` job, and `.githooks/pre-commit` runs it before a commit in clones where `git config core.hooksPath .githooks` is set.
+- The same `scripts/lint.sh` is used in every repository of the suite, with fixed tool versions. It skips vendored and generated files.
 
 ## Build and Test Commands
 

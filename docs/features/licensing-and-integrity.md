@@ -13,7 +13,7 @@ For `fbmcp-w`:
 2. `FBMCP_W_LICENSE` environment variable (raw token)
 3. `FBMCP_W_LICENSE_FILE` environment variable (file path)
 4. `<license.dir>/fbmcp-w.lic` (default `./licenses/fbmcp-w.lic`)
-5. Standard paths: `./fbmcp-w.lic`, `<AppContext.BaseDirectory>/fbmcp-w.lic`, `/etc/fbm/fbmcp-w.lic` (or `%ProgramData%\fbm\fbmcp-w.lic` on Windows).
+5. Standard paths: `./fbmcp-w.lic`, `<AppContext.BaseDirectory>/fbmcp-w.lic`, `/etc/fbm/fbmcp-w.lic`.
 
 For native modules (`fbme`, `fbmp`, `fbma`, `fbmq`, `fbmdr`), `LicenseResolver` checks the explicit `license.<module>Path` field, then `<license.dir>/<module>.lic` (falling back to each native library's own environment variable lookup when null).
 
@@ -44,6 +44,6 @@ For native modules (`fbme`, `fbmp`, `fbma`, `fbmq`, `fbmdr`), `LicenseResolver` 
 ## Startup Binary Integrity (`StartupIntegrity` & `FBMINT1`)
 
 - During release packaging (`scripts/package.sh` / `scripts/harden.mjs`), `FbmcpIntegrityEnforce=true` embeds the integrity public key (`FbmcpIntegrityKeyId`, `FbmcpIntegrityPublicKeyHex`) into `MaskedKeyVault`.
-- `scripts/harden.mjs` strips `.pdb`/`.dbg`/`.dSYM` debug files and writes `integrity.json` containing an Ed25519-signed `FBMINT1.<payload>.<sig>` token listing the size and SHA-512 digest of `fbmcp` and every `.so`/`.dylib`/`.dll` in the distribution.
+- `scripts/harden.mjs` strips `.pdb`/`.dbg`/`.dSYM` debug files and writes `integrity.json` containing an Ed25519-signed `FBMINT1.<payload>.<sig>` token listing the size and SHA-512 digest of `fbmcp` and every `.so`/`.dylib` in the distribution.
 - `scripts/verify-dist.mjs` validates the manifest, file hashes, absence of debug symbols, and a negative tamper check.
 - At startup, `StartupIntegrity.VerifyOnStartup()` verifies `integrity.json` whenever the file exists or `IsEnforcedBuild` is `true`, failing with exit code `1` on any missing file, size mismatch, SHA-512 mismatch, or invalid signature.

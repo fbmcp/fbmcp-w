@@ -113,4 +113,4 @@ When `fbmcp serve` runs with `remote.enabled: true`:
 When published with `-p:FbmcpAot=true`:
 - `Fbmcp.Cli` sets `PublishAot=true`, `InvariantGlobalization=true`, `StripSymbols=true`, `DebugType=none`, `StackTraceSupport=false`, and `FbmcpIntegrityEnforce=true`.
 - All JSON serialization across `Fbmcp.Config`, `Fbmcp.Pipeline`, `Fbmcp.Remote`, and `Fbmcp.Cli` uses source-generated `JsonSerializerContext` classes.
-- `scripts/harden.mjs` strips any `.pdb`/`.dbg`/`.dSYM` artifacts and signs `integrity.json` covering `fbmcp` and all `.so`/`.dylib`/`.dll` libraries in the staged package.
+- `scripts/harden.mjs` strips any `.pdb`/`.dbg`/`.dSYM` artifacts and signs `integrity.json` covering `fbmcp` and all `.so`/`.dylib` libraries in the staged package.

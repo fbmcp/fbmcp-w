@@ -18,7 +18,7 @@ public static unsafe partial class Zstd
     static Zstd() => _ = NativeLibraries.RuntimeIdentifier;
 
     private static readonly string[] Candidates =
-        ["libzstd.so.1", "libzstd.so", "libzstd.1.dylib", "/opt/homebrew/lib/libzstd.1.dylib", "/usr/local/lib/libzstd.1.dylib", "libzstd.dll", "zstd.dll"];
+        ["libzstd.so.1", "libzstd.so", "libzstd.1.dylib", "/opt/homebrew/lib/libzstd.1.dylib", "/usr/local/lib/libzstd.1.dylib"];
 
     internal static nint Load(Assembly assembly, DllImportSearchPath? searchPath)
     {

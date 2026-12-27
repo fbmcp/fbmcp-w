@@ -25,7 +25,7 @@ case "$os-$(uname -m)" in
   Darwin-arm64)  rid="osx-arm64";   ext="dylib" ;;
   Linux-x86_64)  rid="linux-x64";   ext="so" ;;
   Linux-aarch64) rid="linux-arm64"; ext="so" ;;
-  *) echo "unsupported host $os-$(uname -m); use scripts/build-native.ps1 on Windows" >&2; exit 1 ;;
+  *) echo "unsupported host $os-$(uname -m)" >&2; exit 1 ;;
 esac
 
 if [ "$os" = "Darwin" ]; then
@@ -95,10 +95,10 @@ if [ "$os" = "Linux" ]; then
 fi
 
 if [ "$os" = "Darwin" ]; then
-  if otool -L "$out/libfbmp.dylib" | grep -q pcre2; then
+  if otool -L "$out/libfbmp.dylib" | grep pcre2 >/dev/null; then
     echo "warning: libfbmp links PCRE2 dynamically; the package will need PCRE2 installed" >&2
   fi
-elif ldd "$out/libfbmp.so" | grep -q pcre2; then
+elif ldd "$out/libfbmp.so" | grep pcre2 >/dev/null; then
   echo "warning: libfbmp links PCRE2 dynamically; the package will need PCRE2 installed" >&2
 fi
 

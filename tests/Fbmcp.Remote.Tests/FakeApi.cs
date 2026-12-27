@@ -247,7 +247,9 @@ internal sealed partial class FakeApi : HttpMessageHandler
             SourceLeases[wf] = take.RunId;
             return Json(new SourceLease
             {
-                RunId = take.RunId, LeaseSeconds = LeaseSeconds, ExpiresAt = DateTimeOffset.UtcNow.AddSeconds(LeaseSeconds),
+                RunId = take.RunId,
+                LeaseSeconds = LeaseSeconds,
+                ExpiresAt = DateTimeOffset.UtcNow.AddSeconds(LeaseSeconds),
                 Cursor = SourceCursors.GetValueOrDefault(wf),
             }, RemoteJsonContext.Default.SourceLease);
         }

@@ -109,7 +109,8 @@ public sealed class AgentTests : IDisposable
     {
         using var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("sqlite3", [db])
         {
-            RedirectStandardInput = true, RedirectStandardError = true,
+            RedirectStandardInput = true,
+            RedirectStandardError = true,
         })!;
         p.StandardInput.Write(sql + ";\n");
         p.StandardInput.Close();

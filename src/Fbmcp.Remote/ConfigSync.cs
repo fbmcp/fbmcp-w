@@ -178,7 +178,8 @@ public sealed class ConfigSync
                 ["issues"] = new JsonArray(issues.Select(i => (JsonNode?)$"{i.Path}: {i.Message}").ToArray()),
             }, actor: _actor);
             return new SyncResult(id, SyncOutcome.PullRejected, s.LocalHash, s.RemoteHash,
-                "the remote config has errors; the local config was kept") { Issues = issues };
+                "the remote config has errors; the local config was kept")
+            { Issues = issues };
         }
 
         WorkflowRevision? kept = null;

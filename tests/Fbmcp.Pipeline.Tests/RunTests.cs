@@ -202,7 +202,7 @@ public sealed class RunTests : IDisposable
     public async Task Concurrent_runs_can_share_a_parser_plugin()
     {
         // fbmp's parser registry is process-wide: each run must not unload the other's plugin.
-        string ext = OperatingSystem.IsWindows() ? ".dll" : OperatingSystem.IsMacOS() ? ".dylib" : ".so";
+        string ext = OperatingSystem.IsMacOS() ? ".dylib" : ".so";
         string plugin = Path.Combine(AppContext.BaseDirectory, "test-plugins", "fbmp_colon" + ext);
         var entries = Enumerable.Range(0, 20).Select(i => ($"logs/{i:D2}.log", "level: warn\nmsg: hello\n", false)).ToArray();
         string zip = _fx.Zip("colon.zip", entries);
@@ -220,7 +220,6 @@ public sealed class RunTests : IDisposable
     [Fact]
     public void Run_folders_are_private_to_their_owner()
     {
-        if (OperatingSystem.IsWindows()) return; // Windows uses inherited access rules.
         RunResult r = _fx.Run(_fx.Workflow(), [TwoLogZip()]);
         Assert.Equal(Fbmcp.Audit.PrivateDirectory.OwnerOnly, File.GetUnixFileMode(r.RunDirectory));
     }
@@ -256,21 +255,9 @@ public sealed class RunTests : IDisposable
         Assert.Contains("not under an allowed input root", outside.Error, StringComparison.Ordinal);
 
         // A link inside the allowed root that points outside it is refused too.
-        // (Windows needs a privilege or developer mode to create links; skip that part there.)
         string link = Path.Combine(allowed, "link.zip");
-        bool linked = true;
-        try
-        {
-            File.CreateSymbolicLink(link, zip);
-        }
-        catch (Exception ex) when (OperatingSystem.IsWindows() && ex is IOException or UnauthorizedAccessException)
-        {
-            linked = false;
-        }
-        if (linked)
-        {
-            Assert.Equal(RunStatus.Failed, _fx.Run(_fx.Workflow(), [link], allowedRoots: [allowed]).Status);
-        }
+        File.CreateSymbolicLink(link, zip);
+        Assert.Equal(RunStatus.Failed, _fx.Run(_fx.Workflow(), [link], allowedRoots: [allowed]).Status);
 
         string inside = Path.Combine(allowed, "ok.zip");
         File.Copy(zip, inside);

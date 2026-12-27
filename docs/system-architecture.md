@@ -49,7 +49,7 @@ flowchart LR
 ### Layer 1 Native C++ Engines (`fbme`, `fbmp`, `fbma`, `fbmq`, `fbmdr`)
 
 `fbmcp-w` consumes all five C++ engines:
-- **Build time**: `scripts/build-native.sh` (and `build-native.ps1`) compiles all five libraries from sibling checkouts (`FBMCP_SRC`, pinned in `.github/dependencies.env` at `v4.0.0`) into `native/<rid>/`, generates `abi.json` and `versions.json`, and builds the test parser plugin. `Fbmcp.Native.csproj` references each engine's C# binding project directly (`<FbmcpSrc>/<lib>/bindings/csharp/...`) and embeds `versions.json`.
+- **Build time**: `scripts/build-native.sh` compiles all five libraries from sibling checkouts (`FBMCP_SRC`, pinned in `.github/dependencies.env` at `v4.0.0`) into `native/<rid>/`, generates `abi.json` and `versions.json`, and builds the test parser plugin. `Fbmcp.Native.csproj` references each engine's C# binding project directly (`<FbmcpSrc>/<lib>/bindings/csharp/...`) and embeds `versions.json`.
 - **Runtime**: `fbme`, `fbmp`, and `fbmdr` are loaded at startup. `fbma` and `fbmq` are loaded on demand when a workflow configures an `api` or `db` source. Each library is checked against its expected build version and verified via its native `*_attest` symbol bound to the compiled-in public keys from `<lib>/src/license/pubkeys.generated.h`.
 
 ### `fbmcp-plugs`

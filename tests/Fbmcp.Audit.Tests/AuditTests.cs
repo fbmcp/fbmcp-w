@@ -275,7 +275,6 @@ public sealed class AuditTests : IDisposable
     [Fact]
     public void The_audit_folder_is_private_to_its_owner()
     {
-        if (OperatingSystem.IsWindows()) return; // Windows uses inherited access rules.
         Write(1);
         Assert.Equal(PrivateDirectory.OwnerOnly, File.GetUnixFileMode(_dir));
     }

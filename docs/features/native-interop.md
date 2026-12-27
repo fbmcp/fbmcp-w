@@ -6,7 +6,7 @@
 
 - Each engine's C# P/Invoke binding project is referenced directly from `$(FbmcpSrc)/<lib>/bindings/csharp/`.
 - `NativeLibraries.Initialize(NativeLibraryPaths?)` runs once at startup:
-  1. Locates `fbme`, `fbmp`, and `fbmdr` from explicit paths in `fbmcp.json` (`native.<lib>`), or from `<AppContext.BaseDirectory>/runtimes/<rid>/native/<file>`, then `<AppContext.BaseDirectory>/<file>` (`lib<name>.dylib` on macOS, `lib<name>.so` on Linux, `<name>.dll` on Windows).
+  1. Locates `fbme`, `fbmp`, and `fbmdr` from explicit paths in `fbmcp.json` (`native.<lib>`), or from `<AppContext.BaseDirectory>/runtimes/<rid>/native/<file>`, then `<AppContext.BaseDirectory>/<file>` (`lib<name>.dylib` on macOS, `lib<name>.so` on Linux).
   2. Sets `FBME_LIBRARY`, `FBMP_LIBRARY`, and `FBMDR_LIBRARY` so each C# binding resolves to the exact handle loaded by `NativeLibraries`.
   3. Compares reported versions (`fbme_version`, `fbmp_version`, `fbmdr_version`) against the embedded `native-versions/<rid>/versions.json` resource when `native.checkVersions` is `true` (default).
   4. Runs native attestation (`fbme_attest`, `fbmp_attest`, `fbmdr_attest`).
@@ -31,4 +31,4 @@ For every loaded engine (`fbme`, `fbmp`, `fbmdr`, `fbma`, `fbmq`), `VerifyNative
 
 ## Zstd Compression (`Zstd`)
 
-`Zstd.cs` binds `ZSTD_compressBound`, `ZSTD_compress`, `ZSTD_decompress`, and `ZSTD_isError` via `[LibraryImport]`. Its custom `DllImportResolver` probes `libzstd.so.1`, `libzstd.so`, `libzstd.1.dylib`, `/opt/homebrew/lib/libzstd.1.dylib`, `/usr/local/lib/libzstd.1.dylib`, `libzstd.dll`, and `zstd.dll`. Used by `SegmentSender` to compress `FC2` column sections at level 1.
+`Zstd.cs` binds `ZSTD_compressBound`, `ZSTD_compress`, `ZSTD_decompress`, and `ZSTD_isError` via `[LibraryImport]`. Its custom `DllImportResolver` probes `libzstd.so.1`, `libzstd.so`, `libzstd.1.dylib`, `/opt/homebrew/lib/libzstd.1.dylib`, and `/usr/local/lib/libzstd.1.dylib`. Used by `SegmentSender` to compress `FC2` column sections at level 1.

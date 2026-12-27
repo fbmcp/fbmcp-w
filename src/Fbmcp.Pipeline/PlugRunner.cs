@@ -149,12 +149,6 @@ internal static class PlugRunner
         start.Environment["PATH"] = "/usr/bin:/bin";
         start.Environment["HOME"] = temp;
         start.Environment["TMPDIR"] = temp;
-        if (OperatingSystem.IsWindows())
-        {
-            start.Environment["TEMP"] = temp;
-            start.Environment["TMP"] = temp;
-            if (Environment.GetEnvironmentVariable("SystemRoot") is { } root) start.Environment["SystemRoot"] = root;
-        }
 
         using var process = new Process { StartInfo = start };
         try

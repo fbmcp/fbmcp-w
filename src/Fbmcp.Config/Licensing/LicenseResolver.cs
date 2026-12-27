@@ -171,17 +171,6 @@ public static class LicenseResolver
     {
         yield return Path.GetFullPath("fbmcp-w.lic");
         yield return Path.Combine(AppContext.BaseDirectory, "fbmcp-w.lic");
-        if (OperatingSystem.IsWindows())
-        {
-            string? pd = Environment.GetEnvironmentVariable("ProgramData");
-            if (!string.IsNullOrWhiteSpace(pd))
-            {
-                yield return Path.Combine(pd, "fbm", "fbmcp-w.lic");
-            }
-        }
-        else
-        {
-            yield return "/etc/fbm/fbmcp-w.lic";
-        }
+        yield return "/etc/fbm/fbmcp-w.lic";
     }
 }

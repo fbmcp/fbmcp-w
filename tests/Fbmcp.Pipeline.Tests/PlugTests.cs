@@ -35,7 +35,6 @@ public sealed class PlugTests
     {
         string path = Path.Combine(f.Root, "fake-plug.sh");
         File.WriteAllText(path, $"#!/bin/sh\ncat > '{f.Root}/request.json'\nenv > '{f.Root}/env.txt'\n{body}\n");
-        if (OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("the fake plugs are shell scripts");
         File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         return new RuntimeConfig { Plugs = [new PlugConfig { Name = "fake", Path = path, AllowedHosts = ["data.test"], TimeoutSec = timeoutSec }] };
     }
