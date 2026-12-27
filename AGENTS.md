@@ -18,7 +18,7 @@ Mandatory rules for agents working in `/Users/ioannis/Documents/GitHub/fbmcp-w`.
 ## Repository Layout
 
 - `fbmcp-w.slnx` — Solution file referencing all `src/` projects, `tests/` projects, and `../fbmdr/bindings/csharp/Fbmdr/Fbmdr.csproj`.
-- `Directory.Build.props` — Shared .NET 10 settings (`TargetFramework=net10.0`, `TreatWarningsAsErrors=true`, `Version=4.0.0`, `FbmcpSrc`, integrity compiler properties).
+- `Directory.Build.props` — Shared .NET 10 settings (`TargetFramework=net10.0`, `TreatWarningsAsErrors=true`, `Version=4.1.0`, `FbmcpSrc`, integrity compiler properties).
 - `Directory.Build.targets` — Limits the .NET platform check (CA1416) to Linux and macOS.
 - `src/Fbmcp.Cli` — CLI entry point (`Program.cs`, `CliApp.cs`, `ExitCodes.cs`), published as `fbmcp`.
 - `src/Fbmcp.Config` — Instance and workflow models, layered loader, canonical JSON hashing, `WorkflowStore`, validators, `WorkflowPolicy`, offline licensing, and startup/runtime integrity.

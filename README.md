@@ -8,7 +8,7 @@ For the full documentation map, see [index.md](./index.md).
 
 - .NET SDK `10.0.100` or compatible (`global.json`).
 - CMake, a C11/C++20 compiler, and platform packaging tools (`patchelf` on Linux; `install_name_tool` and `codesign` on macOS).
-- Sibling native engine repositories checked out alongside `fbmcp-w` (or pointed to by `FBMCP_SRC`): `fbme`, `fbmp`, `fbma`, `fbmq`, and `fbmdr` (pinned in `.github/dependencies.env`, currently `v4.0.0`).
+- Sibling native engine repositories checked out alongside `fbmcp-w` (or pointed to by `FBMCP_SRC`): `fbme`, `fbmp`, `fbma`, `fbmq`, and `fbmdr` (pinned in `.github/dependencies.env`, currently `v4.1.0`).
 - System `libzstd` at runtime for segment compression.
 - For `fbma` (API sources): `libcurl`. For `fbmq` (database sources): `libpq`, SQLite, DuckDB, MariaDB Connector/C, and unixODBC (on Ubuntu, `scripts/install-source-deps.sh` installs these).
 - Node.js when running release packaging (`scripts/package.sh` / `scripts/harden.mjs` / `scripts/verify-dist.mjs`).
