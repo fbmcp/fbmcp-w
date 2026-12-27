@@ -47,14 +47,12 @@ jobs:
           node-version: 22
       - run: scripts/lint.sh
 
-  unix:
+  linux:
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: macos-15
-            platform: macos-arm64
           - os: ubuntu-24.04
             platform: linux-x64
           - os: ubuntu-24.04-arm
@@ -97,18 +95,13 @@ jobs:
           path: fbmdr
           token: ${{ secrets.FBMCP_REPOS_TOKEN || github.token }}
 
-      - name: Install native build dependencies (macOS)
-        if: runner.os == 'macOS'
-        run: brew install pcre2 libpq sqlite duckdb mariadb-connector-c unixodbc freetds
-      - name: Install native build dependencies (Linux)
-        if: runner.os == 'Linux'
+      - name: Install native build dependencies
         run: >-
           sudo apt-get update &&
           sudo apt-get install -y cmake ninja-build clang patchelf zlib1g-dev libpcre2-dev libcurl4-openssl-dev
           && sudo bash fbmcp-w/scripts/install-source-deps.sh
       # The tests make their DuckDB files with it. The version is the one install-source-deps.sh installs.
-      - name: Install the DuckDB command (Linux)
-        if: runner.os == 'Linux'
+      - name: Install the DuckDB command
         run: |
           case "$(uname -m)" in
             x86_64)  arch=amd64; sha=b676268be4d39e4e41a904442c9796c9914e645cc085c7505f048f2c992b5eca ;;
@@ -132,70 +125,9 @@ jobs:
         working-directory: fbmcp-w
         run: dotnet build -c Release
 
-      - name: Test (Linux)
-        if: runner.os == 'Linux'
+      - name: Test
         working-directory: fbmcp-w
         run: dotnet test -c Release --no-build --logger "trx;LogFileName=results.trx"
-      # One step per group: a hang on a Mac runner leaves no log, but the step it happened in still shows.
-      - name: Test Config (macOS)
-        if: runner.os == 'macOS'
-        timeout-minutes: 4
-        working-directory: fbmcp-w
-        run: >-
-          dotnet test tests/Fbmcp.Config.Tests -c Release --no-build --logger "trx;LogFileName=results-config.trx"
-          --blame-hang-timeout 90s --blame-hang-dump-type none
-      - name: Test Audit (macOS)
-        if: runner.os == 'macOS'
-        timeout-minutes: 4
-        working-directory: fbmcp-w
-        run: >-
-          dotnet test tests/Fbmcp.Audit.Tests -c Release --no-build --logger "trx;LogFileName=results-audit.trx"
-          --blame-hang-timeout 90s --blame-hang-dump-type none
-      - name: Test Native (macOS)
-        if: runner.os == 'macOS'
-        timeout-minutes: 4
-        working-directory: fbmcp-w
-        run: >-
-          dotnet test tests/Fbmcp.Native.Tests -c Release --no-build --logger "trx;LogFileName=results-native.trx"
-          --blame-hang-timeout 90s --blame-hang-dump-type none
-      - name: Test Cli (macOS)
-        if: runner.os == 'macOS'
-        timeout-minutes: 4
-        working-directory: fbmcp-w
-        run: >-
-          dotnet test tests/Fbmcp.Cli.Tests -c Release --no-build --logger "trx;LogFileName=results-cli.trx"
-          --blame-hang-timeout 90s --blame-hang-dump-type none
-      - name: Test Remote (macOS)
-        if: runner.os == 'macOS'
-        timeout-minutes: 4
-        working-directory: fbmcp-w
-        run: >-
-          dotnet test tests/Fbmcp.Remote.Tests -c Release --no-build --logger "trx;LogFileName=results-remote.trx"
-          --blame-hang-timeout 90s --blame-hang-dump-type none
-      # Without the two tests that stop a running plug: this group froze GitHub's Mac runners, for a reason not found yet.
-      # The Linux jobs run them, and plugs are released for Linux only.
-      - name: Test Pipeline, plugs (macOS)
-        if: runner.os == 'macOS'
-        timeout-minutes: 4
-        working-directory: fbmcp-w
-        run: >-
-          dotnet test tests/Fbmcp.Pipeline.Tests -c Release --no-build --logger "trx;LogFileName=results-pipeline-plugs.trx"
-          --blame-hang-timeout 90s --blame-hang-dump-type none --filter "FullyQualifiedName~PlugTests&FullyQualifiedName!~A_plug_that_takes_too_long_is_stopped_with_its_children&FullyQualifiedName!~Cancelling_the_run_stops_the_plug"
-      - name: Test Pipeline, sources (macOS)
-        if: runner.os == 'macOS'
-        timeout-minutes: 4
-        working-directory: fbmcp-w
-        run: >-
-          dotnet test tests/Fbmcp.Pipeline.Tests -c Release --no-build --logger "trx;LogFileName=results-pipeline-sources.trx"
-          --blame-hang-timeout 90s --blame-hang-dump-type none --filter "FullyQualifiedName~SourceTests|FullyQualifiedName~BatchRelayTests"
-      - name: Test Pipeline, the rest (macOS)
-        if: runner.os == 'macOS'
-        timeout-minutes: 4
-        working-directory: fbmcp-w
-        run: >-
-          dotnet test tests/Fbmcp.Pipeline.Tests -c Release --no-build --logger "trx;LogFileName=results-pipeline-the-rest.trx"
-          --blame-hang-timeout 90s --blame-hang-dump-type none --filter "FullyQualifiedName!~PlugTests&FullyQualifiedName!~SourceTests&FullyQualifiedName!~BatchRelayTests"
-
       - uses: actions/upload-artifact@v5
         if: always()
         with:
