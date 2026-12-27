@@ -137,13 +137,15 @@ public sealed class BatchRelayTests
     /// Reads 200,000 rows (about 49 batches) through a relay whose first write holds until the queue is full and the
     /// read waits in Post, then ends with <paramref name="end"/>: the writer stops or fails while the read is blocked.
     /// </summary>
-    private static async Task<(FbmqStatus Status, int Posted, bool Refused, BatchRelay Relay)> ReadIntoHeldWriter(
+    private static async Task<(FbmqStatus Status, int Held, int Posted, bool Refused, BatchRelay Relay)> ReadIntoHeldWriter(
         Fixture f, Func<bool> end)
     {
         string db = Table(f, 200_000);
         using var hold = new ManualResetEventSlim(false);
-        var relay = new BatchRelay(_ =>
+        int held = 0; // What the first write took: one batch, or more when the writer thread started late.
+        var relay = new BatchRelay(batches =>
         {
+            Volatile.Write(ref held, batches.Count);
             hold.Wait();
             return end();
         });
@@ -159,17 +161,19 @@ public sealed class BatchRelayTests
             Interlocked.Increment(ref posted);
             return true;
         }));
-        // One batch in the writer and a full queue behind it: the next Post waits.
+        // The held write and a full queue behind it: the next Post waits.
         var waited = Stopwatch.StartNew();
-        while (Volatile.Read(ref posted) < BatchRelay.MaxBatches + 1 && waited.Elapsed < TimeSpan.FromSeconds(30))
+        while ((Volatile.Read(ref held) == 0 || Volatile.Read(ref posted) < BatchRelay.MaxBatches + Volatile.Read(ref held))
+            && waited.Elapsed < TimeSpan.FromSeconds(30))
         {
             await Task.Delay(10);
         }
         await Task.Delay(200);
-        Assert.Equal(BatchRelay.MaxBatches + 1, Volatile.Read(ref posted));
+        Assert.True(Volatile.Read(ref held) > 0, "the writer never started");
+        Assert.Equal(BatchRelay.MaxBatches + Volatile.Read(ref held), Volatile.Read(ref posted));
         hold.Set();
         FbmqStatus status = await read.WaitAsync(TimeSpan.FromSeconds(60));
-        return (status, posted, refused, relay);
+        return (status, held, posted, refused, relay);
     }
 
     [Fact]
@@ -177,7 +181,7 @@ public sealed class BatchRelayTests
     {
         using var f = new Fixture();
         int writes = 0;
-        (FbmqStatus status, int posted, bool refused, BatchRelay relay) = await ReadIntoHeldWriter(f, () =>
+        (FbmqStatus status, int held, int posted, bool refused, BatchRelay relay) = await ReadIntoHeldWriter(f, () =>
         {
             writes++;
             return false;
@@ -186,7 +190,7 @@ public sealed class BatchRelayTests
         {
             Assert.True(refused, "the read went on after the writer stopped");
             Assert.Equal(FbmqStatus.Cancelled, status);
-            Assert.Equal(BatchRelay.MaxBatches + 1, posted);
+            Assert.Equal(BatchRelay.MaxBatches + held, posted);
             Assert.False(relay.Complete());
             Assert.Equal(1, writes);
         }
@@ -196,13 +200,13 @@ public sealed class BatchRelayTests
     public async Task What_the_writer_throws_comes_back_from_complete()
     {
         using var f = new Fixture();
-        (FbmqStatus status, int posted, bool refused, BatchRelay relay) =
+        (FbmqStatus status, int held, int posted, bool refused, BatchRelay relay) =
             await ReadIntoHeldWriter(f, () => throw new InvalidDataException("the destination broke"));
         using (relay)
         {
             Assert.True(refused, "the read went on after the writer failed");
             Assert.Equal(FbmqStatus.Cancelled, status);
-            Assert.Equal(BatchRelay.MaxBatches + 1, posted);
+            Assert.Equal(BatchRelay.MaxBatches + held, posted);
             InvalidDataException e = Assert.Throws<InvalidDataException>(() => relay.Complete());
             Assert.Equal("the destination broke", e.Message);
         }

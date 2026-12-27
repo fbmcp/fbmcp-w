@@ -106,6 +106,19 @@ jobs:
           sudo apt-get update &&
           sudo apt-get install -y cmake ninja-build clang patchelf zlib1g-dev libpcre2-dev libcurl4-openssl-dev
           && sudo bash fbmcp-w/scripts/install-source-deps.sh
+      # The tests make their DuckDB files with it. The version is the one install-source-deps.sh installs.
+      - name: Install the DuckDB command (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          case "$(uname -m)" in
+            x86_64)  arch=amd64; sha=b676268be4d39e4e41a904442c9796c9914e645cc085c7505f048f2c992b5eca ;;
+            aarch64) arch=arm64; sha=84e37891fcc45c887e30220f51a4914995cd8174139e87f8efd311ac83c956a7 ;;
+          esac
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/duckdb.tar.gz" \
+            "https://github.com/duckdb/duckdb/releases/download/v2.0.1/duckdb-cli-linux-$arch.tar.gz"
+          echo "$sha  $RUNNER_TEMP/duckdb.tar.gz" | sha256sum -c -
+          sudo tar -xzf "$RUNNER_TEMP/duckdb.tar.gz" -C /usr/local/bin duckdb
+          duckdb --version
 
       - uses: actions/setup-dotnet@v4
         with:
