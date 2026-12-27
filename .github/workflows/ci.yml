@@ -132,9 +132,67 @@ jobs:
         working-directory: fbmcp-w
         run: dotnet build -c Release
 
-      - name: Test
+      - name: Test (Linux)
+        if: runner.os == 'Linux'
         working-directory: fbmcp-w
         run: dotnet test -c Release --no-build --logger "trx;LogFileName=results.trx"
+      # One step per group: a hang on a Mac runner leaves no log, but the step it happened in still shows.
+      - name: Test Config (macOS)
+        if: runner.os == 'macOS'
+        timeout-minutes: 4
+        working-directory: fbmcp-w
+        run: >-
+          dotnet test tests/Fbmcp.Config.Tests -c Release --no-build --logger "trx;LogFileName=results-config.trx"
+          --blame-hang-timeout 90s --blame-hang-dump-type none
+      - name: Test Audit (macOS)
+        if: runner.os == 'macOS'
+        timeout-minutes: 4
+        working-directory: fbmcp-w
+        run: >-
+          dotnet test tests/Fbmcp.Audit.Tests -c Release --no-build --logger "trx;LogFileName=results-audit.trx"
+          --blame-hang-timeout 90s --blame-hang-dump-type none
+      - name: Test Native (macOS)
+        if: runner.os == 'macOS'
+        timeout-minutes: 4
+        working-directory: fbmcp-w
+        run: >-
+          dotnet test tests/Fbmcp.Native.Tests -c Release --no-build --logger "trx;LogFileName=results-native.trx"
+          --blame-hang-timeout 90s --blame-hang-dump-type none
+      - name: Test Cli (macOS)
+        if: runner.os == 'macOS'
+        timeout-minutes: 4
+        working-directory: fbmcp-w
+        run: >-
+          dotnet test tests/Fbmcp.Cli.Tests -c Release --no-build --logger "trx;LogFileName=results-cli.trx"
+          --blame-hang-timeout 90s --blame-hang-dump-type none
+      - name: Test Remote (macOS)
+        if: runner.os == 'macOS'
+        timeout-minutes: 4
+        working-directory: fbmcp-w
+        run: >-
+          dotnet test tests/Fbmcp.Remote.Tests -c Release --no-build --logger "trx;LogFileName=results-remote.trx"
+          --blame-hang-timeout 90s --blame-hang-dump-type none
+      - name: Test Pipeline, plugs (macOS)
+        if: runner.os == 'macOS'
+        timeout-minutes: 4
+        working-directory: fbmcp-w
+        run: >-
+          dotnet test tests/Fbmcp.Pipeline.Tests -c Release --no-build --logger "trx;LogFileName=results-pipeline-plugs.trx"
+          --blame-hang-timeout 90s --blame-hang-dump-type none --filter "FullyQualifiedName~PlugTests"
+      - name: Test Pipeline, sources (macOS)
+        if: runner.os == 'macOS'
+        timeout-minutes: 4
+        working-directory: fbmcp-w
+        run: >-
+          dotnet test tests/Fbmcp.Pipeline.Tests -c Release --no-build --logger "trx;LogFileName=results-pipeline-sources.trx"
+          --blame-hang-timeout 90s --blame-hang-dump-type none --filter "FullyQualifiedName~SourceTests|FullyQualifiedName~BatchRelayTests"
+      - name: Test Pipeline, the rest (macOS)
+        if: runner.os == 'macOS'
+        timeout-minutes: 4
+        working-directory: fbmcp-w
+        run: >-
+          dotnet test tests/Fbmcp.Pipeline.Tests -c Release --no-build --logger "trx;LogFileName=results-pipeline-the-rest.trx"
+          --blame-hang-timeout 90s --blame-hang-dump-type none --filter "FullyQualifiedName!~PlugTests&FullyQualifiedName!~SourceTests&FullyQualifiedName!~BatchRelayTests"
 
       - uses: actions/upload-artifact@v5
         if: always()
