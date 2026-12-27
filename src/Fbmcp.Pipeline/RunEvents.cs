@@ -16,7 +16,7 @@ public static class RunEventTypes
     public const string FileFinished = "file.finished";
     public const string RunFinished = "run.finished";
 
-    /// <summary>A run not started from a work item reported its result to fbmcp-c; <c>error</c> is set when that failed (docs/features/run-report.md).</summary>
+    /// <summary>A run not started from a work item reported its result to fbmcp-c; <c>error</c> is set when that failed.</summary>
     public const string RunReported = "run.reported";
 }
 

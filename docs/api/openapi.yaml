@@ -1,4 +1,4 @@
-# The remote API that fbmcp-w calls (docs/plan.md, section 6).
+# The remote API that fbmcp-w calls.
 # fbmcp-w only makes outbound calls; the API never calls fbmcp-w (Q1).
 # This file is the contract the separate API implementation must follow.
 openapi: 3.1.0

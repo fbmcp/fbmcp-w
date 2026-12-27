@@ -18,7 +18,7 @@ internal sealed record Fc2Columns(
 internal sealed record EncodedSegment(byte[] Meta, Fc2Columns Fc2, int Rows);
 
 /// <summary>
-/// Encodes fbmp's records into segments (fbmcp-c docs/segment-format.md): up to 1,000 rows of one file and one UTC day as
+/// Encodes fbmp's records into segments: up to 1,000 rows of one file and one UTC day as
 /// columns compressed into FC2\0 per-column sections with dictionary-encoded dims, typed float64 columns, and numeric
 /// zone maps. Alongside the columns it keeps the skip index (value sets) and per-minute rollups. Not thread-safe.
 /// </summary>

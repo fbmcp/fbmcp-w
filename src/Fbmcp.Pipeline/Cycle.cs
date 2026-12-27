@@ -15,7 +15,7 @@ using Fbmcp.Config.Validation;
 
 namespace Fbmcp.Pipeline;
 
-/// <summary>Event types of a cycle (docs/features/cycles-and-backups.md). The cycle id stands in the run id's place.</summary>
+/// <summary>Event types of a cycle. The cycle id stands in the run id's place.</summary>
 public static class CycleEventTypes
 {
     public const string CycleStarted = "cycle.started";
@@ -123,7 +123,7 @@ public sealed record CycleResult
 public sealed partial class CycleJsonContext : JsonSerializerContext;
 
 /// <summary>
-/// Runs a cycle (docs/features/cycles-and-backups.md): every workflow on the archives, one run each with the same
+/// Runs a cycle: every workflow on the archives, one run each with the same
 /// cycle id, then each archive is copied or moved to the backup folder. The copy is checked against
 /// the SHA-256 recorded when the archive was analyzed before a move deletes the original. Like a
 /// run, a cycle never throws for bad inputs or library errors; only the audit trail can stop it.

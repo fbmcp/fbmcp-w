@@ -8,7 +8,7 @@ using Fbmcp.Config.Validation;
 
 namespace Fbmcp.Config.Tests;
 
-/// <summary>The rules section of a workflow (docs/features/rules.md).</summary>
+/// <summary>The rules section of a workflow.</summary>
 public sealed class RuleConfigTests : IDisposable
 {
     private readonly TestFiles _files = new();

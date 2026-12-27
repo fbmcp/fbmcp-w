@@ -9,7 +9,7 @@ using System.Text.Json.Serialization;
 namespace Fbmcp.Config.Model;
 
 /// <summary>
-/// Business rules on a workflow (docs/features/rules.md): counts, durations and sequences of step lines, found
+/// Business rules on a workflow: counts, durations and sequences of step lines, found
 /// next to the main filter. Null when the workflow has none, so its hash stays as before.
 /// </summary>
 public sealed record RulesConfig
@@ -106,7 +106,7 @@ public sealed record RuleCaptureConfig
 }
 
 /// <summary>
-/// A condition rule (docs/features/rules.md): one case per stretch of time in which a value stays past its limit.
+/// A condition rule: one case per stretch of time in which a value stays past its limit.
 /// fbmcp-c evaluates it on the stored rows, so it covers past data and spans runs.
 /// </summary>
 public sealed record ConditionRuleConfig

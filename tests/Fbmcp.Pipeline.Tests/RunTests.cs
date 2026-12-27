@@ -77,7 +77,7 @@ public sealed class RunTests : IDisposable
             Assert.Equal(expected, Assert.Single(r.Files).Sha256);
             Assert.False(Directory.Exists(Path.Combine(r.RunDirectory, "extracted")), "extracted files must be deleted");
         }
-        // Decoded bytes are hashed only when audit asks: it cost 6.7 µs per stored row (docs/performance/avoided-work.md).
+        // Decoded bytes are hashed only when audit asks: it cost 6.7 µs per stored row.
         RunResult plain = _fx.Run(_fx.Workflow("""{ "match": { "extensions": [".log"], "recursive": true }, "strategy": "callback" }"""), [zip]);
         Assert.Null(Assert.Single(plain.Files).Sha256);
     }

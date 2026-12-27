@@ -8,8 +8,8 @@ using System.Text.Json.Nodes;
 namespace Fbmcp.Remote;
 
 /// <summary>
-/// The work items this agent finished, so a work id never runs twice, also across restarts
-/// (docs/features/remote-agent.md). One small file per work id under <c>&lt;workDir&gt;/remote/work/</c>.
+/// The work items this agent finished, so a work id never runs twice, also across restarts.
+/// One small file per work id under <c>&lt;workDir&gt;/remote/work/</c>.
 /// </summary>
 public sealed class WorkLedger
 {

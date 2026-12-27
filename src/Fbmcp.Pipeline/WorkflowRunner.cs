@@ -15,7 +15,7 @@ using Fbmdr;
 namespace Fbmcp.Pipeline;
 
 /// <summary>
-/// Runs a workflow: fbme extracts, fbmp parses, fbmdr reports, all streaming (docs/data-flow.md).
+/// Runs a workflow: fbme extracts, fbmp parses, fbmdr reports, all streaming.
 /// Load the native libraries first (<see cref="Fbmcp.Native.NativeLibraries.Initialize"/>).
 /// A run never throws for a problem with its inputs or the libraries: the result says what happened.
 /// Only an observer that cannot record the start or the end of the run (the audit trail) makes it throw,
@@ -31,7 +31,7 @@ public static class WorkflowRunner
     /// <summary>
     /// Runs a workflow and returns its result; bad input and library errors make a failed result, not an exception.
     /// Throws <see cref="SourceBusyException"/>, before any run begins, when the workflow's source is being read by
-    /// another run (docs/features/sources.md).
+    /// another run.
     /// </summary>
     public static RunResult Run(RunRequest request, CancellationToken cancellationToken = default)
     {
@@ -47,7 +47,7 @@ public static class WorkflowRunner
         }
         if (workflow.Source is not null)
         {
-            // An API or a database instead of archives (docs/features/sources.md).
+            // An API or a database instead of archives.
             return SourceRunner.Run(request, workflow, cancellationToken);
         }
 
@@ -127,7 +127,7 @@ public static class WorkflowRunner
                     plugins.Add(FbmpPluginRegistry.Acquire(request.Workflow.ResolvePath(plugin)));
                 }
 
-                // Shared by every run of the process and sized from one CPU budget (docs/performance/shared-native-contexts.md); never disposed here.
+                // Shared by every run of the process and sized from one CPU budget; never disposed here.
                 // Plain files and workbooks never reach fbme, so they need no fbme license.
                 FbmeContext? fbme = workflow.Extract.Kind.IsArchive()
                     ? SharedContexts.ForFbme(NativeMapping.ToFbmeContextOptions(workflow.Extract.Context), request.FbmeLicensePath)
@@ -135,10 +135,10 @@ public static class WorkflowRunner
                 using var cancel = new FbmeCancelToken();
                 FbmpContext fbmp = SharedContexts.ForFbmp(NativeMapping.ToFbmpContextOptions(workflow.Parse.Context), request.FbmpLicensePath);
                 using FbmpFilter? filter = NativeMapping.CompileFilter(workflow.Parse.Filter);
-                // Rule steps are fbmp tags, tested next to the filter (docs/features/rules.md).
+                // Rule steps are fbmp tags, tested next to the filter.
                 using RuleTags ruleTags = NativeMapping.CompileRuleTags(workflow.Rules);
                 // The sandbox runs an explain session: every record kept, one probe per filter condition. Production
-                // never does (RunRequest.Sandbox is internal; docs/features/sandbox.md).
+                // never does (RunRequest.Sandbox is internal).
                 using Sandbox.FilterExplainer? explainer = request.Sandbox is null ? null : Sandbox.FilterExplainer.Build(workflow.Parse.Filter);
                 Dictionary<string, string> parserSettings = NativeMapping.ParserSettings(workflow.Extract, workflow.Parse);
                 using FbmpSession session = explainer is null

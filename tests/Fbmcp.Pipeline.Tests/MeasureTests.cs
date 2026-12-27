@@ -7,7 +7,7 @@ using Fbmcp.Pipeline.Measures;
 
 namespace Fbmcp.Pipeline.Tests;
 
-/// <summary>Dataset measures (docs/features/measures.md). The sketch JSON here is also asserted by fbmcp-c's copy.</summary>
+/// <summary>Dataset measures. The sketch JSON here is also asserted by fbmcp-c's copy.</summary>
 public sealed class MeasureTests
 {
     /// <summary>1..65, 0, -1 and -100 in buckets.</summary>

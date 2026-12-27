@@ -10,7 +10,7 @@ using Fbmcp.Config.Model;
 namespace Fbmcp.Config.Validation;
 
 /// <summary>
-/// What a workflow may do on an instance in remote mode (docs/features/workflow-policy.md). Workflow configs come
+/// What a workflow may do on an instance in remote mode. Workflow configs come
 /// from the API there, so a config must not be able to load code, read secrets from the environment, write files
 /// anywhere, send rows to any host or read any API or database. The instance config, which only the machine's operator
 /// writes, lists what is allowed: <c>runtime.allowedPlugins</c>, <c>allowedEnv</c>, <c>allowedOutputRoots</c>,

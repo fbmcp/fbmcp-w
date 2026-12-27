@@ -27,7 +27,7 @@ public sealed record NativeVersionsDto
     public string? Fbmdr { get; set; }
     public string? FbmdrFeatures { get; set; }
 
-    /// <summary>What the agent keeps (docs/features/remote-agent.md): the portal's Coverage page shows it.</summary>
+    /// <summary>What the agent keeps: the portal's Coverage page shows it.</summary>
     public AgentStorageDto? Storage { get; set; }
 }
 
@@ -85,6 +85,11 @@ public sealed record AgentRegistration
     public AgentLicensesDto? Licenses { get; set; }
 }
 
+public sealed record AgentWorkflowList
+{
+    public IReadOnlyList<string> Workflows { get; set; } = [];
+}
+
 public sealed record WorkItem
 {
     public string WorkId { get; set; } = "";
@@ -116,7 +121,7 @@ public sealed record Lease
     public bool CancelRequested { get; set; }
 }
 
-/// <summary>The run that is about to read a workflow's source (docs/features/sources.md).</summary>
+/// <summary>The run that is about to read a workflow's source.</summary>
 public sealed record SourceLeaseRequest
 {
     public string RunId { get; set; } = "";
@@ -182,6 +187,7 @@ public sealed record AuditBatchResult
 [JsonSerializable(typeof(ModuleLicenseDto))]
 [JsonSerializable(typeof(AgentLicensesDto))]
 [JsonSerializable(typeof(AgentRegistration))]
+[JsonSerializable(typeof(AgentWorkflowList))]
 [JsonSerializable(typeof(WorkItem))]
 [JsonSerializable(typeof(ClaimRequest))]
 [JsonSerializable(typeof(RenewRequest))]

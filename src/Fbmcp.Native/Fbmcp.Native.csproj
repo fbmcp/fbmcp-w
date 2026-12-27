@@ -10,7 +10,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- Each library's C# binding lives in its own repo (docs/features/native-interop.md). -->
+    <!-- Each library's C# binding lives in its own repo. -->
     <ProjectReference Include="$(FbmcpSrc)/fbme/bindings/csharp/Fbme/Fbme.csproj" />
     <ProjectReference Include="$(FbmcpSrc)/fbmp/bindings/csharp/Fbmp/Fbmp.csproj" />
     <ProjectReference Include="$(FbmcpSrc)/fbma/bindings/csharp/Fbma/Fbma.csproj" />

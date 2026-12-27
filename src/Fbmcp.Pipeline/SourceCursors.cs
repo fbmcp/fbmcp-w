@@ -8,7 +8,7 @@ using System.Text.Json;
 namespace Fbmcp.Pipeline;
 
 /// <summary>
-/// Where a source run keeps the cursor it reads after next time (docs/features/sources.md). A run claims the source
+/// Where a source run keeps the cursor it reads after next time. A run claims the source
 /// before it reads: the claim carries the stored cursor and, in remote mode, a read lease, so two agents never read
 /// the same source at once. A cursor belongs to one source: its fingerprint says which, and a cursor of another
 /// fingerprint is never used, so a changed source starts from the beginning instead of skipping records.

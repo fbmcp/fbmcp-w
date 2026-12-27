@@ -35,7 +35,7 @@ internal sealed class ReportPlan : IDisposable
         IReadOnlyList<string> reportAttrs = ReportColumns.Attributes(workflow.Report);
         IReadOnlyList<string>? derivedNames = deriveEngine?.Names;
         string fbmdrConfig = NativeMapping.ToFbmdrConfig(workflow.Report, request.Workflow.ResolvePath, standardColumns: true, derivedNames);
-        // Rows for fbmcp-c travel as segments; fbmdr keeps the other destinations (docs/features/segments.md).
+        // Rows for fbmcp-c travel as segments; fbmdr keeps the other destinations.
         if (request.ReportRun && request.Sandbox is null) RunReport = Segments.SegmentRoute.Runs(fbmdrConfig);
         (Segments.SegmentTarget? segmentTarget, string? otherReporters) = Segments.SegmentRoute.Split(fbmdrConfig);
         _segmentTarget = segmentTarget;
@@ -55,7 +55,7 @@ internal sealed class ReportPlan : IDisposable
             Categories = new CategoryAggregator(workflow.Categories.Entries);
             RuleCollector = workflow.Rules is { Entries.Count: > 0 } ruleConfig ? new RuleCollector(ruleConfig) : null;
             IReadOnlyList<string> allAttrs = [.. reportAttrs, .. (derivedNames ?? []), .. Categories.Names];
-            // Measures go to fbmcp-c next to the segments; the sandbox sends nothing (docs/features/measures.md).
+            // Measures go to fbmcp-c next to the segments; the sandbox sends nothing.
             Measures.MeasureAggregator? measures = request.Sandbox is null
                 ? Measures.MeasureAggregator.For(workflow.Dataset, allAttrs) : null;
             if (measures is not null && segmentTarget is null)
@@ -81,7 +81,7 @@ internal sealed class ReportPlan : IDisposable
     public CategoryAggregator Categories { get; }
     public RuleCollector? RuleCollector { get; }
 
-    /// <summary>Where the finished run goes (docs/features/run-report.md), or null.</summary>
+    /// <summary>Where the finished run goes, or null.</summary>
     public Segments.SegmentTarget? RunReport { get; }
 
     /// <summary>
@@ -107,7 +107,7 @@ internal sealed class ReportPlan : IDisposable
         RulesResult? rules = null;
         if (RuleCollector is not null)
         {
-            // Rules see every step line only now: instances never span runs (docs/features/rules.md).
+            // Rules see every step line only now: instances never span runs.
             RuleOutputs ruleOutputs = RuleOutputs.Evaluate(RuleCollector);
             rules = new RulesResult
             {
@@ -117,7 +117,7 @@ internal sealed class ReportPlan : IDisposable
                     : WorkflowRunner.ToReportResult(RuleReport.WriteRows(_ruleRowsConfig, _row, ruleOutputs.Instances, _request.FbmdrLicensePath)),
                 SummaryReport = _ruleSummaryConfig is null ? null
                     : WorkflowRunner.ToReportResult(RuleReport.WriteSummary(_ruleSummaryConfig, _row, ruleOutputs.Summary, _request.FbmdrLicensePath)),
-                // Rule rows go to fbmcp-c with the match rows, as rule segments (docs/features/rules.md).
+                // Rule rows go to fbmcp-c with the match rows, as rule segments.
                 Segments = _segmentTarget is null || ruleOutputs.Instances.Count == 0 ? null
                     : WorkflowRunner.ToReporterResult("fbmcp-c rule segments",
                         Segments.RuleSegmentEncoder.Send(_segmentTarget, _row, ruleOutputs.Instances, _workflow.Parse.DecimalComma())),

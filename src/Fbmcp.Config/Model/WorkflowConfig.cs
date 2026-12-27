@@ -308,7 +308,7 @@ public sealed record SummaryConfig
 }
 
 /// <summary>
-/// The shape of a workflow's data (docs/features/datasets.md). fbmcp-w checks it; fbmcp-c and the portal read it.
+/// The shape of a workflow's data. fbmcp-w checks it; fbmcp-c and the portal read it.
 /// Null when the workflow has none, so its hash stays as before.
 /// </summary>
 public sealed record DatasetConfig
@@ -526,7 +526,7 @@ public sealed record DeriveDateDiffConfig
 }
 
 /// <summary>
-/// An API, a database or a plug as the workflow's input (docs/features/sources.md). parse.filter and rules still apply;
+/// An API, a database or a plug as the workflow's input. parse.filter and rules still apply;
 /// extract and terminal are not used, and parse.parser only by a plug, whose CSV files fbmp parses.
 /// </summary>
 public sealed record SourceConfig

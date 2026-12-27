@@ -77,7 +77,7 @@ public sealed record SandboxResult
 
 /// <summary>
 /// Runs a workflow on one uploaded file or paste, through the production <see cref="WorkflowRunner"/>, without
-/// leaving anything behind (docs/features/sandbox.md). What touches the outside world is swapped: every reporter
+/// leaving anything behind. What touches the outside world is swapped: every reporter
 /// becomes a file in the run folder, inputs are confined to it, parse plugins are refused, the observer is in
 /// memory, and fbmp runs an explain session so every line gets a verdict.
 /// </summary>

@@ -61,7 +61,7 @@ internal static class RuleReport
     private static readonly JsonWriterOptions Options = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     /// <summary>
-    /// A rule row: the first step's line as a detail row (docs/features/bridge.md), plus
+    /// A rule row: the first step's line as a detail row, plus
     /// <c>rule</c>, <c>outcome</c>, <c>failed_step</c>, <c>end_ts</c>, <c>duration_ms</c>, <c>open_ms</c>, and in <c>attrs</c> each
     /// seen step's time from the start, file, line and text, and the captures.
     /// </summary>

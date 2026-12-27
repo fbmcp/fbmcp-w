@@ -13,7 +13,7 @@
 #   curl   -> the http reporter in fbmdr, linked statically
 # Without them fbmp has no regex filters and fbmdr no http reporter; the script warns.
 #
-# NOT YET VERIFIED: fbme and fbmp have not compiled their Windows code yet (docs/features/deployment.md).
+# NOT YET VERIFIED: fbme and fbmp have not compiled their Windows code yet.
 $ErrorActionPreference = 'Stop'
 
 $root = Split-Path -Parent $PSScriptRoot

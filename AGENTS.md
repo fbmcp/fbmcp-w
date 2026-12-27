@@ -9,6 +9,7 @@ Mandatory rules for agents working in `/Users/ioannis/Documents/GitHub/fbmcp-w`.
 3. **Keep `index.md` current.** Whenever you add, rename, or remove any Markdown document in the repository, update [index.md](./index.md) in the same change.
 4. **Keep `README.md` flat.** `README.md` contains only a short overview, prerequisites, build/test/packaging commands, and a link to [index.md](./index.md). Put detailed architecture and feature documentation under `docs/`.
 5. **Writing style.** Use direct, technical, plain English. Avoid marketing language and rhetorical filler (do not use "not only ... but also ...", "seamlessly", "leverages", "empowers", or similar phrasing).
+6. **No documents in code comments.** Never name, link to, or cite a documentation file (`*.md`) in a code comment, docstring, or configuration-file comment. Write the reason in the comment itself. When you edit a comment that names one, remove the reference. Files the program reads or packages at run time are not documentation files.
 
 ## Licensing and Integrity Protection
 

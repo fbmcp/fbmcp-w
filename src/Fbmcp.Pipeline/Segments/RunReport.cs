@@ -10,7 +10,7 @@ using System.Text.Json;
 namespace Fbmcp.Pipeline.Segments;
 
 /// <summary>
-/// Reports a finished run to fbmcp-c's <c>POST /ingest/runs</c> (docs/features/run-report.md), once, after the run's rows,
+/// Reports a finished run to fbmcp-c's <c>POST /ingest/runs</c>, once, after the run's rows,
 /// segments and snapshot call. For runs that no work item started; fbmcp-c would otherwise keep them at status running.
 /// fbmcp-c stores it idempotently, so a failed request is sent again with the same body.
 /// </summary>
@@ -53,7 +53,7 @@ internal static class RunReport
             j.WriteEndObject();
             if (result.Source is { } src)
             {
-                // What the source read (docs/features/sources.md); the name never holds a query string or a password.
+                // What the source read; the name never holds a query string or a password.
                 j.WriteStartObject("source"u8);
                 j.WriteString("kind"u8, src.Kind);
                 j.WriteString("name"u8, src.Name);

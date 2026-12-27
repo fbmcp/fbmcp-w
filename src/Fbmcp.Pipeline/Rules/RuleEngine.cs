@@ -6,7 +6,7 @@ using Fbmcp.Config.Model;
 
 namespace Fbmcp.Pipeline.Rules;
 
-/// <summary>How a rule instance ended (docs/features/rules.md).</summary>
+/// <summary>How a rule instance ended.</summary>
 [JsonConverter(typeof(JsonStringEnumConverter<RuleOutcome>))]
 public enum RuleOutcome
 {
@@ -54,7 +54,7 @@ internal sealed class RuleInstance
 }
 
 /// <summary>
-/// Turns a rule's step lines into instances (docs/features/rules.md, "Matching semantics"). The lines of each key are
+/// Turns a rule's step lines into instances. The lines of each key are
 /// evaluated in time order; an instance waits for its required steps in turn, marks expected steps seen and forbidden
 /// steps failed inside the window before the next required step, and times out after <c>within</c>.
 /// </summary>

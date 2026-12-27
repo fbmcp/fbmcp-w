@@ -31,7 +31,7 @@ internal sealed class SegmentReportException : IOException
 }
 
 /// <summary>
-/// Sends one run's segments to fbmcp-c (docs/features/segments.md): each segment is compressed with zstd-1 on the thread
+/// Sends one run's segments to fbmcp-c: each segment is compressed with zstd-1 on the thread
 /// pool, up to <see cref="SegmentsPerRequest"/> segments make one request, and a request leaves after at most
 /// <see cref="FlushAfter"/> so a quiet workflow's rows still show up quickly. Requests in flight are capped for the
 /// whole process (a fixed number of credits), and each run holds at most a few waiting, so memory is a sum of

@@ -13,7 +13,7 @@ using Fbmcp.Config.Validation;
 namespace Fbmcp.Pipeline;
 
 /// <summary>
-/// Reads each workflow source on its schedule (<c>source.schedule</c>, docs/features/sources.md). Apart
+/// Reads each workflow source on its schedule (<c>source.schedule</c>). Apart
 /// from cycles: a source has no archives to back up. Each read takes a run slot (a plug only once it has fetched);
 /// a source is never read twice at once. When a source was read last comes from its cursor, so a restart keeps the schedule.
 /// </summary>

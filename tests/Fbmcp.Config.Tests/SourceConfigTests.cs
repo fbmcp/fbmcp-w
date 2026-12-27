@@ -7,7 +7,7 @@ using Fbmcp.Config.Validation;
 
 namespace Fbmcp.Config.Tests;
 
-/// <summary>The source section of a workflow and the instance settings for sources (docs/features/sources.md).</summary>
+/// <summary>The source section of a workflow and the instance settings for sources.</summary>
 public sealed class SourceConfigTests : IDisposable
 {
     private readonly TestFiles _files = new();

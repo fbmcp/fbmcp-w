@@ -72,7 +72,7 @@ public sealed record AgentContext
     /// <summary>Operational log lines (not the audit trail).</summary>
     public TextWriter? Log { get; init; }
 
-    /// <summary>Scheduled cycles on cycle.inputDir (docs/features/cycles-and-backups.md), if the instance has them. Each takes a run slot.</summary>
+    /// <summary>Scheduled cycles on cycle.inputDir, if the instance has them. Each takes a run slot.</summary>
     public CycleScheduler? Cycles { get; init; }
 
     /// <summary>Optional hot-reloaded check of the fbmcp-w license before polling/claiming work.</summary>
@@ -91,7 +91,7 @@ public sealed record AgentContext
 
     public string? FbmqLicensePath { get; init; }
 
-    /// <summary>Scheduled reads of workflow sources (docs/features/sources.md). Each takes a run slot.</summary>
+    /// <summary>Scheduled reads of workflow sources. Each takes a run slot.</summary>
     public SourceScheduler? Sources { get; init; }
 }
 
@@ -128,7 +128,7 @@ public sealed class DuplicateAgentException : Exception
 }
 
 /// <summary>
-/// <c>fbmcp serve</c> (docs/features/remote-agent.md): registers with the API, syncs the configs, long-polls for
+/// <c>fbmcp serve</c>: registers with the API, syncs the configs, long-polls for
 /// work, claims each item, runs it under a renewed lease, streams its events and result, and sends
 /// the audit trail. Only outbound calls. A work id never runs twice. If the audit trail cannot
 /// be written, the service stops.
@@ -145,6 +145,7 @@ public sealed class AgentService : IDisposable
     private readonly CancellationTokenSource _fatal = new();
     private Exception? _fatalError;
     private bool _reachable = true;
+    private volatile string[] _workflows;
 
     public AgentService(AgentContext context)
     {
@@ -152,6 +153,7 @@ public sealed class AgentService : IDisposable
         _ctx = context;
         _instance = context.Instance.Resolved ?? throw new ArgumentException("The instance config has errors.", nameof(context));
         AgentId = _instance.InstanceId ?? throw new ArgumentException("instanceId is required.", nameof(context));
+        _workflows = [.. _instance.Remote.Workflows];
         _store = new WorkflowStore(context.Instance.ResolvePath(_instance.WorkflowsDir));
         AuditEvents.RecordRevisions(_store, context.Trail);
         _sync = new ConfigSync(
@@ -424,9 +426,9 @@ public sealed class AgentService : IDisposable
     {
         DateTimeOffset started = DateTimeOffset.UtcNow;
         string workDir = _ctx.Instance.ResolvePath(_instance.Runtime.WorkDir);
-        if (!_instance.Remote.Workflows.Contains(item.WorkflowId, StringComparer.Ordinal))
+        if (!_workflows.Contains(item.WorkflowId, StringComparer.Ordinal))
         {
-            return Rejected(runId, AgentId, item.WorkflowId, workDir, started, $"workflow '{item.WorkflowId}' is not served by this agent (remote.workflows)");
+            return Rejected(runId, AgentId, item.WorkflowId, workDir, started, $"workflow '{item.WorkflowId}' is not served by this agent");
         }
 
         var options = new LoadOptions { Environment = _ctx.Environment, Sets = item.Sets };
@@ -475,7 +477,7 @@ public sealed class AgentService : IDisposable
             FbmaLicensePath = _ctx.FbmaLicensePath,
             FbmqLicensePath = _ctx.FbmqLicensePath,
             Runtime = _instance.Runtime,
-            // In remote mode fbmcp-c keeps the cursor and the read lease (docs/features/sources.md).
+            // In remote mode fbmcp-c keeps the cursor and the read lease.
             Cursors = new RemoteCursorStore(_ctx.Api, _ctx.Log),
             Api = ApiCredential.From(_ctx.Instance),
         };
@@ -574,10 +576,40 @@ public sealed class AgentService : IDisposable
         return JsonSerializer.Deserialize(File.ReadAllText(path), PipelineJsonContext.Default.RunRecord)?.Result;
     }
 
-    /// <summary>Syncs every workflow in remote.workflows. Failures are recorded by the sync and logged.</summary>
+    /// <summary>Refreshes assigned workflows from the server (when supported) and syncs every assigned workflow.</summary>
     public async Task SyncAllAsync(CancellationToken ct)
     {
-        foreach (string id in _instance.Remote.Workflows)
+        try
+        {
+            if (await _ctx.Api.GetAssignedWorkflowsAsync(AgentId, ct).ConfigureAwait(false) is { } assigned)
+            {
+                string[] next = [.. assigned.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
+                HashSet<string> keep = new(next, StringComparer.Ordinal);
+                foreach (string existing in _store.ListIds())
+                {
+                    if (!keep.Contains(existing))
+                    {
+                        try
+                        {
+                            string path = _store.PathOf(existing);
+                            if (File.Exists(path)) File.Delete(path);
+                            Log($"unassigned {existing}: removed local workflow file");
+                        }
+                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+                        {
+                            Log($"unassigned {existing}: could not remove local file: {ex.Message}");
+                        }
+                    }
+                }
+                _workflows = next;
+            }
+        }
+        catch (RemoteApiException ex)
+        {
+            Log($"sync workflows list: {ex.Message}");
+        }
+
+        foreach (string id in _workflows)
         {
             try
             {
@@ -680,7 +712,7 @@ public sealed class AgentService : IDisposable
             Native = _ctx.Versions is { } v
                 ? new NativeVersionsDto { Fbme = v.Fbme, Fbmp = v.Fbmp, Fbmdr = v.Fbmdr, FbmdrFeatures = v.FbmdrFeatures, Storage = await StorageAsync(ct).ConfigureAwait(false) }
                 : new NativeVersionsDto { Storage = await StorageAsync(ct).ConfigureAwait(false) },
-            Workflows = _instance.Remote.Workflows,
+            Workflows = _workflows,
             MaxConcurrentRuns = _instance.Runtime.MaxConcurrentRuns,
             Licenses = _ctx.GetLicenses?.Invoke(),
         };

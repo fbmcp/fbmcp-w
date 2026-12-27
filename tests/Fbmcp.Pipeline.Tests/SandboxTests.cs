@@ -12,7 +12,7 @@ using Xunit;
 
 namespace Fbmcp.Pipeline.Tests;
 
-/// <summary>The sandbox (docs/features/sandbox.md): the production runner, nothing left behind, a verdict per line.</summary>
+/// <summary>The sandbox: the production runner, nothing left behind, a verdict per line.</summary>
 public sealed class SandboxTests : IDisposable
 {
     private readonly Fixture _fx = new();

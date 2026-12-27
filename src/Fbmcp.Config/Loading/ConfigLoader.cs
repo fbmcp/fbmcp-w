@@ -56,7 +56,7 @@ public sealed class LoadedConfig<T> where T : class
     /// <summary>The effective config with references replaced. Use it to run; never log it.</summary>
     public T? Resolved { get; internal set; }
 
-    /// <summary>Canonical JSON of <see cref="Config"/> (docs/features/configuration.md).</summary>
+    /// <summary>Canonical JSON of <see cref="Config"/>.</summary>
     public string? Canonical { get; internal set; }
 
     public string? Hash { get; internal set; }

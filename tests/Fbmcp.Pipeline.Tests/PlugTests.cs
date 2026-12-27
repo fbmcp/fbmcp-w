@@ -8,7 +8,7 @@ using Fbmcp.Config.Model;
 
 namespace Fbmcp.Pipeline.Tests;
 
-/// <summary>Sources of kind plug (docs/features/plugs.md), with shell scripts as plugs.</summary>
+/// <summary>Sources of kind plug, with shell scripts as plugs.</summary>
 public sealed class PlugTests
 {
     private const string Csv = "ts,level,msg\n2026-12-01,sale,a\n2026-12-01,sale,\"b, c\"\n2026-12-02,sale,d\n";

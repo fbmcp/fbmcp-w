@@ -12,7 +12,7 @@ namespace Fbmcp.Pipeline;
 /// One columnar batch of records, whichever native library produced it: fbmp (files), fbma (APIs) or fbmq
 /// (databases). They share one column layout, so the view holds the raw column pointers. Everything after parsing
 /// (segments, the fbmdr bridge, summaries, categories, measures, rules and the sandbox) reads records only through
-/// this view (docs/features/record-batches.md).
+/// this view.
 /// </summary>
 /// <remarks>
 /// A plain struct with inlined members, so reading a column costs the same as reading the native view.

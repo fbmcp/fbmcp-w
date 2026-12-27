@@ -187,7 +187,7 @@ public static partial class ConfigValidator
     }
 
     /// <summary>
-    /// The dataset block (docs/features/datasets.md). A personal field must be a report attribute, because fbmcp-c can
+    /// The dataset block. A personal field must be a report attribute, because fbmcp-c can
     /// mask only the values it gets as attributes (in the attributes and in the raw line), and it must never be counted:
     /// a category, a summary group or a rule capture would copy its values where nothing masks them.
     /// </summary>
@@ -431,7 +431,7 @@ public static partial class ConfigValidator
         }
     }
 
-    /// <summary>An http reporter whose URL path ends in /ingest/rows: fbmcp-c's (docs/features/segments.md).</summary>
+    /// <summary>An http reporter whose URL path ends in /ingest/rows: fbmcp-c's.</summary>
     /// <summary>The row's terminal, as a key field.</summary>
     public const string KeySource = "@source";
 
@@ -477,7 +477,7 @@ public static partial class ConfigValidator
     }
 
     /// <summary>
-    /// <c>dataset.dedupe</c> (docs/features/datasets.md): fbmcp-c keeps each row once and computes the totals from the rows
+    /// <c>dataset.dedupe</c>: fbmcp-c keeps each row once and computes the totals from the rows
     /// it stores, so every field the totals read must reach it, and the rows must go to fbmcp-c.
     /// </summary>
     private static void ValidateDedupe(Collector v, WorkflowConfig c, DatasetConfig d, HashSet<string> available)
@@ -512,7 +512,7 @@ public static partial class ConfigValidator
 
     /// <summary>
     /// Plain files and workbooks are read by fbmcp-w, not fbme: archive settings do not apply, and a
-    /// workbook's sheets reach fbmp as CSV that fbmcp-w writes (docs/features/extraction.md).
+    /// workbook's sheets reach fbmp as CSV that fbmcp-w writes.
     /// </summary>
     private static void ValidateInputKind(Collector v, ExtractConfig e, ParseConfig resolved, TerminalConfig t)
     {
@@ -649,7 +649,7 @@ public static partial class ConfigValidator
     }
 
     /// <summary>
-    /// The xml parser's paths (fbmp docs/features/parsers.md, xml): record_path is required, and each inherited
+    /// The xml parser's paths: record_path is required, and each inherited
     /// path is an ancestor of the records. fbmp refuses the session otherwise, so the error comes here first.
     /// </summary>
     private static void ValidateXmlSettings(Collector v, Dictionary<string, string> settings)

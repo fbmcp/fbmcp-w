@@ -8,8 +8,8 @@ using Fbmcp.Config.Model;
 namespace Fbmcp.Pipeline;
 
 /// <summary>
-/// Reads the day of a written date by the same rules as fbmp reads the row's time (fbmp docs/features/parsers.md,
-/// Timestamps): <c>parse.settings.date_order</c> says whether the day or the month comes first, and without it a date
+/// Reads the day of a written date by the same rules as fbmp reads the row's time:
+/// <c>parse.settings.date_order</c> says whether the day or the month comes first, and without it a date
 /// that could be either, such as <c>02/11/2026</c>, is refused instead of guessed. The day is the one written; a time
 /// or zone after it does not move it.
 /// </summary>

@@ -6,7 +6,7 @@ using System.Text.Json.Serialization;
 
 namespace Fbmcp.Pipeline.Sandbox;
 
-/// <summary>The sandbox's stdin request and stdout result (docs/features/sandbox.md).</summary>
+/// <summary>The sandbox's stdin request and stdout result.</summary>
 [JsonSourceGenerationOptions(
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,

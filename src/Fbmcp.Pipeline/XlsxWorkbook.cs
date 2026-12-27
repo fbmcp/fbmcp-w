@@ -13,7 +13,7 @@ internal sealed record XlsxSheet(string Name, string Part);
 
 /// <summary>
 /// Reads an Excel workbook (.xlsx, Office Open XML) and writes each worksheet as CSV, for
-/// extract.kind xlsx (docs/features/extraction.md). Only cell values are read: the cached
+/// extract.kind xlsx. Only cell values are read: the cached
 /// value of a formula, the text of a shared or inline string, TRUE or FALSE, an error's text.
 /// Numbers with a date format become ISO 8601 text. Blank rows are left out; the first row
 /// left is the header, and every row has at least as many fields as the header.

@@ -5,7 +5,7 @@ using Fbmcp.Config.Model;
 
 namespace Fbmcp.Pipeline.Measures;
 
-/// <summary>One measure of one group: what fbmcp-c stores in <c>run_measures</c> (docs/features/measures.md).</summary>
+/// <summary>One measure of one group: what fbmcp-c stores in <c>run_measures</c>.</summary>
 /// <param name="Day">The UTC day ("yyyy-MM-dd"), or "" for rows without a time.</param>
 /// <param name="Dimension">The dimension, <see cref="MeasureAggregator.Source"/>, or "" for every row.</param>
 /// <param name="Value">The dimension's value; "" for every row, or when a row has no value.</param>
@@ -18,7 +18,7 @@ public sealed record MeasureRow(
 
 /// <summary>
 /// Adds up a dataset's measures per UTC day and per value of each dimension, one dimension at a time, plus a group of
-/// every row (docs/features/measures.md). Every value is kept: nothing is capped or folded into "other". Memory stays
+/// every row. Every value is kept: nothing is capped or folded into "other". Memory stays
 /// bounded because the groups are handed to <see cref="OnFlush"/> whenever their estimated size passes
 /// <see cref="FlushBytes"/>; fbmcp-c merges groups it sees more than once. The size is estimated, not measured: a fixed
 /// cost per group and per measure, plus one per value or bucket a sketch holds, so groups with many different numbers

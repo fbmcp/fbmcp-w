@@ -3,7 +3,7 @@
 
 namespace Fbmcp.Cli;
 
-/// <summary>Process exit codes (docs/features/cli.md).</summary>
+/// <summary>Process exit codes.</summary>
 public static class ExitCodes
 {
     public const int Ok = 0;

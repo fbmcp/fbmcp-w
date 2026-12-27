@@ -12,7 +12,7 @@ namespace Fbmcp.Pipeline;
 
 /// <summary>
 /// The report stage. Rows bound for fbmcp-c are encoded as segments straight from fbmp's batches and sent by
-/// <see cref="SegmentSender"/> (docs/features/segments.md); rows for any other destination still go to an fbmdr context as
+/// <see cref="SegmentSender"/>; rows for any other destination still go to an fbmdr context as
 /// NDJSON, which reads on its own thread. <see cref="Write"/> may be called from any thread.
 /// </summary>
 internal sealed class ReportSink : IDisposable
@@ -50,9 +50,9 @@ internal sealed class ReportSink : IDisposable
     /// <param name="attributes">The attributes a row keeps (<c>report.attributes</c>).</param>
     /// <param name="fbmdrLicensePath">fbmdr's license file, or null to let fbmdr find its own.</param>
     /// <param name="rules">Buffers the rule step lines, when the workflow has rules. Records kept only for a rule step
-    /// (tag mask bit 0 clear) go only there: they are not rows and are not counted (docs/features/rules.md).</param>
-    /// <param name="measures">Adds up the dataset's measures, sent to fbmcp-c next to the segments
-    /// (docs/features/measures.md). Only used with <paramref name="segments"/>.</param>
+    /// (tag mask bit 0 clear) go only there: they are not rows and are not counted.</param>
+    /// <param name="measures">Adds up the dataset's measures, sent to fbmcp-c next to the segments.
+    /// Only used with <paramref name="segments"/>.</param>
     public ReportSink(
         string? fbmdrConfig, BridgeConfig bridge, RowContext? row = null, SummaryAggregator? summary = null,
         SegmentTarget? segments = null, IReadOnlyList<string>? attributes = null, CategoryAggregator? categories = null,

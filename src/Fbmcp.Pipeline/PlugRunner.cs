@@ -12,7 +12,7 @@ using Fbmcp.Config.Model;
 
 namespace Fbmcp.Pipeline;
 
-/// <summary>What fbmcp-w writes to a plug's standard input: one JSON document (docs/features/plugs.md).</summary>
+/// <summary>What fbmcp-w writes to a plug's standard input: one JSON document.</summary>
 public sealed record PlugRequest
 {
     public const int CurrentProtocol = 1;
@@ -74,8 +74,8 @@ public sealed record OriginalFile
 }
 
 /// <summary>
-/// Starts a plug, a separate program that fetches data from one website or service, and checks what it hands back
-/// (docs/features/plugs.md). The program comes from the instance's <c>runtime.plugs</c>, never from a workflow. It gets
+/// Starts a plug, a separate program that fetches data from one website or service, and checks what it hands back.
+/// The program comes from the instance's <c>runtime.plugs</c>, never from a workflow. It gets
 /// no variable of this process's environment, so it cannot read the agent's token or audit key, and it is stopped with
 /// its children when the run is cancelled or takes too long.
 /// </summary>

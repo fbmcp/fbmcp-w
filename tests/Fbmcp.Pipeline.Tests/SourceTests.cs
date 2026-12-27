@@ -10,7 +10,7 @@ using Fbmcp.Config.Model;
 
 namespace Fbmcp.Pipeline.Tests;
 
-/// <summary>Workflows that read a source instead of archives (docs/features/sources.md).</summary>
+/// <summary>Workflows that read a source instead of archives.</summary>
 public sealed class SourceTests
 {
     private static LoadedConfig<WorkflowConfig> SourceWorkflow(Fixture f, string source, string id = "src", string filter = "",

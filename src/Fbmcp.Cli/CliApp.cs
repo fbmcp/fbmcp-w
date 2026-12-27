@@ -154,7 +154,7 @@ public static class CliApp
         private const int MaxSandboxRequest = 1 << 20;
 
         /// <summary>
-        /// Runs a workflow on one file for the sandbox (docs/features/sandbox.md): the config comes on stdin, the
+        /// Runs a workflow on one file for the sandbox: the config comes on stdin, the
         /// file is in &lt;dir&gt;/input/, the result goes to stdout as JSON. Writes nothing outside &lt;dir&gt;: no audit
         /// trail, no run folder, no reporter of the config. Meant to be started by fbmcp-c, one process per run.
         /// </summary>

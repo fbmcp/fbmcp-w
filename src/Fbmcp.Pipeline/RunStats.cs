@@ -7,7 +7,7 @@ using System.Text.Json.Nodes;
 namespace Fbmcp.Pipeline;
 
 /// <summary>
-/// What a run cost, in the keys the portal reads from <c>run.result</c> (<c>result.stats.*</c>, docs/features/run-stats.md).
+/// What a run cost, in the keys the portal reads from <c>run.result</c> (<c>result.stats.*</c>).
 /// CPU and memory are the whole fbmcp-w process while the run was going, so runs that overlap share them.
 /// </summary>
 public sealed record RunStats

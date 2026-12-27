@@ -12,7 +12,7 @@ using Fbmcp.Native;
 namespace Fbmcp.Pipeline;
 
 /// <summary>
-/// One fbme and one fbmp context per distinct set of options, shared by every run of the process (docs/performance/shared-native-contexts.md).
+/// One fbme and one fbmp context per distinct set of options, shared by every run of the process.
 /// Both libraries document their contexts as thread-safe and meant to be reused; a context per run gave every run
 /// its own thread pool sized to the whole machine, and four runs at once peaked above the host's cores. Shared
 /// contexts are sized from one CPU budget, so the agent stays inside it by construction, and more cores give more
@@ -38,7 +38,7 @@ internal static class SharedContexts
 
     /// <summary>
     /// The shared fbme context. Unset options follow the budget: threads and archives in flight equal the budgeted
-    /// cores (one archive per core keeps the decoders busy, docs/performance/shared-native-contexts.md), and the CPU share is the budget's.
+    /// cores (one archive per core keeps the decoders busy), and the CPU share is the budget's.
     /// </summary>
     public static FbmeContext ForFbme(FbmeContextOptions o, string? licensePath = null)
     {

@@ -6,7 +6,7 @@ using Fbmcp.Config.Model;
 
 namespace Fbmcp.Pipeline;
 
-/// <summary>What a file in the input folder is, from its first bytes (docs/features/cycles-and-backups.md).</summary>
+/// <summary>What a file in the input folder is, from its first bytes.</summary>
 public enum InputType
 {
     /// <summary>A zip archive (<c>PK</c>) that is not a workbook.</summary>

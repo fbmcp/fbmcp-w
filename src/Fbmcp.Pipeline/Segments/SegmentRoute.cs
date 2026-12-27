@@ -7,8 +7,8 @@ using System.Text.RegularExpressions;
 namespace Fbmcp.Pipeline.Segments;
 
 /// <summary>
-/// Picks the row reporters that send to fbmcp-c and routes them through segments instead of fbmdr's JSON
-/// (docs/features/segments.md). A reporter is fbmcp-c's when it is an http reporter whose URL path ends in /ingest/rows;
+/// Picks the row reporters that send to fbmcp-c and routes them through segments instead of fbmdr's JSON.
+/// A reporter is fbmcp-c's when it is an http reporter whose URL path ends in /ingest/rows;
 /// fbmdr keeps every other reporter, so user-defined destinations still get JSON.
 /// </summary>
 internal static partial class SegmentRoute
@@ -47,8 +47,8 @@ internal static partial class SegmentRoute
 
     /// <summary>
     /// Where a finished run is reported: /ingest/runs next to the last reporter to fbmcp-c's /ingest/rows, with its bearer
-    /// token. Null without such a reporter or without a token, so an agent that is not remote-enabled reports nothing
-    /// (docs/features/run-report.md). FBMCP_SEGMENTS does not matter: the rows may travel as JSON, the report is the same.
+    /// token. Null without such a reporter or without a token, so an agent that is not remote-enabled reports nothing.
+    /// FBMCP_SEGMENTS does not matter: the rows may travel as JSON, the report is the same.
     /// </summary>
     public static SegmentTarget? Runs(string fbmdrConfig)
     {
@@ -70,7 +70,7 @@ internal static partial class SegmentRoute
         return null;
     }
 
-    /// <summary>fbmcp-c's /ingest/measures next to its /ingest/segments, with the same token (docs/features/measures.md).</summary>
+    /// <summary>fbmcp-c's /ingest/measures next to its /ingest/segments, with the same token.</summary>
     public static SegmentTarget Measures(SegmentTarget segments)
     {
         string path = segments.Url.AbsolutePath.TrimEnd('/');

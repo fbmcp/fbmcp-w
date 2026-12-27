@@ -5,7 +5,7 @@ using System.Globalization;
 
 namespace Fbmcp.Pipeline;
 
-/// <summary>What the backup folder holds, as the agent reports it to fbmcp-c (docs/features/cycles-and-backups.md).</summary>
+/// <summary>What the backup folder holds, as the agent reports it to fbmcp-c.</summary>
 public sealed record BackupUsage(int Archives, long Bytes);
 
 /// <summary>Measures and prunes the backup folder: <c>&lt;dir&gt;/&lt;yyyy-MM-dd&gt;/&lt;cycleId&gt;/</c> and <c>&lt;dir&gt;/failed/&lt;yyyy-MM-dd&gt;/...</c>.</summary>

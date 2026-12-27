@@ -110,7 +110,7 @@ public static class NativeValidator
     }
 
     /// <summary>
-    /// fbmp's parser registry is process-wide (docs/features/native-interop.md), so two workflows must not
+    /// fbmp's parser registry is process-wide, so two workflows must not
     /// bring different plugins that add the same parser name.
     /// </summary>
     public static IReadOnlyList<ConfigIssue> ValidatePluginConflicts(IEnumerable<LoadedConfig<WorkflowConfig>> workflows)

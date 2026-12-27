@@ -6,7 +6,7 @@ using Fbmcp.Config.Model;
 
 namespace Fbmcp.Pipeline.Rules;
 
-/// <summary>One line that matched at least one step of a rule (docs/features/rules.md).</summary>
+/// <summary>One line that matched at least one step of a rule.</summary>
 internal sealed class RuleHit
 {
     /// <summary>The correlation key's values, joined.</summary>

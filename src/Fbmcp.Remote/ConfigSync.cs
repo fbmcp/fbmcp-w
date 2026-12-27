@@ -39,7 +39,7 @@ public sealed record SyncResult(string WorkflowId, SyncOutcome Outcome, string? 
 }
 
 /// <summary>
-/// Keeps local workflow files in step with the remote API (docs/features/config-sync.md). The remote is the only
+/// Keeps local workflow files in step with the remote API. The remote is the only
 /// source: configs are stored in the portal, and the agent never sends one (an agent token must not be able to change
 /// what other agents run). Per workflow it remembers the hash it last took (the base, in
 /// <c>history/&lt;id&gt;.sync.json</c>). When the remote differs, it is pulled; a local change since the base is kept

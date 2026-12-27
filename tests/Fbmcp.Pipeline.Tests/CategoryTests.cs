@@ -7,7 +7,7 @@ using Fbmcp.Config.Model;
 
 namespace Fbmcp.Pipeline.Tests;
 
-/// <summary>Workflow-defined categories counted per UTC day (docs/features/categories.md).</summary>
+/// <summary>Workflow-defined categories counted per UTC day.</summary>
 public sealed class CategoryTests : IDisposable
 {
     private const string Pattern = "%{ts:iso8601} [%{level}] %{thread} %{logger}: %{msg}";
@@ -114,7 +114,7 @@ public sealed class CategoryTests : IDisposable
 
         RunResult r = Run(wf, zip);
 
-        // No cap and no "other" bucket (docs/features/categories.md).
+        // No cap and no "other" bucket.
         Assert.Equal(200, r.Categories.Count);
         Assert.All(r.Categories, c => Assert.Equal(1, c.Matched));
         Assert.DoesNotContain(r.Categories, c => c.Value == "other");

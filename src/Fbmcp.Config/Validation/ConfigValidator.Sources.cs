@@ -6,7 +6,7 @@ using Fbmcp.Config.Model;
 
 namespace Fbmcp.Config.Validation;
 
-/// <summary>Checks of workflow sources and of the instance's source settings (docs/features/sources.md).</summary>
+/// <summary>Checks of workflow sources and of the instance's source settings.</summary>
 public static partial class ConfigValidator
 {
     /// <summary>The database drivers fbmcp-w accepts. fbmq may have more; these are the ones it was tested with.</summary>

@@ -8,7 +8,7 @@ using Fbmcp.Config.Model;
 namespace Fbmcp.Config.Native;
 
 /// <summary>
-/// The columns fbmcp-w puts on every report row (docs/features/bridge.md, docs/features/summaries.md), and the fbmdr
+/// The columns fbmcp-w puts on every report row, and the fbmdr
 /// configs that carry them. The bridge writes the values; this class names where they are.
 /// </summary>
 public static class ReportColumns
@@ -51,7 +51,7 @@ public static class ReportColumns
     /// <summary>The summary's own value columns, after the group columns.</summary>
     public static IReadOnlyList<string> SummaryValues { get; } = ["matched", "first_ts", "last_ts"];
 
-    /// <summary>A rule row's own value columns, after the standard columns (docs/features/rules.md).</summary>
+    /// <summary>A rule row's own value columns, after the standard columns.</summary>
     public static IReadOnlyList<string> RuleRowValues { get; } = ["rule", "outcome", "failed_step", "end_ts", "duration_ms", "open_ms"];
 
     /// <summary>The columns each step of a rule adds to its rows: <c>&lt;step&gt;_ms</c>, …</summary>

@@ -15,7 +15,7 @@ using Fbmq;
 namespace Fbmcp.Pipeline;
 
 /// <summary>
-/// Runs a workflow whose input is a source (docs/features/sources.md): fbma reads an API, fbmq a database, or fbmp the
+/// Runs a workflow whose input is a source: fbma reads an API, fbmq a database, or fbmp the
 /// CSV files a plug fetched (<see cref="PlugRunner"/>), and every batch goes to the same report path as parsed files
 /// (<see cref="ReportPlan"/>). A read that is cut short is
 /// a failed run, and only a succeeded run moves the cursor, after every record was delivered.

@@ -31,7 +31,7 @@ public sealed record RunRequest
     /// <summary>A run id to use instead of a new one.</summary>
     public string? RunId { get; init; }
 
-    /// <summary>The instance id, reported on every row (docs/features/bridge.md).</summary>
+    /// <summary>The instance id, reported on every row.</summary>
     public string InstanceId { get; init; } = "";
 
     /// <summary>The cycle this run belongs to; empty for a single run.</summary>
@@ -42,12 +42,12 @@ public sealed record RunRequest
 
     /// <summary>
     /// In remote mode, the agent's credential for fbmcp-c. It is attached to the http reporters that send to fbmcp-c,
-    /// so workflow configs never name the token (docs/features/workflow-policy.md).
+    /// so workflow configs never name the token.
     /// </summary>
     public ApiCredential? Api { get; init; }
 
     /// <summary>
-    /// Send the finished run to fbmcp-c's <c>/ingest/runs</c> (docs/features/run-report.md). For runs that no work item
+    /// Send the finished run to fbmcp-c's <c>/ingest/runs</c>. For runs that no work item
     /// started (cycles, <c>fbmcp run</c>): a work item's result goes through <c>run.result</c> instead.
     /// </summary>
     public bool ReportRun { get; init; }
@@ -63,7 +63,7 @@ public sealed record RunRequest
     public string? FbmqLicensePath { get; init; }
 
     /// <summary>
-    /// The instance's runtime settings that source runs need: the proxy for API sources (docs/features/sources.md).
+    /// The instance's runtime settings that source runs need: the proxy for API sources.
     /// Null: no proxy.
     /// </summary>
     public RuntimeConfig? Runtime { get; init; }
@@ -85,7 +85,7 @@ public sealed record RunRequest
 
     /// <summary>
     /// Set by <see cref="Sandbox.SandboxRunner"/> only: an fbmp explain session and a supplied machine name.
-    /// Internal, so no other caller (the CLI's run, the agent) can turn it on (docs/features/sandbox.md).
+    /// Internal, so no other caller (the CLI's run, the agent) can turn it on.
     /// </summary>
     internal SandboxHooks? Sandbox { get; init; }
 }
@@ -137,7 +137,7 @@ public sealed record ArchiveResult
     public string? Terminal { get; init; }
 }
 
-/// <summary>How an archive's terminal was found (docs/features/terminals.md).</summary>
+/// <summary>How an archive's terminal was found.</summary>
 public sealed record TerminalResult
 {
     public string Archive { get; init; } = "";
@@ -158,7 +158,7 @@ public sealed record TerminalResult
     public string? Error { get; init; }
 }
 
-/// <summary>One group of the summary (docs/features/summaries.md).</summary>
+/// <summary>One group of the summary.</summary>
 public sealed record SummaryRow
 {
     /// <summary>The group columns and their values, in summary.groupBy order.</summary>
@@ -172,7 +172,7 @@ public sealed record SummaryRow
     public long? LastTs { get; init; }
 }
 
-/// <summary>One category value on one UTC day (docs/features/categories.md).</summary>
+/// <summary>One category value on one UTC day.</summary>
 public sealed record CategoryRow
 {
     /// <summary>The category name (one entry of the workflow's <c>categories.entries</c>).</summary>
@@ -192,7 +192,7 @@ public sealed record CategoryRow
 }
 
 /// <summary>
-/// One rule's instances with one outcome, on one terminal and UTC day (docs/features/rules.md). Durations are whole
+/// One rule's instances with one outcome, on one terminal and UTC day. Durations are whole
 /// milliseconds; they are set only for outcomes that have a duration (completed, failed).
 /// </summary>
 public sealed record RuleSummaryRow
@@ -224,7 +224,7 @@ public sealed record RuleSummaryRow
     public long LastTs { get; init; }
 }
 
-/// <summary>A sparse duration histogram: bucket indexes ascending and their counts (docs/features/rules.md).</summary>
+/// <summary>A sparse duration histogram: bucket indexes ascending and their counts.</summary>
 public sealed record RuleSketch(IReadOnlyList<int> B, IReadOnlyList<long> N);
 
 /// <summary>One rule's counters for a run.</summary>
@@ -254,7 +254,7 @@ public sealed record RuleCounters
     public long Truncated { get; init; }
 }
 
-/// <summary>The rules' results of a run (docs/features/rules.md).</summary>
+/// <summary>The rules' results of a run.</summary>
 public sealed record RulesResult
 {
     public IReadOnlyList<RuleCounters> Rules { get; init; } = [];
@@ -283,7 +283,7 @@ public sealed record FileResult
     public string Method { get; init; } = "";
     public FileRoute Route { get; init; }
 
-    /// <summary>SHA-256 of the file's bytes, when they passed through fbmcp-w (docs/features/extraction.md).</summary>
+    /// <summary>SHA-256 of the file's bytes, when they passed through fbmcp-w.</summary>
     public string? Sha256 { get; init; }
 
     /// <summary>fbme's status for the file.</summary>
@@ -349,7 +349,7 @@ public sealed record RunResult
     public IReadOnlyList<FileResult> Files { get; init; } = [];
     public ReportResult? Report { get; init; }
 
-    /// <summary>What the run cost: files, records, size, rows, time, rows per second, CPU and memory (docs/features/run-stats.md).</summary>
+    /// <summary>What the run cost: files, records, size, rows, time, rows per second, CPU and memory.</summary>
     public RunStats? Stats { get; init; }
 
     /// <summary>Each archive's terminal and where it came from.</summary>
@@ -375,7 +375,7 @@ public sealed record RunResult
 
     public IReadOnlyList<string> Warnings { get; init; } = [];
 
-    /// <summary>What a source run read (docs/features/sources.md). Null for archives and files.</summary>
+    /// <summary>What a source run read. Null for archives and files.</summary>
     public SourceResult? Source { get; init; }
 }
 

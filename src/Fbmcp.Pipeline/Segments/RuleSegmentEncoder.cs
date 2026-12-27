@@ -10,8 +10,8 @@ using Fbmcp.Pipeline.Rules;
 namespace Fbmcp.Pipeline.Segments;
 
 /// <summary>
-/// Encodes one rule's instances as rule segments (fbmcp-c docs/segment-format.md): one row per instance, the first step's
-/// line, with the rule row columns as attributes (docs/features/rules.md). The layout is the match segments' FC2\0
+/// Encodes one rule's instances as rule segments: one row per instance, the first step's
+/// line, with the rule row columns as attributes. The layout is the match segments' FC2\0
 /// layout, every value stored as text; the metadata ends with the rule section: per minute of the first step and outcome, the
 /// instances, and the durations' count, sum, minimum, maximum and sketch buckets. The rule's name travels in the request
 /// header, so a request holds one rule.

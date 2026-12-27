@@ -11,7 +11,7 @@ using Fbmcp.Pipeline.Segments;
 namespace Fbmcp.Pipeline.Measures;
 
 /// <summary>
-/// Sends measure rows to fbmcp-c's <c>/ingest/measures</c> (docs/features/measures.md): JSON
+/// Sends measure rows to fbmcp-c's <c>/ingest/measures</c>: JSON
 /// <c>{"request": n, "rows": [...]}</c>, at most <see cref="RowsPerRequest"/> rows a request. A failed request is retried
 /// with the same number, which fbmcp-c de-duplicates, because it adds each request to what it holds. Sends on the
 /// caller's thread: a flush is rare, and the run's rows wait for it.

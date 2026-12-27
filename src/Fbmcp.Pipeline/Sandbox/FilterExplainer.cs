@@ -10,8 +10,8 @@ namespace Fbmcp.Pipeline.Sandbox;
 
 /// <summary>
 /// Splits <c>parse.filter</c> into its conditions (the leaves of the config tree, in config order), so an fbmp
-/// explain session can test each one as a probe, and then says which condition rejected a record
-/// (docs/features/sandbox.md). The tree is the user's config, not fbmp's compiled form, so the answer points at
+/// explain session can test each one as a probe, and then says which condition rejected a record.
+/// The tree is the user's config, not fbmp's compiled form, so the answer points at
 /// the field the user wrote. Sandbox only.
 /// </summary>
 internal sealed class FilterExplainer : IDisposable

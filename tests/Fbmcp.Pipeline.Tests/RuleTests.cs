@@ -8,7 +8,7 @@ using Fbmcp.Pipeline.Rules;
 
 namespace Fbmcp.Pipeline.Tests;
 
-/// <summary>The rule engine on hand-made step lines (docs/features/rules.md, "Matching semantics").</summary>
+/// <summary>The rule engine on hand-made step lines.</summary>
 public sealed class RuleEngineTests
 {
     private static readonly FileSource Src = new("a.zip", "", "logs/app.log", "T42");
@@ -153,7 +153,7 @@ public sealed class RuleEngineTests
     }
 }
 
-/// <summary>The duration sketch's buckets and percentiles (docs/features/rules.md).</summary>
+/// <summary>The duration sketch's buckets and percentiles.</summary>
 public sealed class DurationSketchTests
 {
     /// <summary>Golden vectors: also checked by fbmcp-c's implementation.</summary>
@@ -214,7 +214,7 @@ public sealed class DurationSketchTests
     }
 }
 
-/// <summary>Rules in a whole run: step lines from fbmp tags, rule rows and summaries (docs/features/rules.md).</summary>
+/// <summary>Rules in a whole run: step lines from fbmp tags, rule rows and summaries.</summary>
 public sealed class RuleRunTests : IDisposable
 {
     private readonly Fixture _fx = new();
@@ -231,7 +231,7 @@ public sealed class RuleRunTests : IDisposable
         return sb.Append("}\n").ToString();
     }
 
-    /// <summary>The example of docs/features/rules.md.</summary>
+    /// <summary>Three payments: 7 is approved, 8 ends after a printer error, and 9 never ends.</summary>
     private static readonly string PaymentLog =
         Line("10:00:00", "PAYMENT START", "7", amount: "20")
         + Line("10:00:01", "PAYMENT START", "8", amount: "5")

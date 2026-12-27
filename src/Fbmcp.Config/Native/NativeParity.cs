@@ -4,7 +4,7 @@
 namespace Fbmcp.Config.Native;
 
 /// <summary>
-/// How each native setting is reached (docs/features/native-interop.md): either a config key,
+/// How each native setting is reached: either a config key,
 /// or the reason fbmcp-w sets it itself. Tests check that every field the ABI probe lists
 /// is here and that every config key exists in the model.
 /// </summary>

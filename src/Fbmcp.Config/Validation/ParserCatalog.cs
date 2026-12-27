@@ -9,7 +9,7 @@ namespace Fbmcp.Config.Validation;
 /// </summary>
 public static class ParserCatalog
 {
-    /// <summary>How a parser reads its timestamps (fbmp docs/features/parsers.md, Timestamps).</summary>
+    /// <summary>How a parser reads its timestamps.</summary>
     public static IReadOnlyList<string> TimeKeys { get; } = ["time_format", "date_order", "time_zone"];
 
     /// <summary>The date orders fbmp accepts for "date_order".</summary>

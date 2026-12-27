@@ -9,7 +9,7 @@ using Fbmq;
 
 namespace Fbmcp.Config.Native;
 
-/// <summary>Workflow sources to fbma and fbmq (docs/features/sources.md).</summary>
+/// <summary>Workflow sources to fbma and fbmq.</summary>
 public static partial class NativeMapping
 {
     private static readonly FilterOps<FbmaFilter> FbmaOps = new(

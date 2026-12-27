@@ -9,7 +9,7 @@ namespace Fbmcp.Config.Loading;
 /// <summary>
 /// The agent's own credential for fbmcp-c, attached by fbmcp-w to every http reporter that sends to fbmcp-c
 /// (same scheme, host and port as <c>remote.baseUrl</c>). Workflow configs come from the API, so they never name the
-/// token: the workflow policy refuses <c>${env:FBMCP_API_TOKEN}</c> (docs/features/workflow-policy.md).
+/// token: the workflow policy refuses <c>${env:FBMCP_API_TOKEN}</c>.
 /// </summary>
 public sealed record ApiCredential(Uri BaseUrl, RemoteAuthType Type, string HeaderName, string Token)
 {

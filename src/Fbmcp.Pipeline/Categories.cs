@@ -13,7 +13,7 @@ using Fbmdr;
 namespace Fbmcp.Pipeline;
 
 /// <summary>
-/// Counts workflow-defined categories (docs/features/categories.md) while the records stream to their
+/// Counts workflow-defined categories while the records stream to their
 /// destinations. A category's value is a parsed attribute, or a regex on it; it is counted per UTC day.
 /// Not thread-safe: the report sink calls it under its own lock.
 /// </summary>

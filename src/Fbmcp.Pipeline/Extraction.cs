@@ -31,7 +31,7 @@ internal readonly record struct FileKey(string Archive, string InnerArchive, str
 }
 
 /// <summary>
-/// Extracts and parses the run's archives with one of the strategies (docs/features/extraction.md),
+/// Extracts and parses the run's archives with one of the strategies,
 /// and hands every file's records to the report sink as soon as the file is parsed.
 /// </summary>
 internal sealed class Extraction

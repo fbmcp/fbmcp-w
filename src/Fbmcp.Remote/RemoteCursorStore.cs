@@ -6,7 +6,7 @@ using Fbmcp.Pipeline;
 namespace Fbmcp.Remote;
 
 /// <summary>
-/// Source cursors kept in fbmcp-c (docs/features/sources.md). A claim takes the source's read lease and renews it at
+/// Source cursors kept in fbmcp-c. A claim takes the source's read lease and renews it at
 /// a third of its length while the run reads; saving the cursor ends the lease, and so does disposing an unsaved
 /// claim. fbmcp-c is the only store: a local file could be ahead of it or behind it.
 /// </summary>

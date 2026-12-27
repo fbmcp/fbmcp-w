@@ -9,7 +9,7 @@ namespace Fbmcp.Config.Model;
 
 /// <summary>
 /// What a run's inputs are: archives fbme opens, or (<c>file</c>, <c>xlsx</c>) files fbmcp-w reads
-/// itself (docs/features/extraction.md).
+/// itself.
 /// </summary>
 [JsonConverter(typeof(JsonStringEnumConverter<ArchiveKind>))]
 public enum ArchiveKind
@@ -27,7 +27,7 @@ public enum ArchiveKind
     [JsonStringEnumMemberName("xlsx")] Xlsx,
 }
 
-/// <summary>What one row of a workflow is (docs/features/datasets.md). The portal picks its charts by it.</summary>
+/// <summary>What one row of a workflow is. The portal picks its charts by it.</summary>
 [JsonConverter(typeof(JsonStringEnumConverter<DatasetShape>))]
 public enum DatasetShape
 {
@@ -41,7 +41,7 @@ public enum DatasetShape
     [JsonStringEnumMemberName("measurements")] Measurements,
 }
 
-/// <summary>What a field of a dataset is for (docs/features/datasets.md).</summary>
+/// <summary>What a field of a dataset is for.</summary>
 [JsonConverter(typeof(JsonStringEnumConverter<FieldRole>))]
 public enum FieldRole
 {
@@ -127,7 +127,7 @@ public static class ArchiveKinds
     public static bool IsArchive(this ArchiveKind kind) => kind is not (ArchiveKind.File or ArchiveKind.Xlsx);
 }
 
-/// <summary>How extracted bytes reach fbmp. <c>auto</c> picks per file (docs/features/extraction.md).</summary>
+/// <summary>How extracted bytes reach fbmp. <c>auto</c> picks per file.</summary>
 [JsonConverter(typeof(JsonStringEnumConverter<ExtractStrategy>))]
 public enum ExtractStrategy
 {
@@ -215,7 +215,7 @@ public enum RemoteAuthType
     [JsonStringEnumMemberName("apiKey")] ApiKey,
 }
 
-/// <summary>What a cycle does with the analyzed archives (docs/features/cycles-and-backups.md).</summary>
+/// <summary>What a cycle does with the analyzed archives.</summary>
 [JsonConverter(typeof(JsonStringEnumConverter<BackupMode>))]
 public enum BackupMode
 {
@@ -223,7 +223,7 @@ public enum BackupMode
     [JsonStringEnumMemberName("move")] Move,
 }
 
-/// <summary>Where a workflow finds the terminal of an archive (docs/features/terminals.md).</summary>
+/// <summary>Where a workflow finds the terminal of an archive.</summary>
 [JsonConverter(typeof(JsonStringEnumConverter<TerminalSource>))]
 public enum TerminalSource
 {
@@ -259,7 +259,7 @@ public enum TerminalFileEncoding
 }
 
 /// <summary>
-/// What a business rule measures (docs/features/rules.md). Counting lines is not a rule: the main filter, the summary
+/// What a business rule measures. Counting lines is not a rule: the main filter, the summary
 /// and the categories already count.
 /// </summary>
 [JsonConverter(typeof(JsonStringEnumConverter<RuleKind>))]
@@ -383,7 +383,7 @@ public enum RuleImpactKind
     [JsonStringEnumMemberName("change")] Change,
 }
 
-/// <summary>What a workflow's source is (docs/features/sources.md).</summary>
+/// <summary>What a workflow's source is.</summary>
 [JsonConverter(typeof(JsonStringEnumConverter<SourceKind>))]
 public enum SourceKind
 {
@@ -393,7 +393,7 @@ public enum SourceKind
     /// <summary>A database, read by fbmq.</summary>
     [JsonStringEnumMemberName("db")] Db,
 
-    /// <summary>A website or service with its own way in, fetched by a plug: a separate program (docs/features/plugs.md).</summary>
+    /// <summary>A website or service with its own way in, fetched by a plug: a separate program.</summary>
     [JsonStringEnumMemberName("plug")] Plug,
 }
 

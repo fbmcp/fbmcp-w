@@ -5,7 +5,7 @@ using Fbmcp.Pipeline;
 
 namespace Fbmcp.Remote.Tests;
 
-/// <summary>Source cursors and read leases kept in fbmcp-c (docs/features/sources.md).</summary>
+/// <summary>Source cursors and read leases kept in fbmcp-c.</summary>
 public sealed class SourceCursorTests : IDisposable
 {
     private readonly RemoteFixture _fx = new();

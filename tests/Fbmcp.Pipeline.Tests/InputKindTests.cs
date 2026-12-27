@@ -6,7 +6,7 @@ using System.Text;
 
 namespace Fbmcp.Pipeline.Tests;
 
-/// <summary>extract.kind file and xlsx: inputs fbme never reads (docs/features/extraction.md).</summary>
+/// <summary>extract.kind file and xlsx: inputs fbme never reads.</summary>
 public sealed class InputKindTests : IDisposable
 {
     private readonly Fixture _fx = new();

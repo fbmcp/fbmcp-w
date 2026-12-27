@@ -4,8 +4,8 @@
 namespace Fbmcp.Pipeline.Rules;
 
 /// <summary>
-/// A histogram of durations from which percentiles can be read within 1%, and which can be merged by adding counts
-/// (docs/features/rules.md). Bucket <c>i</c> holds whole milliseconds <c>ms</c> with
+/// A histogram of durations from which percentiles can be read within 1%, and which can be merged by adding counts.
+/// Bucket <c>i</c> holds whole milliseconds <c>ms</c> with
 /// <c>floor(ln(ms) / ln(1.02)) == i</c>; durations under 1 ms go to bucket -1. Its JSON is sparse:
 /// <c>{"b":[index,…],"n":[count,…]}</c> with indexes ascending.
 /// </summary>

@@ -82,6 +82,16 @@ public sealed class HttpRemoteApi : IRemoteApi, IDisposable
         }
     }
 
+    public async Task<IReadOnlyList<string>?> GetAssignedWorkflowsAsync(string agentId, CancellationToken ct)
+    {
+        using HttpResponseMessage r = await SendAsync(
+            () => new HttpRequestMessage(HttpMethod.Get, $"agents/{Esc(agentId)}/workflows"),
+            ct, HttpStatusCode.NotFound).ConfigureAwait(false);
+        if (r.StatusCode == HttpStatusCode.NotFound) return null;
+        AgentWorkflowList list = await Read(r, RemoteJsonContext.Default.AgentWorkflowList, ct).ConfigureAwait(false);
+        return list.Workflows;
+    }
+
     public async Task<WorkItem?> PollWorkAsync(string agentId, int waitSeconds, CancellationToken ct)
     {
         using HttpResponseMessage r = await SendAsync(
