@@ -172,13 +172,15 @@ jobs:
         run: >-
           dotnet test tests/Fbmcp.Remote.Tests -c Release --no-build --logger "trx;LogFileName=results-remote.trx"
           --blame-hang-timeout 90s --blame-hang-dump-type none
+      # Without the two tests that stop a running plug: this group froze GitHub's Mac runners, for a reason not found yet.
+      # The Linux jobs run them, and plugs are released for Linux only.
       - name: Test Pipeline, plugs (macOS)
         if: runner.os == 'macOS'
         timeout-minutes: 4
         working-directory: fbmcp-w
         run: >-
           dotnet test tests/Fbmcp.Pipeline.Tests -c Release --no-build --logger "trx;LogFileName=results-pipeline-plugs.trx"
-          --blame-hang-timeout 90s --blame-hang-dump-type none --filter "FullyQualifiedName~PlugTests"
+          --blame-hang-timeout 90s --blame-hang-dump-type none --filter "FullyQualifiedName~PlugTests&FullyQualifiedName!~A_plug_that_takes_too_long_is_stopped_with_its_children&FullyQualifiedName!~Cancelling_the_run_stops_the_plug"
       - name: Test Pipeline, sources (macOS)
         if: runner.os == 'macOS'
         timeout-minutes: 4
