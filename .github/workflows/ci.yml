@@ -51,7 +51,7 @@ jobs:
   lint:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
       - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
         with:
@@ -82,37 +82,37 @@ jobs:
       FBMA_LICENSE: ${{ secrets.FBMA_LICENSE }}
       FBMQ_LICENSE: ${{ secrets.FBMQ_LICENSE }}
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: fbmcp-w
       - name: Read the pinned library tags
         run: grep -E '^[A-Z_]+=' fbmcp-w/.github/dependencies.env >> "$GITHUB_ENV"
       # FBMCP_REPOS_TOKEN is only needed if the sibling repos are private.
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: fbmcp/fbme
           ref: ${{ env.FBME_REF }}
           path: fbme
           token: ${{ secrets.FBMCP_REPOS_TOKEN || github.token }}
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: fbmcp/fbmp
           ref: ${{ env.FBMP_REF }}
           path: fbmp
           token: ${{ secrets.FBMCP_REPOS_TOKEN || github.token }}
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: fbmcp/fbma
           ref: ${{ env.FBMA_REF }}
           path: fbma
           token: ${{ secrets.FBMCP_REPOS_TOKEN || github.token }}
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: fbmcp/fbmq
           ref: ${{ env.FBMQ_REF }}
           path: fbmq
           token: ${{ secrets.FBMCP_REPOS_TOKEN || github.token }}
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: fbmcp/fbmdr
           ref: ${{ env.FBMDR_REF }}
