@@ -31,7 +31,6 @@ public sealed class AgentTests : IDisposable
         IdleDelay = TimeSpan.FromMilliseconds(20),
         ErrorDelay = TimeSpan.FromMilliseconds(20),
         MaxErrorDelay = TimeSpan.FromMilliseconds(100),
-        SyncInterval = TimeSpan.FromHours(1),
         AuditShipInterval = TimeSpan.FromMilliseconds(200),
         EventFlushInterval = TimeSpan.FromMilliseconds(20),
         ReportDeadline = TimeSpan.FromSeconds(10),
@@ -154,6 +153,46 @@ public sealed class AgentTests : IDisposable
         Assert.Equal(RunStatus.Failed, busy!.Status);
         Assert.Contains("another agent", busy.Error);
         Assert.Null(busy.Source);
+    }
+
+    [Theory]
+    [InlineData(true, "new")]
+    [InlineData(false, "old")] // The API does not answer: the read uses the config it has.
+    public async Task A_scheduled_read_uses_the_latest_config(bool reachable, string table)
+    {
+        string db = Path.Combine(_fx.Inputs, "events.db");
+        Sqlite(db, "CREATE TABLE old (id INTEGER PRIMARY KEY, msg TEXT); INSERT INTO old VALUES (1, 'from old'); " +
+            "CREATE TABLE new (id INTEGER PRIMARY KEY, msg TEXT); INSERT INTO new VALUES (1, 'from new')");
+        JsonObject Reads(string from) => JsonNode.Parse($$"""
+            {
+              "schemaVersion": 10,
+              "id": "wf",
+              "source": { "kind": "db", "terminal": "T1", "schedule": { "intervalSec": 3600 },
+                          "db": { "driver": "sqlite", "connection": "{{db}}", "table": "{{from}}", "cursorColumn": "id" } },
+              "parse": { },
+              "report": { "attributes": [ "msg" ], "reporters": [ { "type": "csv", "path": "out/report.csv" } ] }
+            }
+            """)!.AsObject();
+        _fx.WriteLocal(Reads("old"));
+        _fx.Api.SetConfig("wf", Reads("new"));
+        if (!reachable) _fx.Api.Unreadable = "wf";
+        var sources = new SourceScheduler(_fx.Instance(), _fx.Env, _fx.Trail(), wf => NativeValidator.ValidateWorkflow(wf), null);
+        using var agent = new AgentService(new AgentContext
+        {
+            Instance = _fx.Instance(),
+            Api = _client,
+            Trail = _fx.Trail(),
+            Environment = _fx.Env,
+            Options = Fast,
+            Sources = sources, // The agent makes it catch up before each read.
+        });
+        using var cts = new CancellationTokenSource();
+        Task run = sources.RunAsync(null, cts.Token);
+        string report = Path.Combine(_fx.Root, "workflows", "out", "report.csv");
+        await Until(() => File.Exists(report) && File.ReadAllText(report).Contains("from ", StringComparison.Ordinal), "the source is read");
+        await cts.CancelAsync();
+        await run;
+        Assert.Contains("from " + table, File.ReadAllText(report), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -348,6 +387,61 @@ public sealed class AgentTests : IDisposable
         Assert.Equal(audit.Count, _fx.Api.Audit.Count); // Everything was sent, through the last entry.
         Assert.Null(_fx.Api.Latest("wf")); // The local workflow is never sent.
         _fx.AssertAuditVerifies();
+    }
+
+    private int ConfigReads(string id)
+    {
+        lock (_fx.Api.Requests) return _fx.Api.Requests.ToArray().Count(r => r.Method == "GET" && r.Path == $"workflows/{id}/config");
+    }
+
+    private static async Task Until(Func<bool> done, string what)
+    {
+        for (int i = 0; i < 500 && !done(); i++) await Task.Delay(10);
+        Assert.True(done(), what);
+    }
+
+    [Fact]
+    public async Task A_poll_tells_which_configs_changed_and_only_those_are_read()
+    {
+        _fx.Api.Assigned = ["wf", "other"];
+        _fx.Api.SetConfig("wf", RemoteFixture.Workflow());
+        _fx.Api.SetConfig("other", RemoteFixture.Workflow("other"));
+        using AgentService agent = Agent();
+        using var cts = new CancellationTokenSource();
+        Task run = agent.RunAsync(cts.Token);
+        await Until(() => ConfigReads("other") == 1, "the first sync reads both");
+        await Task.Delay(300);
+        Assert.Equal((1, 1), (ConfigReads("wf"), ConfigReads("other")));
+
+        _fx.Api.SetConfig("wf", RemoteFixture.Workflow(parser: "jsonl"));
+        await Until(() => _fx.Store().Load("wf").Config?.Parse.Parser == "jsonl", "the change is taken");
+        await Task.Delay(200);
+        Assert.Equal((2, 1), (ConfigReads("wf"), ConfigReads("other")));
+
+        _fx.Api.Assigned = ["wf"];
+        await Until(() => !File.Exists(_fx.WorkflowFile("other")), "an unassigned workflow is removed");
+        Assert.Equal((2, 1), (ConfigReads("wf"), ConfigReads("other")));
+        await cts.CancelAsync();
+        await run;
+    }
+
+    [Fact]
+    public async Task A_config_that_cannot_be_read_is_tried_again_and_holds_back_no_work()
+    {
+        _fx.Api.Assigned = ["wf", "other"];
+        _fx.Api.Unreadable = "other";
+        _fx.Api.SetConfig("wf", RemoteFixture.Workflow());
+        _fx.Api.SetConfig("other", RemoteFixture.Workflow("other"));
+        using AgentService agent = Agent();
+        using var cts = new CancellationTokenSource();
+        Task run = agent.RunAsync(cts.Token);
+        await Until(() => ConfigReads("other") >= 2, "it is tried again");
+        _fx.Api.Offer(Item());
+        await Until(() => _fx.Api.Results().Count == 1, "work goes on");
+        _fx.Api.Unreadable = null;
+        await Until(() => File.Exists(_fx.WorkflowFile("other")), "it is taken in the end");
+        await cts.CancelAsync();
+        await run;
     }
 
     [Fact]

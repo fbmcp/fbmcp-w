@@ -84,7 +84,7 @@ public sealed class ClientTests : IDisposable
         _fx.Api.Down = true;
         using HttpRemoteApi api = _fx.Client();
 
-        var ex = await Assert.ThrowsAsync<RemoteApiException>(() => api.PollWorkAsync("agent-1", 0, CancellationToken.None));
+        var ex = await Assert.ThrowsAsync<RemoteApiException>(() => api.PollWorkAsync("agent-1", 0, "", CancellationToken.None));
         Assert.Null(ex.Status);
         Assert.Contains("cannot be reached", ex.Message, StringComparison.Ordinal);
     }
@@ -93,7 +93,7 @@ public sealed class ClientTests : IDisposable
     public async Task Empty_answers_become_null()
     {
         using HttpRemoteApi api = _fx.Client();
-        Assert.Null(await api.PollWorkAsync("agent-1", 0, CancellationToken.None));
+        Assert.Equal(new WorkPoll(null, null), await api.PollWorkAsync("agent-1", 0, "", CancellationToken.None));
         Assert.Null(await api.GetConfigRevisionAsync("wf", 3, CancellationToken.None));
         _fx.Api.ClaimedElsewhere("w1");
         Assert.Null(await api.ClaimAsync("w1", new ClaimRequest { AgentId = "agent-1" }, CancellationToken.None));

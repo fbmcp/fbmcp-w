@@ -60,10 +60,12 @@ public static class InstanceFolders
         {
             if (File.Exists(marker))
             {
+                // nosemgrep: csharp.lang.security.filesystem.unsafe-path-combine.unsafe-path-combine -- a fixed name in a folder of the instance's own settings
                 string owner = File.ReadAllText(marker).Trim();
                 return owner == instanceId ? null
                     : $"'{folder}' belongs to instance '{owner}'; every instance needs its own folders";
             }
+            // nosemgrep: csharp.lang.security.filesystem.unsafe-path-combine.unsafe-path-combine -- a fixed name in a folder of the instance's own settings
             File.WriteAllText(marker, instanceId + "\n");
         }
         return null;

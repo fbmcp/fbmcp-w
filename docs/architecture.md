@@ -90,13 +90,12 @@ When `workflow.source` is set, `WorkflowRunner.Run()` delegates to `SourceRunner
 
 When `fbmcp serve` runs with `remote.enabled: true`:
 1. Registers with `POST /agents/{agentId}/register` using a per-process `SessionId`, reporting native versions, license status, capabilities, and backup usage. Retries HTTP 409 for up to `DuplicateWait` (2 minutes) to tolerate rapid restarts.
-2. Runs initial `ConfigSync` across `remote.workflows`, then starts five background tasks:
-   - Periodic config sync (`remote.sync.intervalSec`, default 300s).
+2. Runs `ConfigSync` across all assigned workflows, then starts four background tasks:
    - Periodic audit shipping (`AuditShipInterval`, default 1m) via `AuditShipper`.
    - Periodic storage reporting (`StorageReportInterval`, default 10m) via `BackupStore.Measure()`.
    - Scheduled archive cycles (`CycleScheduler`) if `cycle.inputDir` and `cycle.intervalSec > 0` are configured.
    - Scheduled source reads (`SourceScheduler`) for workflows with `source.schedule`.
-3. Long-polls `GET /agents/{agentId}/work?wait=30` while holding a concurrency slot from `runtime.maxConcurrentRuns`.
+3. Long-polls `GET /agents/{agentId}/work?wait=30&configs=<state>` for work and changed configs while holding a concurrency slot from `runtime.maxConcurrentRuns`.
 4. Checks `WorkLedger` before claiming so a `workId` never executes twice, claims via `POST /work/{workId}/claim`, renews the lease in the background, streams run events via `RemoteEventsObserver`, and records completion in `WorkLedger`.
 5. Hot-checks the worker license before every poll iteration; stops with exit code `4` if the license becomes unusable.
 

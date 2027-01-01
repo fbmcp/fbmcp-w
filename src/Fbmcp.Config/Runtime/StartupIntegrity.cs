@@ -74,6 +74,7 @@ public static partial class StartupIntegrity
         }
 
         ManifestEnvelope? envelope = JsonSerializer.Deserialize(
+            // nosemgrep: csharp.lang.security.filesystem.unsafe-path-combine.unsafe-path-combine -- the path comes from the signed manifest beside the program, and .. is refused
             File.ReadAllText(manifestPath),
             StartupIntegrityJsonContext.Default.ManifestEnvelope);
         if (envelope is null || string.IsNullOrWhiteSpace(envelope.Token) || string.IsNullOrWhiteSpace(envelope.Kid))
@@ -128,6 +129,7 @@ public static partial class StartupIntegrity
                 throw new InvalidOperationException($"Integrity manifest references missing file '{relPath}'.");
             }
 
+            // nosemgrep: csharp.lang.security.filesystem.unsafe-path-combine.unsafe-path-combine -- the path comes from the signed manifest beside the program, and .. is refused
             byte[] content = File.ReadAllBytes(fullPath);
             if (content.LongLength != entry.Size)
             {

@@ -15,12 +15,12 @@ public interface IRemoteApi
     /// <remarks>Throws <see cref="RemoteConflictException"/> (409) when another instance is active with the same agent id.</remarks>
     Task RegisterAsync(AgentRegistration registration, CancellationToken ct);
 
-    /// <summary>The workflows currently assigned to this agent on the server, or null if unsupported (404).</summary>
-    Task<IReadOnlyList<string>?> GetAssignedWorkflowsAsync(string agentId, CancellationToken ct) =>
-        Task.FromResult<IReadOnlyList<string>?>(null);
+    /// <summary>The workflows currently assigned to this agent, with the latest revision of each, or null if the API does not say (404).</summary>
+    Task<AgentWorkflowList?> GetAssignedWorkflowsAsync(string agentId, CancellationToken ct) =>
+        Task.FromResult<AgentWorkflowList?>(null);
 
-    /// <summary>A work item, or null when there is none (204).</summary>
-    Task<WorkItem?> PollWorkAsync(string agentId, int waitSeconds, CancellationToken ct);
+    /// <summary>Waits for a work item. Ends early when the agent's workflows or configs are no longer in the state <paramref name="configs"/>.</summary>
+    Task<WorkPoll> PollWorkAsync(string agentId, int waitSeconds, string configs, CancellationToken ct);
 
     /// <summary>The lease, or null if another agent holds the item (409).</summary>
     Task<Lease?> ClaimAsync(string workId, ClaimRequest request, CancellationToken ct);

@@ -59,7 +59,7 @@ flowchart LR
 ### `fbmcp-c` (Control Plane)
 
 `fbmcp-w` interacts with `fbmcp-c` over outbound HTTP(S) only, authenticated with `remote.auth.token` (typically `${env:FBMCP_API_TOKEN}`) as a Bearer token or API key header:
-- **Agent lifecycle & work**: `POST /agents/{id}/register`, `GET /agents/{id}/work?wait=30`, `POST /work/{id}/claim`, `POST /work/{id}/lease`, `POST /runs/{id}/events`.
+- **Agent lifecycle & work**: `POST /agents/{id}/register`, `GET /agents/{id}/workflows`, `GET /agents/{id}/work?wait=30&configs=<state>`, `POST /work/{id}/claim`, `POST /work/{id}/lease`, `POST /runs/{id}/events`.
 - **Config sync (pull-only)**: `GET /workflows/{id}/config` and `GET /workflows/{id}/config/{revision}`. Workflow definitions are authored in the portal and stored in `fbmcp-c`; `fbmcp-w` never pushes configs back.
 - **Data ingestion**:
   - `POST /ingest/segments` (`application/vnd.fbmcp.segments`, `FBS1` envelope with zstd-compressed `FC2` columnar segments and CRC32C) for match rows and rule rows. `fbmcp-c` accepts bodies up to 32 MB.

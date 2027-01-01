@@ -242,16 +242,6 @@
           },
           "additionalProperties": false
         },
-        "sync": {
-          "type": "object",
-          "properties": {
-            "intervalSec": {
-              "type": "integer",
-              "description": "Seconds between config syncs."
-            }
-          },
-          "additionalProperties": false
-        },
         "workflows": {
           "type": "array",
           "items": {

@@ -567,6 +567,9 @@ public sealed class CycleScheduler
         _log = log;
     }
 
+    /// <summary>Catches up with the latest configs before a cycle that has archives, for an agent.</summary>
+    public Func<CancellationToken, Task>? Refresh { get; set; }
+
     public TimeSpan Interval => TimeSpan.FromSeconds(_instance.Resolved!.Cycle.IntervalSec);
 
     /// <summary>True when the instance config asks for scheduled cycles.</summary>
@@ -605,6 +608,7 @@ public sealed class CycleScheduler
                 if (slots is not null) await slots.WaitAsync(ct).ConfigureAwait(false);
                 try
                 {
+                    if (Refresh is not null && CycleService.ScanInput(_instance).Count > 0) await Refresh(ct).ConfigureAwait(false);
                     await Task.Run(() => RunOnce(ct), CancellationToken.None).ConfigureAwait(false);
                 }
                 finally

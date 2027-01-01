@@ -38,8 +38,8 @@ public sealed record AgentOptions
     /// <summary>Pause between register attempts while another session is active.</summary>
     public TimeSpan DuplicateRetryDelay { get; init; } = TimeSpan.FromSeconds(10);
 
-    /// <summary>Null means remote.sync.intervalSec.</summary>
-    public TimeSpan? SyncInterval { get; init; }
+    /// <summary>How long a scheduled run waits for the latest config.</summary>
+    public TimeSpan RefreshLimit { get; init; } = TimeSpan.FromSeconds(10);
 
     public TimeSpan AuditShipInterval { get; init; } = TimeSpan.FromMinutes(1);
 
@@ -129,7 +129,7 @@ public sealed class DuplicateAgentException : Exception
 
 /// <summary>
 /// <c>fbmcp serve</c>: registers with the API, syncs the configs, long-polls for
-/// work, claims each item, runs it under a renewed lease, streams its events and result, and sends
+/// work and changed configs, claims each item, runs it under a renewed lease, streams its events and result, and sends
 /// the audit trail. Only outbound calls. A work id never runs twice. If the audit trail cannot
 /// be written, the service stops.
 /// </summary>
@@ -147,6 +147,19 @@ public sealed class AgentService : IDisposable
     private bool _reachable = true;
     private volatile string[] _workflows;
 
+    /// <summary>One sync at a time: a poll, a portal's run and a scheduled run may each ask for one.</summary>
+    private readonly SemaphoreSlim _syncing = new(1, 1);
+
+    /// <summary>The revision that was last taken of each workflow. One whose sync failed is missing.</summary>
+    private readonly Dictionary<string, long> _taken = new(StringComparer.Ordinal);
+
+    /// <summary>What the API said its state was when the workflows were last listed; sent with each poll.</summary>
+    private string _configs = "";
+
+    /// <summary>When to try again what failed in the last sync, and the pause after that.</summary>
+    private DateTimeOffset? _syncAgain;
+    private TimeSpan _syncDelay;
+
     public AgentService(AgentContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
@@ -162,6 +175,10 @@ public sealed class AgentService : IDisposable
         _ledger = new WorkLedger(context.Instance.ResolvePath(_instance.Runtime.WorkDir));
         _shipper = new AuditShipper(context.Trail.Directory, context.Api, AgentId);
         _slots = new SemaphoreSlim(Math.Max(1, _instance.Runtime.MaxConcurrentRuns));
+        _syncDelay = context.Options.ErrorDelay;
+        // Scheduled runs use the latest config too, also when all slots were taken and nothing was polled for a while.
+        if (context.Sources is { } sources) sources.Refresh = SyncOneAsync;
+        if (context.Cycles is { } cycles) cycles.Refresh = ct => BoundedAsync(SyncAllAsync, ct);
     }
 
     public string AgentId { get; }
@@ -192,7 +209,6 @@ public sealed class AgentService : IDisposable
             await SyncAllAsync(token).ConfigureAwait(false);
             background =
             [
-                PeriodicAsync(SyncAllAsync, _ctx.Options.SyncInterval ?? TimeSpan.FromSeconds(_instance.Remote.Sync.IntervalSec), token),
                 PeriodicAsync(ShipAuditAsync, _ctx.Options.AuditShipInterval, token),
                 PeriodicAsync(ReportStorageAsync, _ctx.Options.StorageReportInterval, token),
                 CyclesAsync(token),
@@ -226,11 +242,15 @@ public sealed class AgentService : IDisposable
                         break;
                     }
                 }
+                if (_syncAgain <= DateTimeOffset.UtcNow)
+                {
+                    await SyncChangedAsync(token).ConfigureAwait(false);
+                }
                 await _slots.WaitAsync(token).ConfigureAwait(false);
-                WorkItem? item;
+                WorkPoll poll;
                 try
                 {
-                    item = await _ctx.Api.PollWorkAsync(AgentId, _ctx.Options.PollWaitSeconds, token).ConfigureAwait(false);
+                    poll = await _ctx.Api.PollWorkAsync(AgentId, _ctx.Options.PollWaitSeconds, _configs, token).ConfigureAwait(false);
                     Reachable(true, null);
                     errorDelay = _ctx.Options.ErrorDelay;
                 }
@@ -248,9 +268,15 @@ public sealed class AgentService : IDisposable
                     throw;
                 }
 
-                if (item is null)
+                if (poll.Item is not { } item)
                 {
                     _slots.Release();
+                    // A sync that failed has its own time to be tried again.
+                    if (poll.Configs is { } now && now != _configs && _syncAgain is null)
+                    {
+                        await SyncChangedAsync(token).ConfigureAwait(false);
+                        continue;
+                    }
                     await Task.Delay(_ctx.Options.IdleDelay, token).ConfigureAwait(false);
                     continue;
                 }
@@ -441,7 +467,15 @@ public sealed class AgentService : IDisposable
         }
         else
         {
-            await _sync.SyncAsync(item.WorkflowId, ct).ConfigureAwait(false); // Latest: catch up first.
+            await _syncing.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                await _sync.SyncAsync(item.WorkflowId, ct).ConfigureAwait(false); // Latest: catch up first.
+            }
+            finally
+            {
+                _syncing.Release();
+            }
             wf = _store.Load(item.WorkflowId, options);
             issues = _sync.Validate(wf);
         }
@@ -576,58 +610,123 @@ public sealed class AgentService : IDisposable
         return JsonSerializer.Deserialize(File.ReadAllText(path), PipelineJsonContext.Default.RunRecord)?.Result;
     }
 
-    /// <summary>Refreshes assigned workflows from the server (when supported) and syncs every assigned workflow.</summary>
-    public async Task SyncAllAsync(CancellationToken ct)
+    /// <summary>Reads the list of assigned workflows and the config of every one.</summary>
+    public Task SyncAllAsync(CancellationToken ct) => SyncAsync(all: true, ct);
+
+    /// <summary>Reads the list of assigned workflows, and only the configs that have another revision than the one taken last.</summary>
+    public Task SyncChangedAsync(CancellationToken ct) => SyncAsync(all: false, ct);
+
+    private async Task SyncAsync(bool all, CancellationToken ct)
     {
+        await _syncing.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            if (await _ctx.Api.GetAssignedWorkflowsAsync(AgentId, ct).ConfigureAwait(false) is { } assigned)
-            {
-                string[] next = [.. assigned.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
-                HashSet<string> keep = new(next, StringComparer.Ordinal);
-                foreach (string existing in _store.ListIds())
-                {
-                    if (!keep.Contains(existing))
-                    {
-                        try
-                        {
-                            string path = _store.PathOf(existing);
-                            if (File.Exists(path)) File.Delete(path);
-                            Log($"unassigned {existing}: removed local workflow file");
-                        }
-                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
-                        {
-                            Log($"unassigned {existing}: could not remove local file: {ex.Message}");
-                        }
-                    }
-                }
-                _workflows = next;
-            }
+            bool ok = await SyncListedAsync(all, ct).ConfigureAwait(false);
+            _syncAgain = ok ? null : DateTimeOffset.UtcNow + _syncDelay;
+            _syncDelay = ok ? _ctx.Options.ErrorDelay : TimeSpan.FromTicks(Math.Min(_syncDelay.Ticks * 2, _ctx.Options.MaxErrorDelay.Ticks));
+        }
+        catch (AuditException ex)
+        {
+            Fatal(ex);
+        }
+        finally
+        {
+            _syncing.Release();
+        }
+    }
+
+    /// <returns>False when something could not be read.</returns>
+    private async Task<bool> SyncListedAsync(bool all, CancellationToken ct)
+    {
+        AgentWorkflowList? listed = null;
+        try
+        {
+            listed = await _ctx.Api.GetAssignedWorkflowsAsync(AgentId, ct).ConfigureAwait(false);
         }
         catch (RemoteApiException ex)
         {
             Log($"sync workflows list: {ex.Message}");
+            if (!all) return false;
+        }
+        if (listed is not null)
+        {
+            string[] next = [.. listed.Workflows.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
+            RemoveUnassigned(next);
+            _workflows = next;
         }
 
+        bool ok = true;
         foreach (string id in _workflows)
         {
+            long? revision = listed is not null && listed.Revisions.TryGetValue(id, out long r) ? r : null;
+            if (!all && revision is not null && _taken.TryGetValue(id, out long taken) && taken == revision) continue;
+            _taken.Remove(id);
             try
             {
-                SyncResult r = await _sync.SyncAsync(id, ct).ConfigureAwait(false);
-                if (r.Outcome is not (SyncOutcome.Unchanged or SyncOutcome.Nothing))
+                SyncResult result = await _sync.SyncAsync(id, ct).ConfigureAwait(false);
+                if (result.Outcome is not (SyncOutcome.Unchanged or SyncOutcome.Nothing))
                 {
-                    Log($"sync {id}: {r.Outcome}{(r.Message is null ? "" : ": " + r.Message)}");
+                    Log($"sync {id}: {result.Outcome}{(result.Message is null ? "" : ": " + result.Message)}");
                 }
-            }
-            catch (AuditException ex)
-            {
-                Fatal(ex);
-                return;
+                if (result.Outcome == SyncOutcome.Failed) ok = false;
+                else if (revision is { } known) _taken[id] = known;
             }
             catch (ArgumentException ex)
             {
                 Log($"sync {id}: {ex.Message}");
             }
+        }
+        // Set also when one failed: that one is tried again by itself, and the polls go on waiting for news.
+        if (listed is not null) _configs = listed.State;
+        return ok;
+    }
+
+    private void RemoveUnassigned(string[] assigned)
+    {
+        HashSet<string> keep = new(assigned, StringComparer.Ordinal);
+        foreach (string existing in _store.ListIds())
+        {
+            if (keep.Contains(existing)) continue;
+            _taken.Remove(existing);
+            try
+            {
+                string path = _store.PathOf(existing);
+                if (File.Exists(path)) File.Delete(path);
+                Log($"unassigned {existing}: removed local workflow file");
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+            {
+                Log($"unassigned {existing}: could not remove local file: {ex.Message}");
+            }
+        }
+    }
+
+    /// <summary>Catches up with one workflow before a scheduled read of it.</summary>
+    private Task SyncOneAsync(string workflowId, CancellationToken ct) => BoundedAsync(async token =>
+    {
+        await _syncing.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            await _sync.SyncAsync(workflowId, token).ConfigureAwait(false);
+        }
+        finally
+        {
+            _syncing.Release();
+        }
+    }, ct);
+
+    /// <summary>A scheduled run does not wait long for an API that does not answer: it runs with the config it has.</summary>
+    private async Task BoundedAsync(Func<CancellationToken, Task> sync, CancellationToken ct)
+    {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(_ctx.Options.RefreshLimit);
+        try
+        {
+            await sync(limit.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            Log("the API did not answer in time: the scheduled run uses the config it has");
         }
     }
 
@@ -799,6 +898,7 @@ public sealed class AgentService : IDisposable
     public void Dispose()
     {
         _slots.Dispose();
+        _syncing.Dispose();
         _fatal.Dispose();
         _shipper.Dispose();
     }

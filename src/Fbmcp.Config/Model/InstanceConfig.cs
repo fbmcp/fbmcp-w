@@ -195,8 +195,6 @@ public sealed record RemoteConfig
 
     public RemoteAuthConfig Auth { get; set; } = new();
 
-    public RemoteSyncConfig Sync { get; set; } = new();
-
     [Description("The workflows this instance syncs and runs.")]
     public IReadOnlyList<string> Workflows { get; set; } = [];
 }
@@ -210,10 +208,4 @@ public sealed record RemoteAuthConfig
 
     [Description("The header that carries an API key.")]
     public string HeaderName { get; set; } = "X-Api-Key";
-}
-
-public sealed record RemoteSyncConfig
-{
-    [Description("Seconds between config syncs.")]
-    public int IntervalSec { get; set; } = 300;
 }

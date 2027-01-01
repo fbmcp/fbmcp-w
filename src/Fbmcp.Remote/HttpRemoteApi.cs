@@ -28,6 +28,8 @@ public sealed record RetryPolicy
 /// </summary>
 public sealed class HttpRemoteApi : IRemoteApi, IDisposable
 {
+    private const string ConfigsHeader = "X-Fbmcp-Configs";
+
     private readonly HttpClient _http;
     private readonly RetryPolicy _retry;
 
@@ -82,22 +84,22 @@ public sealed class HttpRemoteApi : IRemoteApi, IDisposable
         }
     }
 
-    public async Task<IReadOnlyList<string>?> GetAssignedWorkflowsAsync(string agentId, CancellationToken ct)
+    public async Task<AgentWorkflowList?> GetAssignedWorkflowsAsync(string agentId, CancellationToken ct)
     {
         using HttpResponseMessage r = await SendAsync(
             () => new HttpRequestMessage(HttpMethod.Get, $"agents/{Esc(agentId)}/workflows"),
             ct, HttpStatusCode.NotFound).ConfigureAwait(false);
         if (r.StatusCode == HttpStatusCode.NotFound) return null;
-        AgentWorkflowList list = await Read(r, RemoteJsonContext.Default.AgentWorkflowList, ct).ConfigureAwait(false);
-        return list.Workflows;
+        return await Read(r, RemoteJsonContext.Default.AgentWorkflowList, ct).ConfigureAwait(false);
     }
 
-    public async Task<WorkItem?> PollWorkAsync(string agentId, int waitSeconds, CancellationToken ct)
+    public async Task<WorkPoll> PollWorkAsync(string agentId, int waitSeconds, string configs, CancellationToken ct)
     {
         using HttpResponseMessage r = await SendAsync(
-            () => new HttpRequestMessage(HttpMethod.Get, string.Create(CultureInfo.InvariantCulture, $"agents/{Esc(agentId)}/work?wait={waitSeconds}")),
+            () => new HttpRequestMessage(HttpMethod.Get, string.Create(CultureInfo.InvariantCulture, $"agents/{Esc(agentId)}/work?wait={waitSeconds}&configs={Esc(configs)}")),
             ct, timeout: _retry.Timeout + TimeSpan.FromSeconds(waitSeconds)).ConfigureAwait(false);
-        return r.StatusCode == HttpStatusCode.NoContent ? null : await Read(r, RemoteJsonContext.Default.WorkItem, ct).ConfigureAwait(false);
+        string? now = r.Headers.TryGetValues(ConfigsHeader, out IEnumerable<string>? values) ? values.FirstOrDefault() ?? "" : null;
+        return new WorkPoll(r.StatusCode == HttpStatusCode.NoContent ? null : await Read(r, RemoteJsonContext.Default.WorkItem, ct).ConfigureAwait(false), now);
     }
 
     public async Task<Lease?> ClaimAsync(string workId, ClaimRequest request, CancellationToken ct)

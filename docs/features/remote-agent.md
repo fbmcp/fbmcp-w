@@ -16,14 +16,13 @@ Connects to `remote.baseUrl` using `remote.auth`:
 Started by `fbmcp serve` when `remote.enabled: true`:
 1. **Registration (`POST /agents/{agentId}/register`)**: Sends `agentId` (`instanceId`), random per-process `sessionId`, `fbmcp-w` and native library versions, license snapshots for all modules, configured `workflows`, `maxConcurrentRuns`, and backup usage. If the API returns HTTP 409 (another active session with the same `agentId`), retries every 10 seconds for up to 2 minutes (`DuplicateWait`) to handle restarts cleanly before failing with `DuplicateAgentException`.
 2. **Background loops**:
-   - Config sync every `remote.sync.intervalSec` (default 300 s).
    - Audit shipping every 1 minute (`AuditShipper`).
    - Backup storage reporting every 10 minutes (`BackupStore.Measure()`).
    - Scheduled archive cycles (`CycleScheduler`) if `cycle.inputDir` and `cycle.intervalSec > 0`.
    - Scheduled source reads (`SourceScheduler`) using `RemoteCursorStore`.
 3. **Work polling & execution**:
    - Checks `CheckWorkerLicense` and `RuntimeSeal.VerifyProof` before every poll; stops with `LicenseRejectedException` (exit code `4`) if unusable.
-   - Acquires a concurrency slot from `runtime.maxConcurrentRuns` and long-polls `GET /agents/{agentId}/work?wait=30`.
+   - Acquires a concurrency slot from `runtime.maxConcurrentRuns` and long-polls `GET /agents/{agentId}/work?wait=30&configs=<state>`. The same poll tells of changed configs (see below).
    - Consults `WorkLedger` (`<workDir>`) so a `workId` already completed is never executed twice (if unreported, re-reports its saved `run.json`).
    - Claims work via `POST /work/{workId}/claim` (HTTP 409 skips items claimed by another agent).
    - Renews the lease in the background via `POST /work/{workId}/lease` while executing; cancels the run if the lease is lost.
@@ -33,6 +32,8 @@ Started by `fbmcp serve` when `remote.enabled: true`:
 ## Pull-Only Config Sync (`ConfigSync`)
 
 Workflow configurations are authored in the portal and stored in `fbmcp-c`. `fbmcp-w` never pushes local configs back.
+- **When configs are read**: All assigned configs are read once at startup. After that the open poll is the trigger: it carries the `state` from `GET /agents/{agentId}/workflows`, and `fbmcp-c` ends it when the assigned workflows or a revision changed. The agent then lists its workflows and reads only the configs with a new revision. A change made while the API could not be reached shows in the next poll. A config that cannot be read is tried again after 2 seconds, up to 5 minutes (`ErrorDelay`, `MaxErrorDelay`), and holds back no work.
+- **Before a run**: A run asked for in the portal, a scheduled source read and a scheduled cycle with archives read their config first. A scheduled run waits at most 10 seconds for it (`RefreshLimit`), then runs with the config it has.
 - Tracks the last synced hash per workflow in `<workflowsDir>/history/<id>.sync.json`.
 - Ignores `FBMCP__*` environment overrides during sync comparisons.
 - **Validation gate**: Before writing a pulled config, `ConfigSync` validates it against `ConfigValidator`, `WorkflowPolicy` (remote-mode allowlists), and `NativeValidator`. Invalid configs are rejected (`SyncOutcome.PullRejected`), audited as `config.pull.rejected`, and the existing local file is kept.

@@ -88,7 +88,6 @@ public static partial class ConfigValidator
             if (c.Remote.Workflows.Count == 0)
                 v.Warning("remote.workflows", "is empty, so this instance will not sync or run any workflow");
         }
-        if (c.Remote.Sync.IntervalSec < 10) v.Error("remote.sync.intervalSec", "must be at least 10");
         for (int i = 0; i < c.Remote.Workflows.Count; i++)
         {
             if (!WorkflowStore.IdPattern().IsMatch(c.Remote.Workflows[i]))

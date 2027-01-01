@@ -1,0 +1,8 @@
+# What the secret scan may pass over. Everything else it knows stays on.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "An invented key and invented addresses in tests"
+regexTarget = "line"
+regexes = ['0123456789abcdef0123456789abcdef', '(?i)api\.example\.test']

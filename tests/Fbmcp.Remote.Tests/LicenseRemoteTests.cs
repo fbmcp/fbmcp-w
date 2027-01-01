@@ -40,7 +40,6 @@ public sealed class LicenseRemoteTests : IDisposable
                 IdleDelay = TimeSpan.FromMilliseconds(15),
                 ErrorDelay = TimeSpan.FromMilliseconds(15),
                 MaxErrorDelay = TimeSpan.FromMilliseconds(50),
-                SyncInterval = TimeSpan.FromHours(1),
                 AuditShipInterval = TimeSpan.FromHours(1),
                 EventFlushInterval = TimeSpan.FromMilliseconds(20),
             },

@@ -13,7 +13,7 @@ Top-level sections:
 - `runtime`: Concurrency (`maxConcurrentRuns`, default `4`), `workDir` (default `./work`), `httpsProxy`, `httpsProxyAuthorization`, `noProxyHosts`, `plugs`, and remote-mode allowlists (`allowedInputRoots`, `allowedPlugins`, `allowedEnv`, `allowedOutputRoots`, `allowedReportHosts`, `allowedApiHosts`, `allowedHttpApiHosts`, `allowedConnections`).
 - `native`: Optional explicit file or folder paths for `fbme`, `fbmp`, `fbmdr`, `fbma`, `fbmq`, and `checkVersions` (default `true`).
 - `audit`: `dir` (default `./audit`), `hmacKey` (`${env:NAME}`), and `allowUnsigned` (default `false`).
-- `remote`: `enabled` (default `false`), `baseUrl`, `auth` (`type`: `bearer` or `apiKey`, `token`, `headerName` default `X-Api-Key`), `sync.intervalSec` (default `300`), and `workflows` list.
+- `remote`: `enabled` (default `false`), `baseUrl`, `auth` (`type`: `bearer` or `apiKey`, `token`, `headerName` default `X-Api-Key`), and `workflows` list.
 - `backup`: `dir` (default `./backup`), `mode` (`copy` or `move`, default `copy`), and `retentionDays` (optional UTC days).
 - `cycle`: `inputDir`, `patterns` (default `["*"]`), `recursive` (default `false`), `settleSec` (default `30`), and `intervalSec` (default `0`).
 - `license`: `dir` (default `./licenses`) and optional explicit paths (`path`, `fbmePath`, `fbmpPath`, `fbmaPath`, `fbmqPath`, `fbmdrPath`).

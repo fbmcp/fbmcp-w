@@ -42,6 +42,14 @@ internal sealed partial class FakeApi : HttpMessageHandler
     /// <summary>When set, every call fails as if the network were down.</summary>
     public bool Down { get; set; }
 
+    /// <summary>The workflows assigned to every agent, as fbmcp-c lists them; null: it does not say.</summary>
+    public string[]? Assigned { get; set; }
+
+    /// <summary>Config reads of this workflow fail.</summary>
+    public string? Unreadable { get; set; }
+
+    private string State() => string.Join(',', (Assigned ?? []).Select(id => $"{id}:{Revisions(id).Count}"));
+
     /// <summary>Called on a PUT before it is applied (to change the remote "concurrently").</summary>
 
     public List<(string Method, string Path, HttpRequestMessage Request)> Requests { get; } = [];
@@ -176,6 +184,7 @@ internal sealed partial class FakeApi : HttpMessageHandler
         if ((m = ConfigPath().Match(path)).Success)
         {
             string id = m.Groups[1].Value;
+            if (id == Unreadable) return new HttpResponseMessage(HttpStatusCode.BadRequest);
             if (request.Method == HttpMethod.Get)
             {
                 var latest = Revisions(id).LastOrDefault();
@@ -197,14 +206,28 @@ internal sealed partial class FakeApi : HttpMessageHandler
             Registrations.Add(registration);
             return new HttpResponseMessage(HttpStatusCode.NoContent);
         }
+        if (Assigned is not null && AssignedPath().IsMatch(path))
+        {
+            return Json(new AgentWorkflowList
+            {
+                Workflows = Assigned,
+                Revisions = Assigned.ToDictionary(id => id, id => (long)Revisions(id).Count),
+                State = State(),
+            }, RemoteJsonContext.Default.AgentWorkflowList);
+        }
         if ((m = WorkPath().Match(path)).Success)
         {
+            HttpResponseMessage Told(HttpResponseMessage r)
+            {
+                if (Assigned is not null) r.Headers.Add("X-Fbmcp-Configs", State());
+                return r;
+            }
             WorkItem? next = ReofferUntilClaimed
                 ? _offered.FirstOrDefault(w => !_claims.ContainsKey(w.WorkId))
                 : _offered.FirstOrDefault();
-            if (next is null) return new HttpResponseMessage(HttpStatusCode.NoContent);
+            if (next is null) return Told(new HttpResponseMessage(HttpStatusCode.NoContent));
             if (!ReofferUntilClaimed) _offered.RemoveAt(0);
-            return Json(next, RemoteJsonContext.Default.WorkItem);
+            return Told(Json(next, RemoteJsonContext.Default.WorkItem));
         }
         if ((m = ClaimPath().Match(path)).Success)
         {
@@ -299,6 +322,7 @@ internal sealed partial class FakeApi : HttpMessageHandler
     [GeneratedRegex("^workflows/([^/]+)/config$")] private static partial Regex ConfigPath();
     [GeneratedRegex("^workflows/([^/]+)/config/([0-9]+)$")] private static partial Regex ConfigRevisionPath();
     [GeneratedRegex("^agents/([^/]+)/register$")] private static partial Regex RegisterPath();
+    [GeneratedRegex("^agents/([^/]+)/workflows$")] private static partial Regex AssignedPath();
     [GeneratedRegex("^agents/([^/]+)/work$")] private static partial Regex WorkPath();
     [GeneratedRegex("^work/([^/]+)/claim$")] private static partial Regex ClaimPath();
     [GeneratedRegex("^work/([^/]+)/lease$")] private static partial Regex LeasePath();

@@ -52,6 +52,9 @@ public sealed class SourceScheduler
         _adjust = adjust;
     }
 
+    /// <summary>Catches up with a workflow's latest config before each read, for an agent.</summary>
+    public Func<string, CancellationToken, Task>? Refresh { get; set; }
+
     /// <summary>A run request for a source workflow, with the instance's settings.</summary>
     public static RunRequest Request(
         LoadedConfig<InstanceConfig> instance, LoadedConfig<WorkflowConfig> workflow, long? revision, IRunObserver? observer)
@@ -156,6 +159,16 @@ public sealed class SourceScheduler
             if (slots is not null) await slots.WaitAsync(ct).ConfigureAwait(false);
             try
             {
+                if (Refresh is not null)
+                {
+                    await Refresh(id, ct).ConfigureAwait(false);
+                    var store = new WorkflowStore(_instance.ResolvePath(_instance.Resolved!.WorkflowsDir));
+                    if (!File.Exists(store.PathOf(id))) return;
+                    wf = store.Load(id, new LoadOptions { Environment = _environment });
+                    if (wf.Config?.Source?.Schedule is not { } latest) return;
+                    schedule = latest;
+                    wait = Shorter(Until(schedule), RetryAfter);
+                }
                 wait = await Task.Run(() => ReadOnce(wf, schedule, wait, fetchSlots, ct), CancellationToken.None).ConfigureAwait(false);
             }
             finally

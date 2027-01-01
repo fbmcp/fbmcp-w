@@ -88,7 +88,17 @@ public sealed record AgentRegistration
 public sealed record AgentWorkflowList
 {
     public IReadOnlyList<string> Workflows { get; set; } = [];
+
+    /// <summary>The latest config revision of each workflow; 0 when it has none.</summary>
+    public IReadOnlyDictionary<string, long> Revisions { get; set; } = new Dictionary<string, long>();
+
+    /// <summary>Stands for all of the above. Sent with each poll, which ends when it no longer holds.</summary>
+    public string State { get; set; } = "";
 }
+
+/// <summary>The answer to a poll: a work item, or null when there is none (204).</summary>
+/// <param name="Configs">The state of the agent's workflows and configs now (<see cref="AgentWorkflowList.State"/>); null: not told.</param>
+public sealed record WorkPoll(WorkItem? Item, string? Configs);
 
 public sealed record WorkItem
 {
